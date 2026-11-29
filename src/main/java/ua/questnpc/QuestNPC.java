@@ -2751,8 +2751,8 @@ TabExecutor {
             if (this.isHandIn(curStage)) {
                 this.poolProgress(st, curStage);
                 body.add(DialogBody.plainMessage(this.poolChecklist(curStage, st, this.scanPool(p, this.poolOf(curStage), false).have)));
-                if (curStage.npc == n.id) {
-                    buttons.add(this.btn("&aВіддати предмети (набір)", v -> this.sync(() -> this.openPoolHandIn(p, n, q))));
+                if (curStage.npc == n.id || curStage.npc < 0) {
+                    buttons.add(this.btn("&aВіддати предмети", v -> this.sync(() -> this.openPoolHandIn(p, n, q))));
                 }
             }
         }
