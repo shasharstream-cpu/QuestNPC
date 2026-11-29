@@ -907,48 +907,17 @@ TabExecutor {
                 }
                 continue;
             }
-            if (sg.type.equals("deliver") && sg.material != null) {
-                ItemStack need = new ItemStack(sg.material, sg.amount);
-                if (p.getInventory().containsAtLeast(new ItemStack(sg.material), sg.amount)) {
-                    p.getInventory().removeItem(new ItemStack[]{need});
-                    p.sendMessage(this.text("&7Ти віддав: &f" + sg.amount + " x " + sg.material.name()));
-                    this.advance(p, q, st);
-                    if (reply == null && !sg.reply.isBlank()) {
-                        reply = sg.reply;
+            if (sg.type.equals("deliver") && sg.material != null || sg.type.equals("item")) {
+                if (sg.type.equals("item")) {
+                    try {
+                        this.stackOf(sg.stack);
+                    } catch (RuntimeException ex) {
+                        continue;
                     }
-                } else if (!sg.replyFail.isBlank()) {
-                    if (reply == null) {
-                        reply = sg.replyFail;
-                    }
-                } else {
-                    p.sendMessage(this.text("&eПотрібно принести: &f" + sg.amount + " x " + sg.material.name()));
                 }
-                continue;
-            }
-            if (sg.type.equals("item")) {
-                ItemStack need;
-                try {
-                    need = this.stackOf(sg.stack);
-                } catch (RuntimeException ex) {
-                    continue;
-                }
-                ItemStack one = need.clone();
-                one.setAmount(1);
-                if (p.getInventory().containsAtLeast(one, sg.amount)) {
-                    ItemStack take = need.clone();
-                    take.setAmount(sg.amount);
-                    p.getInventory().removeItem(new ItemStack[]{take});
-                    p.sendMessage(this.text("&7Ти віддав: &f" + sg.amount + " x " + this.stackLabel(sg)));
-                    this.advance(p, q, st);
-                    if (reply == null && !sg.reply.isBlank()) {
-                        reply = sg.reply;
-                    }
-                } else if (!sg.replyFail.isBlank()) {
-                    if (reply == null) {
-                        reply = sg.replyFail;
-                    }
-                } else {
-                    p.sendMessage(this.text("&eПотрібно принести: &f" + sg.amount + " x " + this.stackLabel(sg)));
+                String r = this.handInQuiet(p, q, st, sg, true, true);
+                if (r != null && reply == null) {
+                    reply = r;
                 }
             }
         }
@@ -1667,6 +1636,14 @@ TabExecutor {
                 }
                 break;
             }
+            case "bedrock": {
+                if (!(s instanceof Player)) {
+                    s.sendMessage("Тільки для гравців.");
+                    return true;
+                }
+                this.runBedrockTest((Player) s);
+                return true;
+            }
             case "sheet": {
                 Player sp = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : (s instanceof Player spp ? spp : null);
                 if (sp == null) {
@@ -2298,11 +2275,7 @@ TabExecutor {
                 }
                 case "pool" -> {
                     sg.npc = Integer.parseInt(QuestNPC.clean(v.apply("npc"), "-1"));
-                    if (sg.npc < 0) {
-                        p.sendMessage(this.text("&cДля набору предметів вкажи № NPC, якому їх віддавати."));
-                        return false;
-                    }
-                    if (!this.npcs.containsKey(sg.npc)) {
+                    if (sg.npc >= 0 && !this.npcs.containsKey(sg.npc)) {
                         p.sendMessage(this.text("&eУвага: NPC #" + sg.npc + " не існує."));
                     }
                 }
@@ -2383,7 +2356,7 @@ TabExecutor {
                 inputs.add(this.line("entity", "Тип моба (необов'язково, напр. COW; порожньо = будь-який)", sg.entity == null ? "" : sg.entity.name(), 40));
             }
             case "pool" -> {
-                inputs.add(this.line("npc", "№ NPC, якому віддавати набір (обов'язково)", String.valueOf(sg.npc), 5));
+                inputs.add(this.line("npc", "№ NPC, якому віддавати набір (-1 = віддавати з журналу /quests чи аркуша)", String.valueOf(sg.npc), 5));
             }
             case "item" -> {
                 inputs.add(this.line("amount", "Кількість", String.valueOf(sg.amount), 5));
@@ -2775,8 +2748,9 @@ TabExecutor {
         }
         if (st != null && "ACTIVE".equals(st.status) && st.stage < q.stages.size()) {
             Stage curStage = q.stages.get(st.stage);
-            if (curStage.type.equals("pool")) {
-                body.add(DialogBody.plainMessage(this.poolChecklist(curStage, st, null)));
+            if (this.isHandIn(curStage)) {
+                this.poolProgress(st, curStage);
+                body.add(DialogBody.plainMessage(this.poolChecklist(curStage, st, this.scanPool(p, this.poolOf(curStage), false).have)));
                 if (curStage.npc == n.id) {
                     buttons.add(this.btn("&aВіддати предмети (набір)", v -> this.sync(() -> this.openPoolHandIn(p, n, q))));
                 }
@@ -3059,25 +3033,16 @@ TabExecutor {
             int need = Math.max(1, sg.amount);
             if (sg.type.equals("kill") || QuestNPC.isAction(sg.type)) {
                 part = Math.min(1.0, st.count / (double) need);
-            } else if (sg.type.equals("pool") && !sg.pool.isEmpty()) {
+            } else if (this.isHandIn(sg)) {
+                List<PoolItem> pl = this.poolOf(sg);
                 long needAll = 0L;
                 long gotAll = 0L;
-                for (int i = 0; i < sg.pool.size(); i++) {
-                    long a0 = sg.pool.get(i).amount;
+                for (int i = 0; i < pl.size(); i++) {
+                    long a0 = pl.get(i).amount;
                     needAll += a0;
                     gotAll += Math.min(a0, st.pool != null && i < st.pool.length ? st.pool[i] : 0L);
                 }
                 part = needAll > 0L ? gotAll / (double) needAll : 0.0;
-            } else if (sg.type.equals("deliver") && sg.material != null) {
-                Material mat = sg.material;
-                part = Math.min(1.0, this.countStack(p, it -> it.getType() == mat) / (double) need);
-            } else if (sg.type.equals("item")) {
-                try {
-                    ItemStack tpl = this.stackOf(sg.stack);
-                    part = Math.min(1.0, this.countStack(p, it -> it.isSimilar(tpl)) / (double) need);
-                } catch (RuntimeException ex) {
-                    part = 0.0;
-                }
             }
         }
         return (float) Math.max(0.0, Math.min(1.0, ((double) st.stage + part) / (double) total));
@@ -3151,40 +3116,26 @@ TabExecutor {
         if (sg.type.equals("kill")) {
             return out.append(LEGACY.deserialize(" &7(" + st.count + "/" + sg.amount + ")"));
         }
-        if (sg.type.equals("deliver") || sg.type.equals("item")) {
-            Component name = Component.text("?");
-            int have = 0;
-            try {
-                if (sg.type.equals("deliver") && sg.material != null) {
-                    Material mat = sg.material;
-                    name = Component.translatable(mat.translationKey());
-                    have = this.countStack(p, it -> it.getType() == mat);
-                } else if (sg.type.equals("item")) {
-                    ItemStack tpl = this.stackOf(sg.stack);
-                    ItemMeta im = tpl.getItemMeta();
-                    name = im != null && im.hasDisplayName() ? im.displayName() : Component.translatable(tpl.getType().translationKey());
-                    have = this.countStack(p, it -> it.isSimilar(tpl));
+        if (this.isHandIn(sg)) {
+            List<PoolItem> pool = this.poolOf(sg);
+            if (sg.type.equals("pool")) {
+                int complete = 0;
+                for (int i = 0; i < pool.size(); i++) {
+                    if (st.pool != null && i < st.pool.length && st.pool[i] >= pool.get(i).amount) {
+                        complete++;
+                    }
                 }
-            } catch (RuntimeException ex) {
-                name = Component.text("?");
+                return out.append(LEGACY.deserialize(" &7(віддано " + complete + "/" + pool.size() + " пунктів)")).append(this.npcSuffix(sg.npc));
             }
-            return out.append(LEGACY.deserialize(" &7(" + Math.min(have, sg.amount) + "/" + sg.amount + " "))
-                .append(name.colorIfAbsent(net.kyori.adventure.text.format.NamedTextColor.GRAY))
+            PoolItem one = pool.get(0);
+            long got = st.pool != null && st.pool.length > 0 ? st.pool[0] : 0L;
+            return out.append(LEGACY.deserialize(" &7(віддано " + Math.min(got, one.amount) + "/" + one.amount + " "))
+                .append(this.poolName(one).colorIfAbsent(net.kyori.adventure.text.format.NamedTextColor.GRAY))
                 .append(LEGACY.deserialize("&7)"))
                 .append(this.npcSuffix(sg.npc));
         }
         if (sg.type.equals("talk")) {
             return out.append(this.npcSuffix(sg.npc));
-        }
-        if (sg.type.equals("pool")) {
-            int totalItems = sg.pool.size();
-            int complete = 0;
-            for (int i = 0; i < totalItems; i++) {
-                if (st.pool != null && i < st.pool.length && st.pool[i] >= sg.pool.get(i).amount) {
-                    complete++;
-                }
-            }
-            return out.append(LEGACY.deserialize(" &7(" + complete + "/" + totalItems + " пунктів)")).append(this.npcSuffix(sg.npc));
         }
         if (QuestNPC.isAction(sg.type)) {
             return out.append(LEGACY.deserialize(" &7(" + st.count + "/" + Math.max(1, sg.amount) + ")"));
@@ -3218,35 +3169,13 @@ TabExecutor {
             if (sg.npc >= 0) {
                 continue;
             }
-            ItemStack take = null;
-            String label = "";
-            if (sg.type.equals("deliver") && sg.material != null) {
-                if (p.getInventory().containsAtLeast(new ItemStack(sg.material), sg.amount)) {
-                    take = new ItemStack(sg.material, sg.amount);
-                    label = sg.material.name();
-                }
-            } else if (sg.type.equals("item")) {
-                try {
-                    ItemStack tpl = this.stackOf(sg.stack);
-                    ItemStack one = tpl.clone();
-                    one.setAmount(1);
-                    if (p.getInventory().containsAtLeast(one, sg.amount)) {
-                        take = tpl;
-                        take.setAmount(sg.amount);
-                        label = this.stackLabel(sg);
-                    }
-                } catch (RuntimeException ex) {
-                    continue;
-                }
-            }
-            if (take == null) {
+            boolean auto = sg.type.equals("deliver") && sg.material != null || sg.type.equals("item");
+            if (!auto || !this.hasLoose(p, sg)) {
                 continue;
             }
-            p.getInventory().removeItem(new ItemStack[]{take});
-            p.sendMessage(this.text("&7З інвентаря забрано: &f" + sg.amount + " x " + label));
-            this.advance(p, q, st);
-            if (!sg.reply.isBlank()) {
-                p.sendMessage(this.fmt(sg.reply, p));
+            String r = this.handInQuiet(p, q, st, sg, false, false);
+            if (r != null && !r.isBlank()) {
+                p.sendMessage(this.fmt(r, p));
             }
         }
     }
@@ -5231,8 +5160,29 @@ TabExecutor {
         return 0L;
     }
 
-    /** Забирає до need предметів набору: спершу окремі, потім з шалкерів і рюкзаків. Контейнери лишаються гравцеві. */
-    private long takePool(Player p, PoolItem pi, long need) {
+    /** Спільна віддача предметів: за назвою, точний предмет і набір. */
+    private boolean isHandIn(Stage sg) {
+        return sg.type.equals("pool") || sg.type.equals("deliver") || sg.type.equals("item");
+    }
+
+    private List<PoolItem> poolOf(Stage sg) {
+        if (sg.type.equals("pool")) {
+            return sg.pool;
+        }
+        List<PoolItem> out = new ArrayList<>();
+        PoolItem pi = new PoolItem();
+        pi.amount = Math.max(1, sg.amount);
+        pi.material = sg.material;
+        if (sg.type.equals("item")) {
+            pi.exact = true;
+            pi.stack = sg.stack;
+        }
+        out.add(pi);
+        return out;
+    }
+
+    /** Забирає лише окремі предмети (без вмісту шалкерів і рюкзаків). */
+    private long takeLoose(Player p, PoolItem pi, long need) {
         if (need <= 0L) {
             return 0L;
         }
@@ -5255,6 +5205,21 @@ TabExecutor {
                 inv.setItem(k, r);
             }
         }
+        return need - left;
+    }
+
+    /** Забирає до need предметів: спершу окремі, потім з шалкерів і рюкзаків. Контейнери лишаються гравцеві. */
+    private long takePool(Player p, PoolItem pi, long need) {
+        if (need <= 0L) {
+            return 0L;
+        }
+        long left = need - this.takeLoose(p, pi, need);
+        if (left <= 0L) {
+            return need;
+        }
+        ItemStack sample = this.poolStack(pi);
+        org.bukkit.inventory.PlayerInventory inv = p.getInventory();
+        ItemStack[] all = inv.getContents();
         for (int k = 0; k < all.length && left > 0L; k++) {
             ItemStack it = all[k];
             if (it == null || it.getType().isAir() || k >= 36 && k <= 39 || this.sameAs(pi, sample, it) || this.contentsOf(it) == null) {
@@ -5271,23 +5236,25 @@ TabExecutor {
     }
 
     private long[] poolProgress(QState st, Stage sg) {
-        if (st.pool == null || st.pool.length != sg.pool.size()) {
-            st.pool = new long[sg.pool.size()];
+        int n = this.poolOf(sg).size();
+        if (st.pool == null || st.pool.length != n) {
+            st.pool = new long[n];
         }
         return st.pool;
     }
 
     private Component poolChecklist(Stage sg, QState st, long[] have) {
+        List<PoolItem> pool = this.poolOf(sg);
         Component out = LEGACY.deserialize("&6Потрібно принести:");
-        for (int i = 0; i < sg.pool.size(); i++) {
-            PoolItem pi = sg.pool.get(i);
+        for (int i = 0; i < pool.size(); i++) {
+            PoolItem pi = pool.get(i);
             long done = st != null && st.pool != null && i < st.pool.length ? st.pool[i] : 0L;
             boolean ok = done >= pi.amount;
             Component line = Component.newline().append(LEGACY.deserialize(ok ? "&a✔ " : "&f○ "))
                 .append(this.poolName(pi).colorIfAbsent(net.kyori.adventure.text.format.NamedTextColor.WHITE))
-                .append(LEGACY.deserialize(" &7" + done + "/" + pi.amount));
+                .append(LEGACY.deserialize(" &7віддано " + done + "/" + pi.amount));
             if (have != null && !ok && have[i] > 0L) {
-                line = line.append(LEGACY.deserialize(" &8(у тебе: " + have[i] + ")"));
+                line = line.append(LEGACY.deserialize(" &8(в інвентарі: " + have[i] + ")"));
             }
             out = out.append(line);
         }
@@ -5295,43 +5262,112 @@ TabExecutor {
     }
 
     private boolean poolComplete(Stage sg, QState st) {
-        for (int i = 0; i < sg.pool.size(); i++) {
+        List<PoolItem> pool = this.poolOf(sg);
+        for (int i = 0; i < pool.size(); i++) {
             long done = st.pool != null && i < st.pool.length ? st.pool[i] : 0L;
-            if (done < sg.pool.get(i).amount) {
+            if (done < pool.get(i).amount) {
                 return false;
             }
         }
         return true;
     }
 
+    /** Чи є в окремих предметах хоч щось потрібне (дешева перевірка для автоматичної віддачі). */
+    private boolean hasLoose(Player p, Stage sg) {
+        if (sg.type.equals("deliver")) {
+            return sg.material != null && p.getInventory().contains(sg.material);
+        }
+        try {
+            ItemStack one = this.stackOf(sg.stack);
+            one.setAmount(1);
+            return p.getInventory().containsAtLeast(one, 1);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Віддача без вікна: забирає потрібне, що є, частиною. Повертає текст відповіді NPC
+     * (коли етап завершено або нічого немає і задано «відповідь, якщо немає»), інакше null.
+     */
+    private String handInQuiet(Player p, Quest q, QState st, Stage sg, boolean containers, boolean announceMissing) {
+        List<PoolItem> pool = this.poolOf(sg);
+        long[] done = this.poolProgress(st, sg);
+        long total = 0L;
+        for (int i = 0; i < pool.size(); i++) {
+            PoolItem pi = pool.get(i);
+            long need = pi.amount - done[i];
+            if (need <= 0L) {
+                continue;
+            }
+            long taken = containers ? this.takePool(p, pi, need) : this.takeLoose(p, pi, need);
+            if (taken > 0L) {
+                done[i] += taken;
+                total += taken;
+                p.sendMessage(this.text("&7Віддано: &f" + taken + " x ").append(this.poolName(pi)));
+            }
+        }
+        if (total > 0L) {
+            this.progressDirty = true;
+        }
+        if (this.poolComplete(sg, st)) {
+            String reply = sg.reply;
+            this.advance(p, q, st);
+            return reply.isBlank() ? null : reply;
+        }
+        if (total == 0L && announceMissing) {
+            if (!sg.replyFail.isBlank()) {
+                return sg.replyFail;
+            }
+            Component msg = this.text("&eПотрібно принести:");
+            for (int i = 0; i < pool.size(); i++) {
+                long left = pool.get(i).amount - done[i];
+                if (left > 0L) {
+                    msg = msg.append(Component.text(" " + left + " x ")).append(this.poolName(pool.get(i)));
+                }
+            }
+            p.sendMessage(msg);
+        }
+        return null;
+    }
+
+    /** Повернення до вікна квесту: через NPC (n != null) або через журнал (n == null). */
+    private void backToQuest(Player p, Npc n, Quest q) {
+        if (n == null) {
+            this.openQuestProgress(p, q);
+        } else {
+            this.openQuestDetail(p, n, q);
+        }
+    }
+
     private void openPoolHandIn(Player p, Npc n, Quest q) {
         QState st = this.stateOf(p, q.id);
-        if (st == null || !"ACTIVE".equals(st.status) || st.stage >= q.stages.size() || !q.stages.get(st.stage).type.equals("pool")) {
-            this.openQuestDetail(p, n, q);
+        if (st == null || !"ACTIVE".equals(st.status) || st.stage >= q.stages.size() || !this.isHandIn(q.stages.get(st.stage))) {
+            this.backToQuest(p, n, q);
             return;
         }
         Stage sg = q.stages.get(st.stage);
         this.poolProgress(st, sg);
-        PoolScan sc = this.scanPool(p, sg.pool, false);
+        PoolScan sc = this.scanPool(p, this.poolOf(sg), false);
         List<DialogBody> body = new ArrayList<>();
         body.add(DialogBody.plainMessage(this.poolChecklist(sg, st, sc.have)));
         body.add(this.para("&7Враховуються й предмети всередині шалкерів та рюкзаків. Самі шалкери й рюкзаки лишаються у вас."));
         List<ActionButton> buttons = new ArrayList<>();
         buttons.add(this.btn("&aВіддати все, що є", v -> this.sync(() -> this.giveAllPool(p, n, q))));
         buttons.add(this.btn("&7Де що лежить (деталі)", v -> this.sync(() -> this.openPoolDetails(p, n, q))));
-        p.showDialog((DialogLike) this.dialog("&6Набір предметів",
+        p.showDialog((DialogLike) this.dialog("&6Віддати предмети",
             body, List.of(),
-            (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Назад", v -> this.sync(() -> this.openQuestDetail(p, n, q))), (int) 1)));
+            (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Назад", v -> this.sync(() -> this.backToQuest(p, n, q))), (int) 1)));
     }
 
     private void openPoolDetails(Player p, Npc n, Quest q) {
         QState st = this.stateOf(p, q.id);
-        if (st == null || st.stage >= q.stages.size() || !q.stages.get(st.stage).type.equals("pool")) {
-            this.openQuestDetail(p, n, q);
+        if (st == null || st.stage >= q.stages.size() || !this.isHandIn(q.stages.get(st.stage))) {
+            this.backToQuest(p, n, q);
             return;
         }
         Stage sg = q.stages.get(st.stage);
-        PoolScan sc = this.scanPool(p, sg.pool, true);
+        PoolScan sc = this.scanPool(p, this.poolOf(sg), true);
         Component all = LEGACY.deserialize("&6Шалкери й рюкзаки в інвентарі:");
         if (sc.details.isEmpty()) {
             all = all.append(Component.newline()).append(LEGACY.deserialize("&7Потрібних предметів у контейнерах немає."));
@@ -5347,33 +5383,36 @@ TabExecutor {
 
     private void giveAllPool(Player p, Npc n, Quest q) {
         QState st = this.stateOf(p, q.id);
-        if (st == null || !"ACTIVE".equals(st.status) || st.stage >= q.stages.size() || !q.stages.get(st.stage).type.equals("pool")) {
-            this.openQuestDetail(p, n, q);
+        if (st == null || !"ACTIVE".equals(st.status) || st.stage >= q.stages.size() || !this.isHandIn(q.stages.get(st.stage))) {
+            this.backToQuest(p, n, q);
             return;
         }
         Stage sg = q.stages.get(st.stage);
-        long[] done = this.poolProgress(st, sg);
-        long total = 0L;
-        for (int i = 0; i < sg.pool.size(); i++) {
-            PoolItem pi = sg.pool.get(i);
-            long taken = this.takePool(p, pi, pi.amount - done[i]);
-            if (taken > 0L) {
-                done[i] += taken;
-                total += taken;
-                p.sendMessage(this.text("&7Віддано: &f" + taken + " x ").append(this.poolName(pi)));
+        List<PoolItem> pool = this.poolOf(sg);
+        long[] before = this.poolProgress(st, sg).clone();
+        String reply = this.handInQuiet(p, q, st, sg, true, false);
+        long moved = 0L;
+        long[] now = st.pool;
+        if (now == null) {
+            moved = 1L;
+        } else {
+            for (int i = 0; i < before.length && i < now.length; i++) {
+                moved += now[i] - before[i];
             }
         }
-        if (total == 0L && !sg.pool.isEmpty()) {
+        if (moved <= 0L && !pool.isEmpty()) {
             p.sendMessage(this.text("&eУ вас немає потрібних предметів."));
         }
-        this.progressDirty = true;
-        if (this.poolComplete(sg, st)) {
-            String reply = sg.reply;
-            this.advance(p, q, st);
-            if (!reply.isBlank()) {
+        QState cur = this.stateOf(p, q.id);
+        boolean advanced = cur == null || cur.stage != st.stage || !"ACTIVE".equals(cur.status) || st.pool == null;
+        if (advanced) {
+            if (reply != null && n != null) {
                 this.openReply(p, n, reply);
             } else {
-                this.openQuestDetail(p, n, q);
+                if (reply != null) {
+                    p.sendMessage(this.fmt(reply, p));
+                }
+                this.backToQuest(p, n, q);
             }
         } else {
             this.openPoolHandIn(p, n, q);
@@ -5605,8 +5644,15 @@ TabExecutor {
         }
         body.add(DialogBody.plainMessage((Component) this.fmt(sb.toString(), p)));
         body.add(DialogBody.plainMessage(LEGACY.deserialize("&6Зараз: ").append(this.describeC(p, q, st))));
-        if (!ready && st.stage < q.stages.size() && q.stages.get(st.stage).type.equals("pool")) {
-            body.add(DialogBody.plainMessage(this.poolChecklist(q.stages.get(st.stage), st, null)));
+        boolean poolHere = !ready && st.stage < q.stages.size() && this.isHandIn(q.stages.get(st.stage));
+        if (poolHere) {
+            Stage ps = q.stages.get(st.stage);
+            this.poolProgress(st, ps);
+            body.add(DialogBody.plainMessage(this.poolChecklist(ps, st, this.scanPool(p, this.poolOf(ps), false).have)));
+            if (ps.npc >= 0) {
+                Npc target = this.npcs.get(ps.npc);
+                body.add(DialogBody.plainMessage((Component) this.fmt("&7Віддати набір треба NPC: &f" + (target == null ? "№" + ps.npc : target.name), p)));
+            }
         }
         if (q.timeLimit > 0L && "ACTIVE".equals(st.status) && st.startedAt > 0L) {
             long left = Math.max(0L, st.startedAt + q.timeLimit * 1000L - System.currentTimeMillis());
@@ -5617,6 +5663,9 @@ TabExecutor {
             body.add(DialogBody.plainMessage(rw));
         }
         List<ActionButton> buttons = new ArrayList<>();
+        if (poolHere && q.stages.get(st.stage).npc < 0) {
+            buttons.add(this.btn("&aВіддати предмети (набір)", v -> this.sync(() -> this.openPoolHandIn(p, null, q))));
+        }
         Quest tq = this.trackedQuest(p);
         if (q != tq) {
             buttons.add(this.btn("&eВідстежувати на панелі", v -> this.sync(() -> {
@@ -5631,6 +5680,62 @@ TabExecutor {
         }
         p.showDialog((DialogLike) this.dialog("&6" + q.name, body, List.of(),
             (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Назад до журналу", v -> this.sync(() -> this.openJournal(p))), (int) 1)));
+    }
+
+    // ======================= ДІАГНОСТИКА BEDROCK (Geyser + Floodgate) =======================
+
+    /** true/false = гравець Bedrock чи ні; null = Floodgate не знайдено. */
+    private Boolean isBedrock(Player p) {
+        try {
+            Class<?> api = Class.forName("org.geysermc.floodgate.api.FloodgateApi");
+            Object inst = api.getMethod("getInstance").invoke(null);
+            return (Boolean) api.getMethod("isFloodgatePlayer", java.util.UUID.class).invoke(inst, p.getUniqueId());
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** Швидкий тест: що з інтерфейсу плагіна бачить гравець (Java чи Bedrock). */
+    private void runBedrockTest(Player p) {
+        Boolean bed = this.isBedrock(p);
+        int bedrockOnline = 0;
+        for (Player o : Bukkit.getOnlinePlayers()) {
+            if (Boolean.TRUE.equals(this.isBedrock(o))) {
+                bedrockOnline++;
+            }
+        }
+        p.sendMessage(this.text("&6Тест Bedrock/Java:"));
+        p.sendMessage(this.text("&7Floodgate: " + (bed == null ? "&cне знайдено" : "&aзнайдено")));
+        p.sendMessage(this.text("&7Ти: &f" + (bed == null ? "невідомо" : bed ? "Bedrock-гравець" : "Java-гравець") + "&7. Bedrock-гравців онлайн: &f" + bedrockOnline));
+        p.sendMessage(this.text("&7Далі перевір по черзі, що ти бачиш: 1) знак «!» над головою (10 с), 2) панель зверху (10 с), 3) повідомлення над хотбаром, 4) вікно з полем вводу."));
+
+        org.bukkit.entity.TextDisplay marker = p.getWorld().spawn(p.getLocation().add(0.0, 2.6, 0.0), org.bukkit.entity.TextDisplay.class, d0 -> {
+            d0.setPersistent(false);
+            d0.setVisibleByDefault(false);
+            d0.text(LEGACY.deserialize("&e&l!"));
+            d0.setBillboard(org.bukkit.entity.Display.Billboard.CENTER);
+            d0.setBackgroundColor(org.bukkit.Color.fromARGB(0, 0, 0, 0));
+        });
+        p.showEntity(this, marker);
+        net.kyori.adventure.bossbar.BossBar bar = net.kyori.adventure.bossbar.BossBar.bossBar(
+            LEGACY.deserialize("&6Тест панелі: якщо ти це бачиш, панель працює"), 0.5f,
+            net.kyori.adventure.bossbar.BossBar.Color.GREEN, net.kyori.adventure.bossbar.BossBar.Overlay.PROGRESS);
+        p.showBossBar(bar);
+        p.sendActionBar(this.text("&aТест рядка над хотбаром"));
+        Bukkit.getScheduler().runTaskLater((Plugin) this, () -> {
+            if (marker.isValid()) {
+                marker.remove();
+            }
+            p.hideBossBar(bar);
+        }, 200L);
+
+        ConfirmationType type = DialogType.confirmation(
+            (ActionButton) this.btn("&aПрацює", v -> this.sync(() -> p.sendMessage(this.text("&aВікно працює. Введено: &f" + QuestNPC.clean(v.apply("testtext"), "(порожньо)"))))),
+            (ActionButton) this.btn("&7Закрити", v -> this.sync(() -> p.sendMessage(this.text("&7Вікно закрито.")))));
+        p.showDialog((DialogLike) this.dialog("&6Тест вікна",
+            List.of(this.para("Якщо ти бачиш це вікно, діалоги працюють. Введи будь-що й натисни «Працює».")),
+            List.of(this.line("testtext", "Текст для перевірки поля вводу", "", 30)),
+            (DialogType) type));
     }
 
     private Npc byArg(String[] a) {
@@ -5650,7 +5755,7 @@ TabExecutor {
             return List.of();
         }
         if (a.length == 1) {
-            return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+            return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
         }
         if (a.length == 2 && (a[0].equalsIgnoreCase("remove") || a[0].equalsIgnoreCase("tp"))) {
             return this.npcs.keySet().stream().map(String::valueOf).filter(x -> x.startsWith(a[1])).toList();
