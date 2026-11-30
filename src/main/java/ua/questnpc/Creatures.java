@@ -31,6 +31,13 @@ import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.meta.SkullMeta;
+import net.kyori.adventure.text.Component;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EntityEquipment;
@@ -112,6 +119,14 @@ final class Creatures implements Listener {
         boolean vanillaDrops;
         int xp;
         String hitEffect = "";
+        String skin = "";
+        List<String> sayAttack = new ArrayList<>();
+        List<String> sayDeath = new ArrayList<>();
+        List<String> sayIdle = new ArrayList<>();
+        List<String> sayHire = new ArrayList<>();
+        int idleMin = 30;
+        int idleMax = 90;
+        int chatRadius = 20;
         List<String> commands = new ArrayList<>();
         String[] gear = {"", "", "", "", "", ""};
         List<Drop> drops = new ArrayList<>();
@@ -148,6 +163,9 @@ final class Creatures implements Listener {
     private final Map<UUID, List<Contract>> contracts = new HashMap<>();
     private final Map<UUID, Map<UUID, Long>> damagers = new HashMap<>();
     private final Map<UUID, BossBar> bars = new HashMap<>();
+    private final Map<UUID, Long> nextSay = new HashMap<>();
+    private final Map<UUID, Long> lastAttackSay = new HashMap<>();
+    private final Map<String, ItemStack> heads = new HashMap<>();
     private final File file;
     private boolean dirty;
 
@@ -166,6 +184,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpawners, 100L, 100L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMercs, 40L, 10L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickBars, 40L, 20L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
             if (dirty) {
                 save();
@@ -311,6 +330,14 @@ final class Creatures implements Listener {
                 d.boss = s.getBoolean("boss", false);
                 d.ally = s.getBoolean("ally", false);
                 d.vanillaDrops = s.getBoolean("vanilla-drops", false);
+                d.skin = s.getString("skin", "");
+                d.sayAttack = new ArrayList<>(s.getStringList("say-attack"));
+                d.sayDeath = new ArrayList<>(s.getStringList("say-death"));
+                d.sayIdle = new ArrayList<>(s.getStringList("say-idle"));
+                d.sayHire = new ArrayList<>(s.getStringList("say-hire"));
+                d.idleMin = Math.max(5, s.getInt("idle-min", 30));
+                d.idleMax = Math.max(d.idleMin, s.getInt("idle-max", 90));
+                d.chatRadius = Math.max(3, s.getInt("chat-radius", 20));
                 d.xp = s.getInt("xp", 0);
                 d.hitEffect = s.getString("hit-effect", "");
                 d.commands = new ArrayList<>(s.getStringList("commands"));
@@ -402,6 +429,14 @@ final class Creatures implements Listener {
             y.set(b + "boss", d.boss);
             y.set(b + "ally", d.ally);
             y.set(b + "vanilla-drops", d.vanillaDrops);
+            y.set(b + "skin", d.skin);
+            y.set(b + "say-attack", d.sayAttack);
+            y.set(b + "say-death", d.sayDeath);
+            y.set(b + "say-idle", d.sayIdle);
+            y.set(b + "say-hire", d.sayHire);
+            y.set(b + "idle-min", d.idleMin);
+            y.set(b + "idle-max", d.idleMax);
+            y.set(b + "chat-radius", d.chatRadius);
             y.set(b + "xp", d.xp);
             y.set(b + "hit-effect", d.hitEffect);
             y.set(b + "commands", d.commands);
@@ -502,6 +537,9 @@ final class Creatures implements Listener {
                 eq.setDropChance(GEAR_SLOTS[i], 0f);
             }
         }
+        if (!d.skin.isBlank() && d.gear[0].isBlank() && eq != null) {
+            applySkinHead(le, d.skin);
+        }
         le.setRemoveWhenFarAway(false);
         le.setPersistent(!d.ally);
         le.getPersistentDataContainer().set(keyDef, PersistentDataType.STRING, d.id);
@@ -601,6 +639,107 @@ final class Creatures implements Listener {
         }
     }
 
+    // ============================================================ skin + speech
+
+    /** Голова гравця на моба: профіль з нікнеймом довантажується асинхронно. */
+    private void applySkinHead(LivingEntity le, String nick) {
+        EntityEquipment eq = le.getEquipment();
+        if (eq == null) {
+            return;
+        }
+        ItemStack cached = heads.get(nick.toLowerCase(Locale.ROOT));
+        if (cached != null) {
+            eq.setHelmet(cached.clone());
+            eq.setDropChance(EquipmentSlot.HEAD, 0f);
+            return;
+        }
+        com.destroystokyo.paper.profile.PlayerProfile profile = Bukkit.createProfile(nick);
+        profile.update().thenAccept(res -> pl.sync(() -> {
+            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+            if (head.getItemMeta() instanceof SkullMeta sm) {
+                sm.setPlayerProfile(res == null ? profile : res);
+                head.setItemMeta(sm);
+            }
+            heads.put(nick.toLowerCase(Locale.ROOT), head);
+            if (le.isValid()) {
+                le.getEquipment().setHelmet(head.clone());
+                le.getEquipment().setDropChance(EquipmentSlot.HEAD, 0f);
+            }
+        })).exceptionally(ex -> {
+            pl.getLogger().warning("Не вдалося завантажити скін '" + nick + "': " + ex.getMessage());
+            return null;
+        });
+    }
+
+    /** Репліка в локальному чаті: бачать лише гравці поруч. {player} = ім'я гравця, якщо відоме. */
+    private void say(Entity who, Def d, List<String> lines, String player) {
+        if (lines == null || lines.isEmpty() || who == null) {
+            return;
+        }
+        String line = lines.get(ThreadLocalRandom.current().nextInt(lines.size()))
+                .replace("{player}", player == null ? "" : player);
+        Component msg = Component.empty().append(QuestNPC.colored(d.name)).append(QuestNPC.colored("&7: &f" + line));
+        double r2 = (double) d.chatRadius * d.chatRadius;
+        for (Player p : who.getWorld().getPlayers()) {
+            if (p.getLocation().distanceSquared(who.getLocation()) <= r2) {
+                p.sendMessage(msg);
+            }
+        }
+    }
+
+    private Player nearestPlayer(Entity e, double range) {
+        Player best = null;
+        double bd = range * range;
+        for (Player p : e.getWorld().getPlayers()) {
+            double dd = p.getLocation().distanceSquared(e.getLocation());
+            if (dd <= bd) {
+                bd = dd;
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    private void idleSay(UUID id, long now) {
+        Entity e = Bukkit.getEntity(id);
+        String did = e == null ? null : defIdOf(e);
+        Def d = did == null ? null : defs.get(did);
+        if (d == null || d.sayIdle.isEmpty() || !e.isValid()) {
+            return;
+        }
+        Long due = nextSay.get(id);
+        if (due == null) {
+            nextSay.put(id, now + (d.idleMin + ThreadLocalRandom.current().nextInt(d.idleMax - d.idleMin + 1)) * 1000L);
+            return;
+        }
+        if (now < due) {
+            return;
+        }
+        Player near = nearestPlayer(e, d.chatRadius);
+        if (near != null) {
+            say(e, d, d.sayIdle, near.getName());
+        }
+        nextSay.put(id, now + (d.idleMin + ThreadLocalRandom.current().nextInt(d.idleMax - d.idleMin + 1)) * 1000L);
+    }
+
+    private void tickSpeech() {
+        long now = System.currentTimeMillis();
+        for (List<Contract> list : contracts.values()) {
+            for (Contract c : list) {
+                if (c.entity != null) {
+                    idleSay(c.entity, now);
+                }
+            }
+        }
+        for (Spawner sp : spawners.values()) {
+            for (UUID u : sp.alive) {
+                idleSay(u, now);
+            }
+        }
+        nextSay.keySet().removeIf(u -> Bukkit.getEntity(u) == null);
+        lastAttackSay.keySet().removeIf(u -> Bukkit.getEntity(u) == null);
+    }
+
     private void tickBars() {
         for (Iterator<Map.Entry<UUID, BossBar>> it = bars.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<UUID, BossBar> en = it.next();
@@ -656,6 +795,9 @@ final class Creatures implements Listener {
         if (d == null) {
             return;
         }
+        Player lastHitter = le.getKiller() != null ? le.getKiller() : nearestPlayer(le, d.chatRadius);
+        say(le, d, d.sayDeath, lastHitter == null ? "" : lastHitter.getName());
+        nextSay.remove(le.getUniqueId());
         if (d.ally) {
             UUID owner = ownerOf(le);
             e.getDrops().clear();
@@ -808,6 +950,14 @@ final class Creatures implements Listener {
         String did = defIdOf(src);
         if (did != null) {
             Def sd = defs.get(did);
+            if (sd != null && !sd.sayAttack.isEmpty()) {
+                long nowMs = System.currentTimeMillis();
+                Long last = lastAttackSay.get(src.getUniqueId());
+                if (last == null || nowMs - last > 8000L) {
+                    lastAttackSay.put(src.getUniqueId(), nowMs);
+                    say(src, sd, sd.sayAttack, victim instanceof Player vp ? vp.getName() : (who == null ? "" : who.getName()));
+                }
+            }
             if (sd != null && !sd.hitEffect.isBlank()) {
                 String[] p = sd.hitEffect.split(":");
                 PotionEffectType t = effectType(p[0].trim());
@@ -959,6 +1109,9 @@ final class Creatures implements Listener {
                 + (d.duration > 0 ? " &7(на " + QuestNPC.fmtDuration(d.duration) + ")" : "")));
         p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_YES, 1f, 1f);
         pl.achievements.onHire(p);
+        if (c.entity != null) {
+            say(Bukkit.getEntity(c.entity), d, d.sayHire, p.getName());
+        }
         return true;
     }
 
@@ -1162,6 +1315,7 @@ final class Creatures implements Listener {
         d.scale = Math.max(0.0625, Math.min(16.0, dbl(v.apply("scl"), 1.0)));
         d.xp = Math.max(0, intOf(v.apply("xp"), 0));
         d.hitEffect = hit;
+        d.skin = QuestNPC.clean(v.apply("cskin"), "");
         d.commands = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("cmds"), "")));
         if (d.ally) {
             d.price = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("price"), "")));
@@ -1179,6 +1333,7 @@ final class Creatures implements Listener {
         List<DialogInput> in = new ArrayList<>();
         in.add(pl.line("cname", "Назва (кольори &, hex, градієнт)", d.name, 80));
         in.add(pl.line("ctype", "Тип істоти (ZOMBIE, SKELETON, SPIDER, VINDICATOR...)", d.type, 40));
+        in.add(pl.line("cskin", "Скін: нік гравця (голова на моба; порожньо = без голови)", d.skin, 16));
         in.add(pl.line("hp", "Здоров'я", fmt(d.health), 8));
         in.add(pl.line("dmg", "Шкода (порожньо = стандартна)", d.damage < 0 ? "" : fmt(d.damage), 8));
         in.add(pl.line("spd", "Швидкість (порожньо = стандартна, звичайна ~0.23)", d.speed < 0 ? "" : fmt(d.speed), 8));
@@ -1236,6 +1391,11 @@ final class Creatures implements Listener {
             save();
             openEditor(p, d);
         })));
+        b.add(pl.btn("&dФрази в чаті (" + (d.sayAttack.size() + d.sayDeath.size() + d.sayIdle.size() + d.sayHire.size()) + ")", v -> pl.sync(() -> {
+            applyFields(p, d, v);
+            save();
+            openSay(p, d);
+        })));
         b.add(pl.btn("&dОдяг і зброя", v -> pl.sync(() -> {
             applyFields(p, d, v);
             save();
@@ -1270,60 +1430,200 @@ final class Creatures implements Listener {
                 "Назва: " + d.name + " &8(QuestNPC " + pl.getPluginMeta().getVersion() + ")", in, b, () -> openList(p));
     }
 
+    // ---- вікна-комірки: одяг і лут ----
+
+    private static final class GearHolder implements InventoryHolder {
+        final Def def;
+        Inventory inv;
+
+        GearHolder(Def def) {
+            this.def = def;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inv;
+        }
+    }
+
+    private static final class LootHolder implements InventoryHolder {
+        final Def def;
+        final List<Drop> shown = new ArrayList<>();
+        Inventory inv;
+
+        LootHolder(Def def) {
+            this.def = def;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inv;
+        }
+    }
+
+    private ItemStack pane() {
+        ItemStack it = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        var m = it.getItemMeta();
+        m.displayName(Component.text(" "));
+        it.setItemMeta(m);
+        return it;
+    }
+
     private void openGear(Player p, Def d) {
-        List<ActionButton> b = new ArrayList<>();
+        GearHolder h = new GearHolder(d);
+        Inventory inv = Bukkit.createInventory(h, 9, Component.text("Голова | Груди | Штани | Боти | Зброя | Ліва рука"));
+        h.inv = inv;
         for (int i = 0; i < 6; i++) {
-            final int slot = i;
-            String cur;
-            if (d.gear[i].isBlank()) {
-                cur = "&8порожньо";
-            } else {
+            if (!d.gear[i].isBlank()) {
                 try {
-                    cur = "&f" + pl.itemNameStr(pl.decode(d.gear[i]));
-                } catch (RuntimeException ex) {
-                    cur = "&cпошкоджено";
+                    inv.setItem(i, pl.decode(d.gear[i]));
+                } catch (RuntimeException ignored) {
                 }
             }
-            b.add(pl.btn(GEAR_NAMES[i] + ": " + cur + " &7(взяти з лівої руки)", v -> pl.sync(() -> {
-                ItemStack held = p.getInventory().getItemInOffHand();
-                if (held.getType().isAir()) {
-                    p.sendMessage(pl.text("&cПоклади предмет у ліву руку (клавіша F) і натисни ще раз."));
-                } else {
-                    ItemStack one = held.clone();
-                    one.setAmount(1);
-                    d.gear[slot] = pl.encode(one);
-                    save();
-                }
-                openGear(p, d);
-            })));
         }
-        b.add(pl.btn("&cОчистити все", v -> pl.sync(() -> {
-            java.util.Arrays.fill(d.gear, "");
+        for (int i = 6; i < 9; i++) {
+            inv.setItem(i, pane());
+        }
+        p.openInventory(inv);
+        p.sendMessage(pl.text("&7Клади предмети в комірки по порядку: голова, груди, штани, боти, зброя, ліва рука. Закрий вікно, щоб зберегти."));
+    }
+
+    private void openLootBox(Player p, Def d) {
+        LootHolder h = new LootHolder(d);
+        Inventory inv = Bukkit.createInventory(h, 54, Component.text("Лут: " + stripName(d)));
+        h.inv = inv;
+        int i = 0;
+        for (Drop dr : d.drops) {
+            if (i >= 54) {
+                break;
+            }
+            ItemStack it = dropItem(dr, dr.max);
+            if (it == null) {
+                continue;
+            }
+            h.shown.add(dr);
+            inv.setItem(i++, it);
+        }
+        p.openInventory(inv);
+        p.sendMessage(pl.text("&7Перетягуй предмети у вікно: кількість у стаку = кількість луту. Закрий вікно, щоб зберегти. Шанс і квест змінюй у списку луту."));
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onGuiClick(InventoryClickEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof GearHolder
+                && e.getClickedInventory() == e.getView().getTopInventory() && e.getSlot() >= 6) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onGuiDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof GearHolder) {
+            for (int slot : e.getRawSlots()) {
+                if (slot >= 6 && slot < 9) {
+                    e.setCancelled(true);
+                    return;
+                }
+            }
+        }
+    }
+
+    @EventHandler
+    public void onGuiClose(InventoryCloseEvent e) {
+        if (!(e.getPlayer() instanceof Player p)) {
+            return;
+        }
+        InventoryHolder holder = e.getInventory().getHolder();
+        if (holder instanceof GearHolder gh) {
+            for (int i = 0; i < 6; i++) {
+                ItemStack it = e.getInventory().getItem(i);
+                gh.def.gear[i] = it == null || it.getType().isAir() ? "" : pl.encode(it.clone());
+            }
             save();
-            openGear(p, d);
-        })));
-        pl.showMenu(p, "&5Одяг і зброя", "Клацни слот, тримаючи потрібний предмет у лівій руці.", List.of(), b, () -> openEditor(p, d));
+            p.sendMessage(pl.text("&aОдяг збережено."));
+            Bukkit.getScheduler().runTask(pl, () -> openEditor(p, gh.def));
+        } else if (holder instanceof LootHolder lh) {
+            List<Drop> old = new ArrayList<>(lh.def.drops);
+            List<Drop> out = new ArrayList<>();
+            for (ItemStack it : e.getInventory().getContents()) {
+                if (it == null || it.getType().isAir()) {
+                    continue;
+                }
+                Drop match = null;
+                for (Drop dr : old) {
+                    if (!lh.shown.contains(dr)) {
+                        continue;
+                    }
+                    try {
+                        ItemStack ref = dr.stack.isBlank() ? new ItemStack(Material.matchMaterial(dr.material)) : pl.decode(dr.stack);
+                        if (ref.isSimilar(it)) {
+                            match = dr;
+                            break;
+                        }
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+                if (match != null) {
+                    old.remove(match);
+                    if (it.getAmount() != match.max) {
+                        match.min = it.getAmount();
+                        match.max = it.getAmount();
+                    }
+                    out.add(match);
+                } else {
+                    Drop dr = new Drop();
+                    ItemStack one = it.clone();
+                    one.setAmount(1);
+                    dr.stack = pl.encode(one);
+                    dr.material = it.getType().name();
+                    dr.min = it.getAmount();
+                    dr.max = it.getAmount();
+                    out.add(dr);
+                }
+            }
+            for (Drop dr : lh.def.drops) {
+                if (!lh.shown.contains(dr)) {
+                    out.add(dr);
+                }
+            }
+            lh.def.drops = new ArrayList<>(out);
+            save();
+            p.sendMessage(pl.text("&aЛут збережено: " + lh.def.drops.size() + " предм."));
+            Bukkit.getScheduler().runTask(pl, () -> openDrops(p, lh.def));
+        }
+    }
+
+    private void openSay(Player p, Def d) {
+        List<DialogInput> in = new ArrayList<>();
+        in.add(pl.block("sa", "Фрази при атаці (по одній в рядок; {player} = ім'я)", String.join("\n", d.sayAttack), 600));
+        in.add(pl.block("sd", "Фрази при смерті", String.join("\n", d.sayDeath), 600));
+        in.add(pl.block("si", "Фрази «просто так» (через випадкові проміжки)", String.join("\n", d.sayIdle), 600));
+        if (d.ally) {
+            in.add(pl.block("sh", "Фрази при наймі", String.join("\n", d.sayHire), 600));
+        }
+        in.add(pl.line("imin", "Пауза між фразами: від, секунд", String.valueOf(d.idleMin), 5));
+        in.add(pl.line("imax", "до, секунд", String.valueOf(d.idleMax), 5));
+        in.add(pl.line("crad", "Радіус локального чату, блоків", String.valueOf(d.chatRadius), 4));
+        pl.showMenu(p, "&5Фрази: " + stripName(d), "Фраза обирається випадково з рядків. Її бачать лише гравці поруч.", in, List.of(
+                pl.btn("&aЗберегти", v -> pl.sync(() -> {
+                    d.sayAttack = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("sa"), "")));
+                    d.sayDeath = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("sd"), "")));
+                    d.sayIdle = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("si"), "")));
+                    if (d.ally) {
+                        d.sayHire = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("sh"), "")));
+                    }
+                    d.idleMin = Math.max(5, intOf(v.apply("imin"), 30));
+                    d.idleMax = Math.max(d.idleMin, intOf(v.apply("imax"), 90));
+                    d.chatRadius = Math.max(3, intOf(v.apply("crad"), 20));
+                    save();
+                    p.sendMessage(pl.text("&aФрази збережено."));
+                    openEditor(p, d);
+                }))), () -> openEditor(p, d));
     }
 
     private void openDrops(Player p, Def d) {
         List<ActionButton> b = new ArrayList<>();
-        b.add(pl.btn("&a+ Додати предмет з лівої руки", v -> pl.sync(() -> {
-            ItemStack held = p.getInventory().getItemInOffHand();
-            if (held.getType().isAir()) {
-                p.sendMessage(pl.text("&cПоклади предмет у ліву руку (клавіша F) і натисни ще раз."));
-                openDrops(p, d);
-                return;
-            }
-            Drop dr = new Drop();
-            ItemStack one = held.clone();
-            dr.max = dr.min = held.getAmount();
-            one.setAmount(1);
-            dr.stack = pl.encode(one);
-            dr.material = held.getType().name();
-            d.drops.add(dr);
-            save();
-            openDropEdit(p, d, dr);
-        })));
+        b.add(pl.btn("&a+ Відкрити вікно луту (перетягни предмети)", v -> pl.sync(() -> openLootBox(p, d))));
         int i = 1;
         for (Drop dr : d.drops) {
             String nm = dr.material;
