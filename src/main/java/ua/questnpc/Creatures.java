@@ -20,6 +20,11 @@ import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.Mannequin;
+import org.bukkit.util.Vector;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
+import java.util.HashSet;
+import java.util.Set;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
@@ -113,6 +118,7 @@ final class Creatures implements Listener {
         double scale = 1.0;
         boolean baby;
         boolean glow;
+        boolean playerModel;
         boolean noBurn = true;
         boolean boss;
         boolean ally;
@@ -132,6 +138,8 @@ final class Creatures implements Listener {
         List<Drop> drops = new ArrayList<>();
         /** Для найманців: ціна найму (рядки МАТЕРІАЛ:кількість) і тривалість у секундах (0 = до звільнення). */
         List<String> price = new ArrayList<>();
+        /** Ціна предметами: рядки «кількість|закодований предмет». */
+        List<String> priceItems = new ArrayList<>();
         long duration;
     }
 
@@ -151,6 +159,8 @@ final class Creatures implements Listener {
         String def;
         long until;
         UUID entity;
+        String mode = "follow";
+        long lastRegen;
     }
 
     private final QuestNPC pl;
@@ -185,6 +195,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMercs, 40L, 10L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickBars, 40L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
             if (dirty) {
                 save();
@@ -331,6 +342,7 @@ final class Creatures implements Listener {
                 d.ally = s.getBoolean("ally", false);
                 d.vanillaDrops = s.getBoolean("vanilla-drops", false);
                 d.skin = s.getString("skin", "");
+                d.playerModel = s.getBoolean("player-model", false);
                 d.sayAttack = new ArrayList<>(s.getStringList("say-attack"));
                 d.sayDeath = new ArrayList<>(s.getStringList("say-death"));
                 d.sayIdle = new ArrayList<>(s.getStringList("say-idle"));
@@ -352,6 +364,7 @@ final class Creatures implements Listener {
                     }
                 }
                 d.price = new ArrayList<>(s.getStringList("price"));
+                d.priceItems = new ArrayList<>(s.getStringList("price-items"));
                 d.duration = s.getLong("duration", 0L);
                 defs.put(id, d);
             }
@@ -398,6 +411,9 @@ final class Creatures implements Listener {
                         Contract c = new Contract();
                         c.def = p[0];
                         c.until = Long.parseLong(p[1]);
+                        if (p.length > 2) {
+                            c.mode = p[2];
+                        }
                         list.add(c);
                     }
                     if (!list.isEmpty()) {
@@ -430,6 +446,7 @@ final class Creatures implements Listener {
             y.set(b + "ally", d.ally);
             y.set(b + "vanilla-drops", d.vanillaDrops);
             y.set(b + "skin", d.skin);
+            y.set(b + "player-model", d.playerModel);
             y.set(b + "say-attack", d.sayAttack);
             y.set(b + "say-death", d.sayDeath);
             y.set(b + "say-idle", d.sayIdle);
@@ -447,6 +464,7 @@ final class Creatures implements Listener {
             }
             y.set(b + "drops", drops);
             y.set(b + "price", d.price);
+            y.set(b + "price-items", d.priceItems);
             y.set(b + "duration", d.duration);
         }
         for (Spawner s : spawners.values()) {
@@ -466,7 +484,7 @@ final class Creatures implements Listener {
         for (Map.Entry<UUID, List<Contract>> en : contracts.entrySet()) {
             List<String> list = new ArrayList<>();
             for (Contract c : en.getValue()) {
-                list.add(c.def + "|" + c.until);
+                list.add(c.def + "|" + c.until + "|" + c.mode);
             }
             y.set("contracts." + en.getKey(), list);
         }
@@ -486,12 +504,36 @@ final class Creatures implements Listener {
         }
     }
 
-    LivingEntity spawn(Def d, Location loc, UUID owner, String spawnerId) {
-        String t = validType(d.type);
-        if (t == null) {
+    /** Спавн з показом причини невдачі гравцеві й записом помилки в консоль. */
+    private LivingEntity safeSpawn(Player p, Def d, Location loc, UUID owner) {
+        try {
+            LivingEntity le = spawn(d, loc, owner, null);
+            if (le == null) {
+                p.sendMessage(pl.text("&cНе вдалося створити істоту: тип «" + d.type + "» недоступний. Спробуй ZOMBIE, SKELETON, VINDICATOR..."));
+            }
+            return le;
+        } catch (RuntimeException ex) {
+            p.sendMessage(pl.text("&cПомилка створення істоти: &f" + ex.getClass().getSimpleName() + ": " + ex.getMessage()));
+            pl.getLogger().warning("Помилка створення істоти " + d.id + ": " + ex);
+            ex.printStackTrace();
             return null;
         }
-        Entity en = loc.getWorld().spawnEntity(loc, EntityType.valueOf(t));
+    }
+
+    LivingEntity spawn(Def d, Location loc, UUID owner, String spawnerId) {
+        Entity en;
+        if (d.playerModel) {
+            en = loc.getWorld().spawn(loc, Mannequin.class, mq -> {
+                mq.setDescription(null);
+                mq.setImmovable(false);
+            });
+        } else {
+            String t = validType(d.type);
+            if (t == null) {
+                return null;
+            }
+            en = loc.getWorld().spawnEntity(loc, EntityType.valueOf(t));
+        }
         if (!(en instanceof LivingEntity le)) {
             en.remove();
             return null;
@@ -537,7 +579,9 @@ final class Creatures implements Listener {
                 eq.setDropChance(GEAR_SLOTS[i], 0f);
             }
         }
-        if (!d.skin.isBlank() && d.gear[0].isBlank() && eq != null) {
+        if (d.playerModel && le instanceof Mannequin mqe) {
+            applyPlayerProfile(mqe, d.skin);
+        } else if (!d.skin.isBlank() && d.gear[0].isBlank() && eq != null) {
             applySkinHead(le, d.skin);
         }
         le.setRemoveWhenFarAway(false);
@@ -669,6 +713,220 @@ final class Creatures implements Listener {
             pl.getLogger().warning("Не вдалося завантажити скін '" + nick + "': " + ex.getMessage());
             return null;
         });
+    }
+
+    /** Повна модель гравця: Mannequin зі скіном за ніком. */
+    private void applyPlayerProfile(Mannequin mq, String nick) {
+        if (nick == null || nick.isBlank()) {
+            return;
+        }
+        com.destroystokyo.paper.profile.PlayerProfile profile = Bukkit.createProfile(nick);
+        profile.update().thenAccept(res -> pl.sync(() -> {
+            if (mq.isValid()) {
+                mq.setProfile(ResolvableProfile.resolvableProfile(res == null ? profile : res));
+            }
+        })).exceptionally(ex -> {
+            pl.getLogger().warning("Не вдалося завантажити скін '" + nick + "': " + ex.getMessage());
+            return null;
+        });
+    }
+
+    // ---- керування моделями-гравцями (Mannequin не має AI, тож рухаємо кодом) ----
+
+    private final Map<UUID, UUID> mqTarget = new HashMap<>();
+    private final Map<UUID, Long> mqSwing = new HashMap<>();
+    private int mqTick;
+
+    private void tickMannequins() {
+        mqTick++;
+        Set<UUID> ids = new HashSet<>();
+        for (List<Contract> l : contracts.values()) {
+            for (Contract c : l) {
+                if (c.entity != null) {
+                    ids.add(c.entity);
+                }
+            }
+        }
+        for (Spawner sp : spawners.values()) {
+            ids.addAll(sp.alive);
+        }
+        long now = System.currentTimeMillis();
+        for (UUID id : ids) {
+            Entity e = Bukkit.getEntity(id);
+            if (!(e instanceof Mannequin mq) || !mq.isValid()) {
+                continue;
+            }
+            String did = defIdOf(mq);
+            Def d = did == null ? null : defs.get(did);
+            if (d == null) {
+                continue;
+            }
+            Player owner = null;
+            Contract ctr = d.ally ? contractOf(id) : null;
+            boolean stayMode = ctr != null && ctr.mode.equals("stay");
+            boolean passiveMode = ctr != null && ctr.mode.equals("passive");
+            if (d.ally) {
+                UUID ou = ownerOf(mq);
+                owner = ou == null ? null : Bukkit.getPlayer(ou);
+                if (owner == null || !owner.isOnline()) {
+                    continue;
+                }
+            }
+            LivingEntity target = null;
+            UUID tid = mqTarget.get(id);
+            if (tid != null) {
+                Entity t = Bukkit.getEntity(tid);
+                if (t instanceof LivingEntity tl && tl.isValid() && !tl.isDead() && tl.getWorld().equals(mq.getWorld())) {
+                    target = tl;
+                } else {
+                    mqTarget.remove(id);
+                }
+            }
+            if (passiveMode) {
+                target = null;
+                mqTarget.remove(id);
+            }
+            if (target != null && owner != null && target.getLocation().distanceSquared((stayMode ? mq.getLocation() : owner.getLocation())) > 22 * 22) {
+                target = null;
+                mqTarget.remove(id);
+            }
+            if (target != null && target instanceof Player tp && (tp.getGameMode() == org.bukkit.GameMode.CREATIVE
+                    || tp.getGameMode() == org.bukkit.GameMode.SPECTATOR)) {
+                target = null;
+                mqTarget.remove(id);
+            }
+            if (target == null && !passiveMode && mqTick % 3 == 0) {
+                if (owner != null) {
+                    target = findTarget(stayMode ? mq.getLocation() : owner.getLocation(), mq, stayMode ? 9 : 12);
+                } else if (d.behavior.equals("aggressive") || d.behavior.equals("guard")) {
+                    double range = d.behavior.equals("guard") ? 4.0 : 16.0;
+                    Player best = null;
+                    double bd = range * range;
+                    for (Player p : mq.getWorld().getPlayers()) {
+                        if (p.getGameMode() == org.bukkit.GameMode.CREATIVE || p.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+                            continue;
+                        }
+                        double dd = p.getLocation().distanceSquared(mq.getLocation());
+                        if (dd <= bd) {
+                            bd = dd;
+                            best = p;
+                        }
+                    }
+                    target = best;
+                }
+                if (target != null) {
+                    mqTarget.put(id, target.getUniqueId());
+                }
+            }
+            double speed = (d.speed >= 0 ? d.speed : 0.23) * 0.9;
+            if (target != null) {
+                Location tl = target.getLocation();
+                double reach2 = 2.7 * 2.7;
+                if (tl.distanceSquared(mq.getLocation()) <= reach2) {
+                    face(mq, tl);
+                    Long last = mqSwing.get(id);
+                    if (last == null || now - last >= 1000L) {
+                        mqSwing.put(id, now);
+                        mq.swingMainHand();
+                        double dmg = (d.damage >= 0 ? d.damage : 1.0) + weaponBonus(mq);
+                        target.damage(dmg, mq);
+                    }
+                } else if (!d.behavior.equals("guard") || d.ally) {
+                    moveToward(mq, tl, speed);
+                }
+            } else if (owner != null && !stayMode) {
+                double dd = owner.getLocation().distanceSquared(mq.getLocation());
+                if (dd > 4.5 * 4.5) {
+                    moveToward(mq, owner.getLocation(), dd > 12 * 12 ? speed * 1.4 : speed);
+                }
+            }
+        }
+        mqSwing.keySet().removeIf(u -> Bukkit.getEntity(u) == null);
+    }
+
+    /** Додаткова шкода від зброї в руці (як у гравця: меч 6 = 1 + 5) і Гострота. */
+    private double weaponBonus(LivingEntity le) {
+        EntityEquipment eq = le.getEquipment();
+        if (eq == null) {
+            return 0.0;
+        }
+        ItemStack it = eq.getItemInMainHand();
+        if (it == null || it.getType().isAir()) {
+            return 0.0;
+        }
+        String n = it.getType().name();
+        double total;
+        if (n.endsWith("_SWORD")) {
+            total = tier(n, 4, 4, 5, 6, 7, 8, 9);
+        } else if (n.endsWith("_AXE")) {
+            total = tier(n, 7, 7, 9, 9, 9, 10, 9);
+        } else if (n.endsWith("_PICKAXE")) {
+            total = tier(n, 2, 2, 3, 4, 5, 6, 5);
+        } else if (n.endsWith("_SHOVEL")) {
+            total = tier(n, 2.5, 2.5, 3.5, 4.5, 5.5, 6.5, 5.5);
+        } else if (n.endsWith("_HOE")) {
+            total = 1.0;
+        } else if (n.equals("TRIDENT")) {
+            total = 9.0;
+        } else if (n.equals("MACE")) {
+            total = 6.0;
+        } else {
+            total = 1.0;
+        }
+        double bonus = total - 1.0;
+        int sharp = it.getEnchantmentLevel(org.bukkit.enchantments.Enchantment.SHARPNESS);
+        if (sharp > 0) {
+            bonus += 0.5 + 0.5 * sharp;
+        }
+        return Math.max(0.0, bonus);
+    }
+
+    private static double tier(String n, double wood, double gold, double stone, double iron, double diamond, double netherite, double other) {
+        if (n.startsWith("WOODEN_")) {
+            return wood;
+        }
+        if (n.startsWith("GOLDEN_")) {
+            return gold;
+        }
+        if (n.startsWith("STONE_")) {
+            return stone;
+        }
+        if (n.startsWith("IRON_")) {
+            return iron;
+        }
+        if (n.startsWith("DIAMOND_")) {
+            return diamond;
+        }
+        if (n.startsWith("NETHERITE_")) {
+            return netherite;
+        }
+        return other;
+    }
+
+    private void face(Entity e, Location to) {
+        double dx = to.getX() - e.getLocation().getX();
+        double dz = to.getZ() - e.getLocation().getZ();
+        e.setRotation((float) Math.toDegrees(Math.atan2(-dx, dz)), 0f);
+    }
+
+    private void moveToward(Mannequin mq, Location dest, double speed) {
+        Location l = mq.getLocation();
+        double dx = dest.getX() - l.getX();
+        double dz = dest.getZ() - l.getZ();
+        double dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist < 0.5) {
+            return;
+        }
+        double sp = Math.min(dist, speed);
+        Vector v = new Vector(dx / dist * sp, mq.getVelocity().getY(), dz / dist * sp);
+        if (mq.isOnGround()) {
+            Block ahead = l.clone().add(dx / dist * 0.8, 0, dz / dist * 0.8).getBlock();
+            if (!ahead.isPassable() && ahead.getRelative(0, 1, 0).isPassable() && ahead.getRelative(0, 2, 0).isPassable()) {
+                v.setY(0.42);
+            }
+        }
+        mq.setVelocity(v);
+        face(mq, dest);
     }
 
     /** Репліка в локальному чаті: бачать лише гравці поруч. {player} = ім'я гравця, якщо відоме. */
@@ -946,6 +1204,12 @@ final class Creatures implements Listener {
                 }
             }
         }
+        if (src instanceof Mannequin sm && defIdOf(sm) != null && victim instanceof Mob vm && !(victim instanceof Mannequin)) {
+            vm.setTarget(sm);
+        }
+        if (victim instanceof Mannequin && vid != null && who != null && defs.get(vid) != null && !defs.get(vid).ally) {
+            mqTarget.put(victim.getUniqueId(), who.getUniqueId());
+        }
         // ефект при ударі істоти
         String did = defIdOf(src);
         if (did != null) {
@@ -1070,34 +1334,27 @@ final class Creatures implements Listener {
 
     /** Наймає найманця. charge = true знімає ціну з інвентаря. */
     boolean hire(Player p, String defId, boolean charge) {
+        return hire(p, defId, charge, false);
+    }
+
+    boolean hire(Player p, String defId, boolean charge, boolean ignoreLimit) {
         Def d = defs.get(defId);
         if (d == null || !d.ally) {
             p.sendMessage(pl.text("&cТакого найманця немає."));
             return false;
         }
         int max = pl.getConfig().getInt("mercs.max-per-player", 2);
-        if (activeContracts(p.getUniqueId()) >= max) {
+        if (!ignoreLimit && activeContracts(p.getUniqueId()) >= max) {
             p.sendMessage(pl.text("&cУ тебе вже є максимум найманців (" + max + "). Звільни когось: /mercs"));
             return false;
         }
-        if (charge && !d.price.isEmpty()) {
-            for (String s : d.price) {
-                String[] a = s.split(":");
-                Material m = Material.matchMaterial(a[0].trim());
-                int n = a.length > 1 ? Math.max(1, intOf(a[1], 1)) : 1;
-                if (m != null && !p.getInventory().containsAtLeast(new ItemStack(m), n)) {
-                    p.sendMessage(pl.text("&cНе вистачає: &f" + n + " x " + m.name()));
-                    return false;
-                }
+        if (charge) {
+            String missing = missingPrice(p, d);
+            if (missing != null) {
+                p.sendMessage(pl.text("&cНе вистачає: &f" + missing));
+                return false;
             }
-            for (String s : d.price) {
-                String[] a = s.split(":");
-                Material m = Material.matchMaterial(a[0].trim());
-                int n = a.length > 1 ? Math.max(1, intOf(a[1], 1)) : 1;
-                if (m != null) {
-                    p.getInventory().removeItem(new ItemStack(m, n));
-                }
-            }
+            takePrice(p, d);
         }
         Contract c = new Contract();
         c.def = defId;
@@ -1115,14 +1372,79 @@ final class Creatures implements Listener {
         return true;
     }
 
+    /** Усі предмети ціни (нові з вікна + старі рядки МАТЕРІАЛ:кількість) з потрібною кількістю. */
+    private List<ItemStack> priceStacks(Def d) {
+        List<ItemStack> out = new ArrayList<>();
+        for (String raw : d.priceItems) {
+            int i = raw.indexOf('|');
+            if (i < 0) {
+                continue;
+            }
+            try {
+                ItemStack it = pl.decode(raw.substring(i + 1));
+                it.setAmount(Math.max(1, Integer.parseInt(raw.substring(0, i))));
+                out.add(it);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        for (String s : d.price) {
+            String[] a = s.split(":");
+            Material m = Material.matchMaterial(a[0].trim());
+            if (m != null) {
+                out.add(new ItemStack(m, a.length > 1 ? Math.max(1, intOf(a[1], 1)) : 1));
+            }
+        }
+        return out;
+    }
+
+    private static int countOf(Player p, ItemStack ref) {
+        int n = 0;
+        for (ItemStack it : p.getInventory().getContents()) {
+            if (it != null && it.isSimilar(ref)) {
+                n += it.getAmount();
+            }
+        }
+        return n;
+    }
+
+    /** Повертає опис того, чого не вистачає, або null, якщо гравець може заплатити. */
+    private String missingPrice(Player p, Def d) {
+        for (ItemStack need : priceStacks(d)) {
+            int have = countOf(p, need);
+            if (have < need.getAmount()) {
+                return (need.getAmount() - have) + " x " + pl.itemNameStr(need);
+            }
+        }
+        return null;
+    }
+
+    private void takePrice(Player p, Def d) {
+        for (ItemStack need : priceStacks(d)) {
+            int left = need.getAmount();
+            ItemStack[] inv = p.getInventory().getStorageContents();
+            for (int i = 0; i < inv.length && left > 0; i++) {
+                ItemStack it = inv[i];
+                if (it != null && it.isSimilar(need)) {
+                    int take = Math.min(left, it.getAmount());
+                    left -= take;
+                    if (take >= it.getAmount()) {
+                        p.getInventory().setItem(i, null);
+                    } else {
+                        it.setAmount(it.getAmount() - take);
+                    }
+                }
+            }
+        }
+    }
+
     String priceText(Def d) {
-        if (d.price.isEmpty()) {
+        List<ItemStack> l = priceStacks(d);
+        if (l.isEmpty()) {
             return "безкоштовно";
         }
         List<String> out = new ArrayList<>();
-        for (String s : d.price) {
-            String[] a = s.split(":");
-            out.add((a.length > 1 ? a[1].trim() : "1") + " x " + a[0].trim());
+        for (ItemStack it : l) {
+            out.add(it.getAmount() + " x " + pl.itemNameStr(it));
         }
         return String.join(", ", out);
     }
@@ -1151,25 +1473,41 @@ final class Creatures implements Listener {
                     continue;
                 }
                 if (!(ent instanceof Mob m)) {
+                    if (!ent.getWorld().equals(o.getWorld())
+                            || (!c.mode.equals("stay") && ent.getLocation().distanceSquared(o.getLocation()) > 30 * 30)) {
+                        ent.teleport(o.getLocation().add(1.2, 0, 1.2));
+                    }
+                    if (ent instanceof LivingEntity mle) {
+                        regen(c, mle, now, !mqTarget.containsKey(ent.getUniqueId()));
+                    }
                     continue;
                 }
                 double dist2 = ent.getWorld().equals(o.getWorld()) ? ent.getLocation().distanceSquared(o.getLocation()) : -1;
-                if (dist2 < 0 || dist2 > 30 * 30) {
+                boolean stay = c.mode.equals("stay");
+                if (dist2 < 0 || (dist2 > 30 * 30 && !stay)) {
                     ent.teleport(o.getLocation().add(1.2, 0, 1.2));
                     continue;
                 }
-                LivingEntity tgt = m.getTarget();
-                boolean bad = tgt == null || !tgt.isValid() || tgt instanceof Player
-                        || tgt.getLocation().distanceSquared(o.getLocation()) > 20 * 20;
-                if (bad) {
+                if (c.mode.equals("passive")) {
                     m.setTarget(null);
-                    LivingEntity found = findTarget(o, ent);
-                    if (found != null) {
-                        m.setTarget(found);
+                } else {
+                    Location center = stay ? ent.getLocation() : o.getLocation();
+                    LivingEntity tgt = m.getTarget();
+                    boolean bad = tgt == null || !tgt.isValid() || tgt instanceof Player
+                            || tgt.getLocation().distanceSquared(center) > 20 * 20;
+                    if (bad) {
+                        m.setTarget(null);
+                        LivingEntity found = findTarget(center, ent, stay ? 9 : 12);
+                        if (found != null) {
+                            m.setTarget(found);
+                        }
                     }
                 }
-                if (m.getTarget() == null && dist2 > 25) {
-                    m.getPathfinder().moveTo(o.getLocation(), 1.2);
+                if (m.getTarget() == null) {
+                    regen(c, m, now, true);
+                    if (!stay && dist2 > 25) {
+                        m.getPathfinder().moveTo(o.getLocation(), 1.2);
+                    }
                 }
             }
             if (en.getValue().isEmpty()) {
@@ -1178,10 +1516,34 @@ final class Creatures implements Listener {
         }
     }
 
-    private LivingEntity findTarget(Player owner, Entity merc) {
+    private void regen(Contract c, LivingEntity le, long now, boolean calm) {
+        double amount = pl.getConfig().getDouble("mercs.regen", 1.0);
+        if (!calm || amount <= 0 || now - c.lastRegen < 5000L) {
+            return;
+        }
+        c.lastRegen = now;
+        AttributeInstance mh = le.getAttribute(Attribute.MAX_HEALTH);
+        double max = mh == null ? 20.0 : mh.getValue();
+        if (le.getHealth() < max) {
+            le.setHealth(Math.min(max, le.getHealth() + amount));
+        }
+    }
+
+    private Contract contractOf(UUID entity) {
+        for (List<Contract> l : contracts.values()) {
+            for (Contract c : l) {
+                if (entity.equals(c.entity)) {
+                    return c;
+                }
+            }
+        }
+        return null;
+    }
+
+    private LivingEntity findTarget(Location center, Entity merc, double radius) {
         LivingEntity best = null;
         double bd = Double.MAX_VALUE;
-        for (Entity n : owner.getNearbyEntities(12, 6, 12)) {
+        for (Entity n : center.getWorld().getNearbyEntities(center, radius, 6, radius)) {
             if (!(n instanceof LivingEntity le) || n == merc || n instanceof Player) {
                 continue;
             }
@@ -1190,7 +1552,7 @@ final class Creatures implements Listener {
             if (!hostile) {
                 continue;
             }
-            double d = n.getLocation().distanceSquared(owner.getLocation());
+            double d = n.getLocation().distanceSquared(center);
             if (d < bd) {
                 bd = d;
                 best = le;
@@ -1214,6 +1576,84 @@ final class Creatures implements Listener {
         }
     }
 
+    // ---- меню найму ----
+
+    private String describeDef(Def d) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("&7Здоров'я: &f").append(fmt(d.health));
+        sb.append("\n&7Шкода: &f").append(d.damage >= 0 ? fmt(d.damage) : "стандартна");
+        if (!d.gear[4].isBlank()) {
+            try {
+                sb.append(" &7+ зброя &f").append(pl.itemNameStr(pl.decode(d.gear[4])));
+            } catch (RuntimeException ignored) {
+            }
+        }
+        sb.append("\n&7Ціна: &6").append(priceText(d));
+        sb.append("\n&7Термін: &f").append(d.duration > 0 ? QuestNPC.fmtDuration(d.duration) : "безстроково, поки не звільниш");
+        return sb.toString();
+    }
+
+    /** spec: id одного найманця, список через кому або all/* (усі найманці). */
+    void openHire(Player p, String spec, Runnable back) {
+        List<Def> list = new ArrayList<>();
+        String sp = spec == null ? "all" : spec.trim().toLowerCase(Locale.ROOT);
+        if (sp.equals("all") || sp.equals("*") || sp.isEmpty()) {
+            for (Def d : defs.values()) {
+                if (d.ally) {
+                    list.add(d);
+                }
+            }
+        } else {
+            for (String id : sp.split(",")) {
+                Def d = defs.get(id.trim());
+                if (d != null && d.ally) {
+                    list.add(d);
+                }
+            }
+        }
+        if (list.isEmpty()) {
+            p.sendMessage(pl.text("&cНайманців для найму немає."));
+            return;
+        }
+        if (list.size() == 1) {
+            openHireOne(p, list.get(0), back, back);
+            return;
+        }
+        List<ActionButton> b = new ArrayList<>();
+        for (Def d : list) {
+            b.add(pl.btn("&6" + stripName(d) + " &8- " + priceText(d), v -> pl.sync(() -> openHireOne(p, d, () -> openHire(p, spec, back), back))));
+        }
+        int max = pl.getConfig().getInt("mercs.max-per-player", 2);
+        pl.showMenu(p, "&6Найм найманців", "Обери, кого найняти. Твої найманці: " + activeContracts(p.getUniqueId()) + " з " + max
+                + ". Керувати ними можна командою /mercs.", List.of(), b, back);
+    }
+
+    private void openHireOne(Player p, Def d, Runnable backToList, Runnable close) {
+        String missing = missingPrice(p, d);
+        List<ActionButton> b = new ArrayList<>();
+        b.add(pl.btn(missing == null ? "&aНайняти" : "&7Найняти (не вистачає: " + missing + ")", v -> pl.sync(() -> {
+            if (hire(p, d.id, true)) {
+                if (backToList != null) {
+                    backToList.run();
+                }
+            } else {
+                openHireOne(p, d, backToList, close);
+            }
+        })));
+        pl.showMenu(p, "&6Найняти: " + stripName(d), describeDef(d) + (missing == null ? "" : "\n&cНе вистачає: " + missing),
+                List.of(), b, backToList == null ? close : backToList);
+    }
+
+    // ---- мої найманці ----
+
+    private static String modeLabel(String m) {
+        return switch (m) {
+            case "stay" -> "стоїть тут";
+            case "passive" -> "не нападає";
+            default -> "слідує за мною";
+        };
+    }
+
     void openMercs(Player p) {
         List<Contract> list = contracts.get(p.getUniqueId());
         List<ActionButton> buttons = new ArrayList<>();
@@ -1223,14 +1663,22 @@ final class Creatures implements Listener {
                 if (d == null) {
                     continue;
                 }
-                String left = c.until > 0 ? " &8(" + QuestNPC.fmtDuration(Math.max(0, (c.until - System.currentTimeMillis()) / 1000)) + ")" : "";
-                buttons.add(pl.btn("&cЗвільнити: &f" + stripName(d) + left, v -> pl.sync(() -> {
-                    List<Contract> l = contracts.get(p.getUniqueId());
-                    if (l != null && l.remove(c)) {
-                        removeEntity(c.entity);
-                        dirty = true;
-                        p.sendMessage(pl.text("&7Ти звільнив найманця: &f" + stripName(d)));
+                String left = c.until > 0 ? ", " + QuestNPC.fmtDuration(Math.max(0, (c.until - System.currentTimeMillis()) / 1000)) : "";
+                buttons.add(pl.btn("&f" + stripName(d) + " &8(" + modeLabel(c.mode) + left + ")", v -> pl.sync(() -> openMerc(p, c))));
+            }
+            if (list.size() > 1) {
+                buttons.add(pl.btn("&eУсіх до мене", v -> pl.sync(() -> {
+                    for (Contract c : list) {
+                        Entity en = c.entity == null ? null : Bukkit.getEntity(c.entity);
+                        if (en != null) {
+                            en.teleport(p.getLocation().add(1.2, 0, 1.2));
+                        }
                     }
+                    openMercs(p);
+                })));
+                buttons.add(pl.btn("&cЗвільнити всіх", v -> pl.sync(() -> {
+                    dismissAll(p);
+                    p.sendMessage(pl.text("&7Усіх найманців звільнено."));
                     openMercs(p);
                 })));
             }
@@ -1240,7 +1688,68 @@ final class Creatures implements Listener {
         }
         pl.showMenu(p, "&6Мої найманці", "Найманців: " + (list == null ? 0 : list.size())
                 + " з " + pl.getConfig().getInt("mercs.max-per-player", 2)
-                + ". Їх наймають у NPC.", List.of(), buttons, null);
+                + ". Клацни на найманця, щоб керувати ним. Найняти нових можна в NPC.", List.of(), buttons, null);
+    }
+
+    private void openMerc(Player p, Contract c) {
+        Def d = defs.get(c.def);
+        List<Contract> mine = contracts.get(p.getUniqueId());
+        if (d == null || mine == null || !mine.contains(c)) {
+            openMercs(p);
+            return;
+        }
+        List<ActionButton> b = new ArrayList<>();
+        b.add(pl.btn((c.mode.equals("follow") ? "&a» " : "") + "Слідувати за мною і битись", v -> pl.sync(() -> {
+            c.mode = "follow";
+            dirty = true;
+            openMerc(p, c);
+        })));
+        b.add(pl.btn((c.mode.equals("stay") ? "&a» " : "") + "Стояти тут (охороняти місце)", v -> pl.sync(() -> {
+            c.mode = "stay";
+            dirty = true;
+            openMerc(p, c);
+        })));
+        b.add(pl.btn((c.mode.equals("passive") ? "&a» " : "") + "Слідувати, але не нападати", v -> pl.sync(() -> {
+            c.mode = "passive";
+            dirty = true;
+            openMerc(p, c);
+        })));
+        b.add(pl.btn("&eПокликати до мене", v -> pl.sync(() -> {
+            Entity en = c.entity == null ? null : Bukkit.getEntity(c.entity);
+            if (en != null) {
+                en.teleport(p.getLocation().add(1.2, 0, 1.2));
+            } else {
+                summon(p, c);
+            }
+            openMerc(p, c);
+        })));
+        if (c.until > 0 && d.duration > 0) {
+            String missing = missingPrice(p, d);
+            b.add(pl.btn("&6Продовжити на " + QuestNPC.fmtDuration(d.duration) + " (" + priceText(d) + ")"
+                    + (missing == null ? "" : " &c- не вистачає"), v -> pl.sync(() -> {
+                String miss = missingPrice(p, d);
+                if (miss != null) {
+                    p.sendMessage(pl.text("&cНе вистачає: &f" + miss));
+                } else {
+                    takePrice(p, d);
+                    c.until = Math.max(c.until, System.currentTimeMillis()) + d.duration * 1000L;
+                    dirty = true;
+                    p.sendMessage(pl.text("&aКонтракт продовжено."));
+                }
+                openMerc(p, c);
+            })));
+        }
+        b.add(pl.btn("&cЗвільнити", v -> pl.sync(() -> {
+            if (mine.remove(c)) {
+                removeEntity(c.entity);
+                dirty = true;
+                p.sendMessage(pl.text("&7Ти звільнив найманця: &f" + stripName(d)));
+            }
+            openMercs(p);
+        })));
+        String left = c.until > 0 ? "\n&7Залишилось: &f" + QuestNPC.fmtDuration(Math.max(0, (c.until - System.currentTimeMillis()) / 1000)) : "\n&7Термін: &fбезстроково";
+        pl.showMenu(p, "&6" + stripName(d), "&7Режим: &f" + modeLabel(c.mode) + left + "\n&7Сам відновлює здоров'я, коли не б'ється.",
+                List.of(), b, () -> openMercs(p));
     }
 
     // ============================================================ editor
@@ -1318,7 +1827,6 @@ final class Creatures implements Listener {
         d.skin = QuestNPC.clean(v.apply("cskin"), "");
         d.commands = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("cmds"), "")));
         if (d.ally) {
-            d.price = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("price"), "")));
             d.duration = QuestNPC.parseDuration(QuestNPC.clean(v.apply("dur"), "0"));
         }
         dirty = true;
@@ -1344,7 +1852,6 @@ final class Creatures implements Listener {
         in.add(pl.line("hit", "Ефект при ударі (напр. POISON:5:0 = отрута 5 с, рівень 1)", d.hitEffect, 40));
         in.add(pl.block("cmds", "Команди при смерті ({player} = той, хто бив), по рядку", String.join("\n", d.commands), 400));
         if (d.ally) {
-            in.add(pl.block("price", "Ціна найму (рядки МАТЕРІАЛ:кількість, напр. GOLD_INGOT:5)", String.join("\n", d.price), 200));
             in.add(pl.line("dur", "Тривалість найму (напр. 30m, 2h; 0 = до звільнення)", d.duration <= 0 ? "0" : QuestNPC.fmtDuration(d.duration), 12));
         }
         List<ActionButton> b = new ArrayList<>();
@@ -1358,6 +1865,12 @@ final class Creatures implements Listener {
         b.add(pl.btn("Малюк: " + onOff(d.baby), v -> pl.sync(() -> {
             applyFields(p, d, v);
             d.baby = !d.baby;
+            save();
+            openEditor(p, d);
+        })));
+        b.add(pl.btn("Модель гравця (повний скін): " + onOff(d.playerModel), v -> pl.sync(() -> {
+            applyFields(p, d, v);
+            d.playerModel = !d.playerModel;
             save();
             openEditor(p, d);
         })));
@@ -1391,6 +1904,18 @@ final class Creatures implements Listener {
             save();
             openEditor(p, d);
         })));
+        if (d.ally) {
+            b.add(pl.btn("&6Ціна найму: " + priceText(d), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                save();
+                openPriceBox(p, d);
+            })));
+            b.add(pl.btn("&6Показати меню найму як гравець", v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                save();
+                openHire(p, d.id, () -> openEditor(p, d));
+            })));
+        }
         b.add(pl.btn("&dФрази в чаті (" + (d.sayAttack.size() + d.sayDeath.size() + d.sayIdle.size() + d.sayHire.size()) + ")", v -> pl.sync(() -> {
             applyFields(p, d, v);
             save();
@@ -1413,11 +1938,17 @@ final class Creatures implements Listener {
                 openSpawnerNew(p, d);
             })));
         }
-        b.add(pl.btn("&eПоказати тут (тест)", v -> pl.sync(() -> {
+        b.add(pl.btn("&eТест: показати тут" + (d.ally ? " / найняти безкоштовно" : ""), v -> pl.sync(() -> {
             applyFields(p, d, v);
             save();
-            LivingEntity le = spawn(d, p.getLocation().add(p.getLocation().getDirection().multiply(3)), d.ally ? p.getUniqueId() : null, null);
-            p.sendMessage(pl.text(le == null ? "&cНе вдалося створити істоту." : "&aТестову істоту створено (спавнера в неї немає, прибери командою /kill)."));
+            if (d.ally) {
+                hire(p, d.id, false, true);
+            } else {
+                LivingEntity le = safeSpawn(p, d, p.getLocation().add(p.getLocation().getDirection().multiply(3)), null);
+                if (le != null) {
+                    p.sendMessage(pl.text("&aТестову істоту створено (спавнера в неї немає, прибери командою /kill)."));
+                }
+            }
             openEditor(p, d);
         })));
         b.add(pl.btn("&cВидалити", v -> pl.sync(() -> {
@@ -1459,6 +1990,38 @@ final class Creatures implements Listener {
         public Inventory getInventory() {
             return inv;
         }
+    }
+
+    private static final class PriceHolder implements InventoryHolder {
+        final Def def;
+        Inventory inv;
+
+        PriceHolder(Def def) {
+            this.def = def;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inv;
+        }
+    }
+
+    private void openPriceBox(Player p, Def d) {
+        PriceHolder h = new PriceHolder(d);
+        Inventory inv = Bukkit.createInventory(h, 27, Component.text("Ціна найму: клади предмети"));
+        h.inv = inv;
+        for (ItemStack it : priceStacks(d)) {
+            ItemStack rest = it.clone();
+            while (rest.getAmount() > 0) {
+                int n = Math.min(rest.getAmount(), rest.getMaxStackSize());
+                ItemStack part = rest.clone();
+                part.setAmount(n);
+                inv.addItem(part);
+                rest.setAmount(rest.getAmount() - n);
+            }
+        }
+        p.openInventory(inv);
+        p.sendMessage(pl.text("&7Поклади у вікно предмети, які гравець має віддати за найм (можна кілька видів). Закрий вікно, щоб зберегти. Порожньо = безкоштовно."));
     }
 
     private ItemStack pane() {
@@ -1542,6 +2105,34 @@ final class Creatures implements Listener {
             save();
             p.sendMessage(pl.text("&aОдяг збережено."));
             Bukkit.getScheduler().runTask(pl, () -> openEditor(p, gh.def));
+        } else if (holder instanceof PriceHolder ph) {
+            List<ItemStack> merged = new ArrayList<>();
+            for (ItemStack it : e.getInventory().getContents()) {
+                if (it == null || it.getType().isAir()) {
+                    continue;
+                }
+                boolean found = false;
+                for (ItemStack m : merged) {
+                    if (m.isSimilar(it)) {
+                        m.setAmount(m.getAmount() + it.getAmount());
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    merged.add(it.clone());
+                }
+            }
+            ph.def.price = new ArrayList<>();
+            ph.def.priceItems = new ArrayList<>();
+            for (ItemStack m : merged) {
+                ItemStack one = m.clone();
+                one.setAmount(1);
+                ph.def.priceItems.add(m.getAmount() + "|" + pl.encode(one));
+            }
+            save();
+            p.sendMessage(pl.text("&aЦіну збережено: " + priceText(ph.def)));
+            Bukkit.getScheduler().runTask(pl, () -> openEditor(p, ph.def));
         } else if (holder instanceof LootHolder lh) {
             List<Drop> old = new ArrayList<>(lh.def.drops);
             List<Drop> out = new ArrayList<>();
@@ -1760,13 +2351,20 @@ final class Creatures implements Listener {
                     s.sendMessage("§cТакого ворога немає. Список: /mizkoprav enemies");
                     return true;
                 }
-                spawn(d, p.getLocation(), d.ally ? p.getUniqueId() : null, null);
-                s.sendMessage("§aСтворено: " + d.id);
+                if (d.ally) {
+                    hire(p, d.id, false, true);
+                } else if (safeSpawn(p, d, p.getLocation(), null) != null) {
+                    s.sendMessage("§aСтворено: " + d.id);
+                }
                 return true;
             }
             case "hire" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav hire <id найманця> [гравець] §7- найняти безкоштовно (для нагород за квести)");
+                    if (s instanceof Player hp) {
+                        openHire(hp, "all", null);
+                    } else {
+                        s.sendMessage("§e/mizkoprav hire <id найманця> [гравець] §7- найняти безкоштовно (для нагород за квести)");
+                    }
                     return true;
                 }
                 Player target = a.length > 2 ? Bukkit.getPlayerExact(a[2]) : (s instanceof Player pp ? pp : null);

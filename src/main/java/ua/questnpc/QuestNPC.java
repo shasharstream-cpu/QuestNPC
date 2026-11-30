@@ -543,11 +543,7 @@ TabExecutor {
                     this.openNode(p, n, node);
                 }
             } else if (a.startsWith("hire:")) {
-                if (this.creatures.hire(p, a.substring(5).trim(), true)) {
-                    this.openNode(p, n, c.next);
-                } else {
-                    this.openNode(p, n, node);
-                }
+                this.creatures.openHire(p, a.substring(5).trim(), () -> this.openNode(p, n, node));
             } else {
                 this.openNode(p, n, c.next);
             }
