@@ -1636,6 +1636,25 @@ TabExecutor {
                 }
                 break;
             }
+            case "item": {
+                if (a.length < 2) {
+                    s.sendMessage("Використання: /mizkoprav item <id> [нік]. Доступні предмети: " + ITEM_COURIER_SWORD);
+                    return true;
+                }
+                ItemStack made = this.makeCustomItem(a[1].toLowerCase(Locale.ROOT));
+                if (made == null) {
+                    s.sendMessage("Невідомий предмет. Доступні: " + ITEM_COURIER_SWORD);
+                    return true;
+                }
+                Player ip = a.length > 2 ? Bukkit.getPlayerExact(a[2]) : (s instanceof Player ipp ? ipp : null);
+                if (ip == null) {
+                    s.sendMessage("Гравця не знайдено. Використання: /mizkoprav item <id> [нік]");
+                    return true;
+                }
+                ip.getInventory().addItem(new ItemStack[]{made}).values().forEach(rest -> ip.getWorld().dropItemNaturally(ip.getLocation(), rest));
+                s.sendMessage(this.text("&aВидано предмет &f" + a[1].toLowerCase(Locale.ROOT) + "&a гравцю &f" + ip.getName()));
+                return true;
+            }
             case "bedrock": {
                 if (!(s instanceof Player)) {
                     s.sendMessage("Тільки для гравців.");
@@ -5738,6 +5757,57 @@ TabExecutor {
             (DialogType) type));
     }
 
+    // ======================= КАСТОМНІ ПРЕДМЕТИ (видаються командою) =======================
+
+    private static final String ITEM_COURIER_SWORD = "courier_sword";
+
+    private org.bukkit.NamespacedKey customItemKey() {
+        return new org.bukkit.NamespacedKey((Plugin) this, "custom_item");
+    }
+
+    /** Створює кастомний предмет за id або повертає null, якщо такого немає. */
+    private ItemStack makeCustomItem(String id) {
+        if (!id.equals(ITEM_COURIER_SWORD)) {
+            return null;
+        }
+        ItemStack it = new ItemStack(Material.IRON_SWORD);
+        ItemMeta im = it.getItemMeta();
+        im.displayName(this.text("&6Зламаний Меч Кур'єра"));
+        im.lore(List.of(this.text("&7Знайдений на тілі кур'єра.")));
+        im.setItemModel(org.bukkit.NamespacedKey.fromString("questnpc:courier_sword"));
+        if (im instanceof org.bukkit.inventory.meta.Damageable dm) {
+            dm.setMaxDamage(Math.max(1, this.getConfig().getInt("items.courier-sword.durability", 905)));
+        }
+        im.getPersistentDataContainer().set(this.customItemKey(), PersistentDataType.STRING, id);
+        it.setItemMeta(im);
+        return it;
+    }
+
+    private boolean isCustomItem(ItemStack it, String id) {
+        if (it == null || !it.hasItemMeta()) {
+            return false;
+        }
+        return id.equals(it.getItemMeta().getPersistentDataContainer().get(this.customItemKey(), PersistentDataType.STRING));
+    }
+
+    /** Зламаний Меч Кур'єра: коли гравець з ним в основній руці отримує шкоду, він отримує швидкість. */
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onCourierHurt(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (!(e.getEntity() instanceof Player p) || e.getFinalDamage() <= 0.0) {
+            return;
+        }
+        if (!this.isCustomItem(p.getInventory().getItemInMainHand(), ITEM_COURIER_SWORD)) {
+            return;
+        }
+        int ticks = Math.max(1, (int) Math.round(this.getConfig().getDouble("items.courier-sword.speed-seconds", 2.0) * 20.0));
+        int amp = Math.max(0, this.getConfig().getInt("items.courier-sword.speed-level", 1) - 1);
+        org.bukkit.potion.PotionEffect cur = p.getPotionEffect(org.bukkit.potion.PotionEffectType.SPEED);
+        if (cur != null && (cur.getAmplifier() > amp || cur.getAmplifier() == amp && cur.getDuration() >= ticks)) {
+            return;
+        }
+        p.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SPEED, ticks, amp, false, true, true));
+    }
+
     private Npc byArg(String[] a) {
         if (a.length < 2) {
             return null;
@@ -5755,7 +5825,13 @@ TabExecutor {
             return List.of();
         }
         if (a.length == 1) {
-            return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+            return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+        }
+        if (a.length == 2 && a[0].equalsIgnoreCase("item")) {
+            return List.of(ITEM_COURIER_SWORD).stream().filter(x -> x.startsWith(a[1].toLowerCase())).toList();
+        }
+        if (a.length == 3 && a[0].equalsIgnoreCase("item")) {
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(x -> x.toLowerCase().startsWith(a[2].toLowerCase())).toList();
         }
         if (a.length == 2 && (a[0].equalsIgnoreCase("remove") || a[0].equalsIgnoreCase("tp"))) {
             return this.npcs.keySet().stream().map(String::valueOf).filter(x -> x.startsWith(a[1])).toList();
