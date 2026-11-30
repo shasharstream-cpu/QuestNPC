@@ -20,6 +20,7 @@
 | `/mizkoprav resetphrases [нік]` | Скидає одноразові фрази й повторні репліки NPC для гравця (для тестування діалогів) |
 | `/mizkoprav sheet [нік]` | Видає аркуш «Список завдань» (ПКМ відкриває журнал квестів) |
 | `/mizkoprav bedrock` | Діагностика Bedrock: тест вікна, знака, панелі й рядка над хотбаром (виконувати з Bedrock-акаунта) |
+| `/mizkoprav item <id> [нік]` | Видає кастомний предмет (поки `courier_sword`: Зламаний Меч Кур'єра) |
 | `/mizkoprav chatter` | Розмови між NPC: створення й редактор |
 | `/mizkoprav reload` | Перезавантажує `config.yml` і `quests.yml` |
 | `/npcwand` | Те саме, що `/mizkoprav` (аліас) |
@@ -180,6 +181,9 @@ lines:
 | `markers.height-offset` | `0.9` | висота знака над головою |
 | `pose.sit-offset` | `-0.5` | висота невидимого сидіння для пози «сидить» |
 | `chatter.chat-messages` | `false` | дублювати фрази розмов NPC в чат |
+| `items.courier-sword.durability` | `905` | міцність Зламаного Меча Кур'єра |
+| `items.courier-sword.speed-seconds` | `2` | скільки секунд діє швидкість після отримання шкоди |
+| `items.courier-sword.speed-level` | `1` | рівень швидкості (1 = Швидкість I) |
 | `actions.count-creative` | `false` | зараховувати етапи-дії в креативі |
 | `actions.placed-memory` | `100000` | скільки поставлених гравцями блоків пам'ятати на світ |
 | `daily.timezone` | порожньо | часовий пояс щоденних квестів, напр. `Europe/Kyiv` |
