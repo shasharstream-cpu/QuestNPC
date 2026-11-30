@@ -1,5 +1,5 @@
 name: QuestNPC
-version: 0.9.1
+version: 0.9.4
 main: ua.questnpc.QuestNPC
 api-version: "26.3"
 softdepend: [PlaceholderAPI, CMI, Shopkeepers, floodgate]
