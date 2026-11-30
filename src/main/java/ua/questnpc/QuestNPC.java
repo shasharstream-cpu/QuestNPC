@@ -163,6 +163,9 @@ TabExecutor {
     private static final ClickCallback.Options CLICK_OPTS = (ClickCallback.Options)ClickCallback.Options.builder().uses(1).lifetime((TemporalAmount)Duration.ofMinutes(30L)).build();
     private static final int MAX_CHOICES = 5;
     private static final int MAX_TRADES = 18;
+    Creatures creatures;
+    QuestObjects objects;
+    Achievements achievements;
     private NamespacedKey wandKey;
     private NamespacedKey npcKey;
     private File dataFile;
@@ -216,6 +219,20 @@ TabExecutor {
         this.getServer().getScheduler().runTaskTimer((Plugin)this, this::tickChatters, 200L, 20L);
         this.getServer().getScheduler().runTaskTimer((Plugin)this, this::maintainPoses, 100L, 100L);
         this.hookTradeEvents();
+        this.achievements = new Achievements(this);
+        this.creatures = new Creatures(this);
+        this.objects = new QuestObjects(this);
+        this.achievements.start();
+        this.creatures.start();
+        this.objects.start();
+        PluginCommand mcmd = this.getCommand("mercs");
+        if (mcmd != null) {
+            mcmd.setExecutor((CommandExecutor)this);
+        }
+        PluginCommand acmd = this.getCommand("achievements");
+        if (acmd != null) {
+            acmd.setExecutor((CommandExecutor)this);
+        }
         this.getServer().getScheduler().runTaskTimer((Plugin)this, () -> {
             if (this.progressDirty) {
                 this.saveProgress();
@@ -236,11 +253,41 @@ TabExecutor {
         for (UUID id : new ArrayList<>(this.bubbles.keySet())) {
             this.removeBubble(id);
         }
+        if (this.creatures != null) {
+            this.creatures.stop();
+        }
+        if (this.objects != null) {
+            this.objects.stop();
+        }
+        if (this.achievements != null) {
+            this.achievements.stop();
+        }
         this.save();
         this.saveProgress();
     }
 
-    private Component text(String legacy) {
+    /** Меню з кнопками; back = null - просто закрити. */
+    void showMenu(Player p, String title, String body, List<DialogInput> inputs, List<ActionButton> buttons, Runnable back) {
+        ActionButton exit = back == null ? this.btn("&7Закрити", null) : this.btn("&7Назад", v -> this.sync(back));
+        DialogType type = buttons.isEmpty() ? DialogType.notice(exit) : DialogType.multiAction(buttons, exit, 1);
+        p.showDialog((DialogLike) this.dialog(title, List.of(this.para(body)), inputs, type));
+    }
+
+    boolean questActive(Player p, String qid) {
+        QState st = this.stateOf(p, qid);
+        return st != null && "ACTIVE".equals(st.status);
+    }
+
+    long questStartedAt(Player p, String qid) {
+        QState st = this.stateOf(p, qid);
+        return st == null ? 0L : st.startedAt;
+    }
+
+    boolean hasQuest(String qid) {
+        return this.quests.containsKey(qid);
+    }
+
+    Component text(String legacy) {
         return LEGACY.deserialize(legacy).decoration(TextDecoration.ITALIC, false);
     }
 
@@ -248,14 +295,14 @@ TabExecutor {
         return LEGACY.deserialize(this.papi(p, raw.replace("{player}", p.getName())));
     }
 
-    private static String clean(String s, String fallback) {
+    static String clean(String s, String fallback) {
         if (s == null || s.isBlank()) {
             return fallback;
         }
         return s.trim();
     }
 
-    private void sync(Runnable r) {
+    void sync(Runnable r) {
         if (Bukkit.isPrimaryThread()) {
             r.run();
         } else {
@@ -263,7 +310,7 @@ TabExecutor {
         }
     }
 
-    private ActionButton btn(String label, Consumer<Function<String, String>> cb) {
+    ActionButton btn(String label, Consumer<Function<String, String>> cb) {
         DialogAction.CustomClickAction action = cb == null ? null : DialogAction.customClick((view, audience) -> cb.accept(arg_0 -> ((DialogResponseView)view).getText(arg_0)), (ClickCallback.Options)CLICK_OPTS);
         return ActionButton.create((Component)LEGACY.deserialize(label), null, (int)200, (DialogAction)action);
     }
@@ -276,11 +323,11 @@ TabExecutor {
         return DialogBody.plainMessage((Component)LEGACY.deserialize(legacy));
     }
 
-    private DialogInput line(String key, String label, String initial, int maxLength) {
+    DialogInput line(String key, String label, String initial, int maxLength) {
         return DialogInput.text((String)key, (Component)Component.text((String)label)).width(300).initial(initial == null ? "" : initial).maxLength(maxLength).build();
     }
 
-    private DialogInput block(String key, String label, String initial, int maxLength) {
+    DialogInput block(String key, String label, String initial, int maxLength) {
         return DialogInput.text((String)key, (Component)Component.text((String)label)).width(300).initial(initial == null ? "" : initial).maxLength(maxLength).multiline(TextDialogInput.MultilineOptions.create((Integer)null, (Integer)120)).build();
     }
 
@@ -491,6 +538,12 @@ TabExecutor {
                 }
             } else if (a.startsWith("turnin:")) {
                 if (this.turnIn(p, a.substring(7).trim())) {
+                    this.openNode(p, n, c.next);
+                } else {
+                    this.openNode(p, n, node);
+                }
+            } else if (a.startsWith("hire:")) {
+                if (this.creatures.hire(p, a.substring(5).trim(), true)) {
                     this.openNode(p, n, c.next);
                 } else {
                     this.openNode(p, n, node);
@@ -849,6 +902,7 @@ TabExecutor {
         p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
         this.notifyTitle(p, "&a&lКвест виконано!", "&f" + q.name);
         this.getServer().getScheduler().runTask((Plugin) this, () -> this.checkLines(p));
+        this.achievements.onQuestComplete(p, q.id);
         if (this.getConfig().getBoolean("notify.broadcast", false)) {
             Bukkit.broadcast(LEGACY.deserialize("&6" + p.getName() + " &7виконав квест: &f" + q.name));
         }
@@ -1041,11 +1095,11 @@ TabExecutor {
         this.bubbleNpc.remove(e.getPlayer().getUniqueId());
     }
 
-    private String encode(ItemStack item) {
+    String encode(ItemStack item) {
         return Base64.getEncoder().encodeToString(item.serializeAsBytes());
     }
 
-    private ItemStack decode(String s) {
+    ItemStack decode(String s) {
         return ItemStack.deserializeBytes((byte[])Base64.getDecoder().decode(s));
     }
 
@@ -1317,6 +1371,8 @@ TabExecutor {
                         sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
                         break;
                     }
+                    case "killc":
+                    case "inspect":
                     case "break":
                     case "harvest":
                     case "honey":
@@ -1572,6 +1628,22 @@ TabExecutor {
             }
             return true;
         }
+        if (command.getName().equalsIgnoreCase("mercs")) {
+            if (s instanceof Player mp) {
+                this.creatures.openMercs(mp);
+            } else {
+                s.sendMessage("Тільки для гравців.");
+            }
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("achievements")) {
+            if (s instanceof Player ap) {
+                this.achievements.openPlayer(ap);
+            } else {
+                s.sendMessage("Тільки для гравців.");
+            }
+            return true;
+        }
         if (!s.hasPermission("questnpc.admin")) {
             s.sendMessage("\u00a7c\u041d\u0435\u043c\u0430\u0454 \u043f\u0440\u0430\u0432.");
             return true;
@@ -1732,7 +1804,10 @@ TabExecutor {
                 break;
             }
             default: {
-                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|tp <\u2116>|here|quests|editor|reload]");
+                if (this.creatures.command(s, a) || this.objects.command(s, a) || this.achievements.command(s, a)) {
+                    return true;
+                }
+                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|tp <\u2116>|here|quests|editor|enemies|spawners|spawn|hire|objects|ach|reload]");
             }
         }
         return true;
@@ -1822,7 +1897,7 @@ TabExecutor {
                         m.put("amount", sg.amount);
                         m.put("npc", sg.npc);
                     }
-                    case "break", "harvest", "honey", "breed", "craft", "trade" -> {
+                    case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade" -> {
                         if (!sg.targets.isBlank()) {
                             m.put("targets", sg.targets);
                         }
@@ -1909,7 +1984,7 @@ TabExecutor {
         return d == Math.rint(d) ? String.valueOf((long) d) : String.format(Locale.ROOT, "%.1f", d);
     }
 
-    private static List<String> lines(String raw) {
+    static List<String> lines(String raw) {
         List<String> out = new ArrayList<>();
         if (raw == null) {
             return out;
@@ -1926,6 +2001,8 @@ TabExecutor {
         return switch (type) {
             case "reach" -> "Дійти до зони";
             case "kill" -> "Вбити";
+            case "killc" -> "Вбити свого ворога (з редактора ворогів)";
+            case "inspect" -> "Оглянути квестовий об'єкт / труп";
             case "deliver" -> "Віддати предмети (за назвою)";
             case "item" -> "Віддати предмет з лівої руки (точний)";
             case "mob" -> "Привести моба в зону";
@@ -1945,6 +2022,9 @@ TabExecutor {
         List<ActionButton> buttons = new ArrayList<>();
         buttons.add(this.btn("&a+ Новий квест", v -> this.sync(() -> this.openQuestNew(p))));
         buttons.add(this.btn("&bЛінійки квестів", v -> this.sync(() -> this.openLineAdmin(p))));
+        buttons.add(this.btn("&5Вороги й найманці", v -> this.sync(() -> this.creatures.openList(p))));
+        buttons.add(this.btn("&5Квестові об'єкти й трупи", v -> this.sync(() -> this.objects.openList(p))));
+        buttons.add(this.btn("&6Досягнення", v -> this.sync(() -> this.achievements.openList(p))));
         buttons.add(this.btn("&7Скопіювати id квесту...", v -> this.sync(() -> this.openQuestIds(p, () -> this.openQuestList(p)))));
         for (Quest q : this.quests.values()) {
             buttons.add(this.btn(q.name + " &8(" + q.id + ")", v -> this.sync(() -> this.openQuestEditor(p, q))));
@@ -1956,7 +2036,7 @@ TabExecutor {
     }
 
     /** Перетворює текст (у т.ч. українською) на id квесту: малі латинські літери, цифри, _ і -. */
-    private static String slug(String in) {
+    static String slug(String in) {
         StringBuilder sb = new StringBuilder();
         for (char ch : in.toLowerCase(Locale.ROOT).toCharArray()) {
             String r = switch (ch) {
@@ -2230,12 +2310,14 @@ TabExecutor {
                         p.sendMessage(this.text("&eУвага: NPC #" + sg.npc + " не існує."));
                     }
                 }
-                case "break", "harvest", "honey", "breed", "craft", "trade" -> {
+                case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade" -> {
                     if (!sg.type.equals("honey")) {
                         String tg = QuestNPC.clean(v.apply("targets"), "");
                         String bad = this.invalidTargets(sg.type, tg);
                         if (bad != null) {
-                            if (sg.type.equals("breed")) {
+                            if (sg.type.equals("killc") || sg.type.equals("inspect")) {
+                                p.sendMessage(this.text("&cНевідомий id: &f" + bad + "&c. Подивись id у /mizkoprav " + (sg.type.equals("killc") ? "enemies" : "objects") + "."));
+                            } else if (sg.type.equals("breed")) {
                                 p.sendMessage(this.text("&cНевідомий тип істоти: &f" + bad + "&c. Спробуй англійську назву, напр. COW."));
                             } else {
                                 this.suggestItems(p, bad.startsWith("#") ? bad.substring(1) : bad);
@@ -2350,7 +2432,7 @@ TabExecutor {
                 inputs.add(this.line("amount", "Кількість", String.valueOf(sg.amount), 5));
                 inputs.add(this.line("npc", "№ NPC, якому віддати (-1 = забрати з інвентаря автоматично)", String.valueOf(sg.npc), 5));
             }
-            case "break", "harvest", "honey", "breed", "craft", "trade" -> {
+            case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade" -> {
                 if (!sg.type.equals("honey")) {
                     inputs.add(this.line("targets", QuestNPC.targetsHint(sg.type), sg.targets, 200));
                 }
@@ -2857,7 +2939,7 @@ TabExecutor {
     private static final java.util.regex.Pattern DUR = java.util.regex.Pattern.compile("^([0-9]+(?:\\.[0-9]+)?)\\s*([a-zа-яіїєґ]*)$");
 
     /** Розбирає час: 90, 30s, 15m, 2h, 1d, а також 30хв, 2год, 1дн. Повертає секунди. */
-    private static long parseDuration(String raw) {
+    static long parseDuration(String raw) {
         if (raw == null) {
             return 0L;
         }
@@ -2878,7 +2960,7 @@ TabExecutor {
         return Math.max(0L, Math.round(v * (double) mult));
     }
 
-    private static String fmtDuration(long sec) {
+    static String fmtDuration(long sec) {
         if (sec <= 0L) {
             return "0 с";
         }
@@ -3050,7 +3132,7 @@ TabExecutor {
         if (st.stage < q.stages.size()) {
             Stage sg = q.stages.get(st.stage);
             int need = Math.max(1, sg.amount);
-            if (sg.type.equals("kill") || QuestNPC.isAction(sg.type)) {
+            if (sg.type.equals("kill") || QuestNPC.isCounter(sg.type)) {
                 part = Math.min(1.0, st.count / (double) need);
             } else if (this.isHandIn(sg)) {
                 List<PoolItem> pl = this.poolOf(sg);
@@ -3156,7 +3238,7 @@ TabExecutor {
         if (sg.type.equals("talk")) {
             return out.append(this.npcSuffix(sg.npc));
         }
-        if (QuestNPC.isAction(sg.type)) {
+        if (QuestNPC.isCounter(sg.type)) {
             return out.append(LEGACY.deserialize(" &7(" + st.count + "/" + Math.max(1, sg.amount) + ")"));
         }
         if (sg.type.equals("mob")) {
@@ -4121,7 +4203,7 @@ TabExecutor {
         return Component.translatable(it.getType().translationKey());
     }
 
-    private String itemNameStr(ItemStack it) {
+    String itemNameStr(ItemStack it) {
         ItemMeta im = it.getItemMeta();
         if (im != null && im.hasDisplayName() && im.displayName() != null) {
             return LEGACY.serialize(im.displayName());
@@ -4505,13 +4587,14 @@ TabExecutor {
 
     private static final String[][] STAGE_CATS = {
         {"Рух і зони", "reach", "mob"},
-        {"Бій", "kill"},
+        {"Бій", "kill", "killc"},
         {"Добування", "break", "harvest", "honey"},
         {"Створення", "craft"},
         {"Тварини", "breed"},
         {"Торгівля", "trade"},
         {"Предмети", "deliver", "item", "pool"},
-        {"Розмови", "talk"}
+        {"Розмови", "talk"},
+        {"Об'єкти", "inspect"}
     };
 
     private final Map<java.util.UUID, Map<Long, Boolean>> placedBlocks = new HashMap<>();
@@ -4519,12 +4602,18 @@ TabExecutor {
     private final Map<java.util.UUID, long[]> tradeStamp = new HashMap<>();
     private boolean tradeWarned = false;
 
+    private static boolean isCounter(String t) {
+        return QuestNPC.isAction(t) || t.equals("killc") || t.equals("inspect");
+    }
+
     private static boolean isAction(String t) {
         return t.equals("break") || t.equals("harvest") || t.equals("honey") || t.equals("breed") || t.equals("craft") || t.equals("trade");
     }
 
     private static String targetsHint(String type) {
         return switch (type) {
+            case "killc" -> "Id ворога з /mizkoprav enemies (порожньо = будь-який власний ворог)";
+            case "inspect" -> "Id квестового об'єкта з /mizkoprav objects";
             case "break" -> "Які блоки (через кому: STONE, #logs; порожньо = будь-які)";
             case "harvest" -> "Яка культура (WHEAT, CARROTS, POTATOES...; порожньо = будь-яка)";
             case "breed" -> "Яких тварин (COW, SHEEP...; порожньо = будь-яких)";
@@ -4588,6 +4677,14 @@ TabExecutor {
 
     /** Перший невідомий елемент у списку цілей або null, якщо все правильно. */
     private String invalidTargets(String type, String targets) {
+        if (type.equals("killc") || type.equals("inspect")) {
+            String id = targets.trim().toLowerCase(Locale.ROOT);
+            if (id.isEmpty()) {
+                return type.equals("inspect") ? "(порожньо)" : null;
+            }
+            boolean known = type.equals("killc") ? this.creatures.defs.containsKey(id) : this.objects.objs.containsKey(id);
+            return known ? null : id;
+        }
         for (String raw : targets.split(",")) {
             String t = raw.trim();
             if (t.isEmpty()) {
@@ -4647,7 +4744,7 @@ TabExecutor {
     }
 
     /** Додає прогрес усім активним етапам цього типу, що підходять під умову. */
-    private void actionProgress(Player p, String type, int n, java.util.function.Predicate<Stage> ok) {
+    void actionProgress(Player p, String type, int n, java.util.function.Predicate<Stage> ok) {
         Map<String, QState> m = this.progress.get(p.getUniqueId());
         if (m == null || n <= 0) {
             return;
@@ -4911,8 +5008,8 @@ TabExecutor {
             sg.stack = this.encode(held.clone());
             sg.amount = held.getAmount();
             sg.material = held.getType();
-        } else if (QuestNPC.isAction(t)) {
-            sg.amount = t.equals("honey") || t.equals("trade") ? 3 : 10;
+        } else if (QuestNPC.isCounter(t)) {
+            sg.amount = t.equals("honey") || t.equals("trade") ? 3 : (t.equals("inspect") ? 1 : (t.equals("killc") ? 5 : 10));
         }
         q.stages.add(sg);
         this.saveQuests();
@@ -5825,13 +5922,25 @@ TabExecutor {
             return List.of();
         }
         if (a.length == 1) {
-            return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+            return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("item")) {
             return List.of(ITEM_COURIER_SWORD).stream().filter(x -> x.startsWith(a[1].toLowerCase())).toList();
         }
         if (a.length == 3 && a[0].equalsIgnoreCase("item")) {
             return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(x -> x.toLowerCase().startsWith(a[2].toLowerCase())).toList();
+        }
+        if (a.length == 2 && a[0].equalsIgnoreCase("spawn")) {
+            return this.creatures.defIds(false).stream().filter(x -> x.startsWith(a[1].toLowerCase())).toList();
+        }
+        if (a.length == 2 && a[0].equalsIgnoreCase("hire")) {
+            return this.creatures.defIds(true).stream().filter(x -> x.startsWith(a[1].toLowerCase())).toList();
+        }
+        if (a.length == 3 && a[0].equalsIgnoreCase("hire")) {
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(x -> x.toLowerCase().startsWith(a[2].toLowerCase())).toList();
+        }
+        if (a.length == 2 && a[0].equalsIgnoreCase("ach")) {
+            return List.of("grant").stream().filter(x -> x.startsWith(a[1].toLowerCase())).toList();
         }
         if (a.length == 2 && (a[0].equalsIgnoreCase("remove") || a[0].equalsIgnoreCase("tp"))) {
             return this.npcs.keySet().stream().map(String::valueOf).filter(x -> x.startsWith(a[1])).toList();
