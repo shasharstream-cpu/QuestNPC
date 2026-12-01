@@ -41,6 +41,10 @@ final class Achievements {
         boolean hidden;
         int xp;
         List<String> commands = new ArrayList<>();
+        /** v0.14.0: ванільне досягнення: предмет-іконка (порожньо = без ванільного), рамка і оголошення в чат. */
+        String icon = "";
+        String frame = "task";
+        boolean announce;
     }
 
     private static final class Prog {
@@ -64,6 +68,7 @@ final class Achievements {
 
     void start() {
         load();
+        Bukkit.getScheduler().runTaskLater(pl, this::syncAllVanilla, 40L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
             if (dirty) {
                 saveProgress();
@@ -100,6 +105,9 @@ final class Achievements {
                     a.hidden = s.getBoolean("hidden", false);
                     a.xp = s.getInt("xp", 0);
                     a.commands = new ArrayList<>(s.getStringList("commands"));
+                    a.icon = s.getString("icon", "");
+                    a.frame = s.getString("frame", "task");
+                    a.announce = s.getBoolean("announce", false);
                     achs.put(id, a);
                 }
             }
@@ -143,6 +151,9 @@ final class Achievements {
             y.set(b + "hidden", a.hidden);
             y.set(b + "xp", a.xp);
             y.set(b + "commands", a.commands);
+            y.set(b + "icon", a.icon);
+            y.set(b + "frame", a.frame);
+            y.set(b + "announce", a.announce);
         }
         try {
             y.save(defFile);
@@ -186,7 +197,8 @@ final class Achievements {
             if (!a.type.equals(type)) {
                 continue;
             }
-            if (!a.target.isBlank() && !a.target.equalsIgnoreCase(key)) {
+            boolean usesTarget = type.equals("quest") || type.equals("ckill");
+            if (usesTarget && !a.target.isBlank() && !a.target.equalsIgnoreCase(key)) {
                 continue;
             }
             Prog pr = prog(p.getUniqueId(), a.id);
@@ -213,6 +225,7 @@ final class Achievements {
         if (pl.getConfig().getBoolean("achievements.broadcast", false)) {
             Bukkit.broadcast(pl.text("&6" + p.getName() + " &7отримав досягнення: &f" + a.name));
         }
+        grantVanilla(p, a);
         if (a.xp > 0) {
             p.giveExp(a.xp);
         }
@@ -238,6 +251,143 @@ final class Achievements {
 
     void onInspect(Player p) {
         bump(p, "inspect", "", 1);
+    }
+
+    // ============================================================ ванільні досягнення (v0.14.0)
+
+    private static final String NS = "questnpc";
+    private boolean vanillaBroken;
+
+    private org.bukkit.NamespacedKey vkey(String id) {
+        return new org.bukkit.NamespacedKey(NS, "a_" + id.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_"));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void ensureRoot() {
+        org.bukkit.NamespacedKey root = new org.bukkit.NamespacedKey(NS, "root");
+        if (Bukkit.getAdvancement(root) != null) {
+            return;
+        }
+        com.google.gson.JsonObject j = new com.google.gson.JsonObject();
+        com.google.gson.JsonObject d = new com.google.gson.JsonObject();
+        com.google.gson.JsonObject ic = new com.google.gson.JsonObject();
+        ic.addProperty("id", "minecraft:writable_book");
+        d.add("icon", ic);
+        d.add("title", text("Квести"));
+        d.add("description", text("Досягнення за квести й пригоди"));
+        d.addProperty("background", "minecraft:gui/advancements/backgrounds/adventure");
+        d.addProperty("show_toast", false);
+        d.addProperty("announce_to_chat", false);
+        j.add("display", d);
+        com.google.gson.JsonObject crit = new com.google.gson.JsonObject();
+        com.google.gson.JsonObject c1 = new com.google.gson.JsonObject();
+        c1.addProperty("trigger", "minecraft:tick");
+        crit.add("auto", c1);
+        j.add("criteria", crit);
+        Bukkit.getUnsafe().loadAdvancement(root, j.toString());
+    }
+
+    private com.google.gson.JsonObject text(String s) {
+        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+        o.addProperty("text", s);
+        return o;
+    }
+
+    private String plain(String legacy) {
+        return net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(QuestNPC.colored(legacy));
+    }
+
+    @SuppressWarnings("deprecation")
+    void syncVanilla(Ach a) {
+        if (vanillaBroken) {
+            return;
+        }
+        try {
+            org.bukkit.NamespacedKey k = vkey(a.id);
+            if (Bukkit.getAdvancement(k) != null) {
+                Bukkit.getUnsafe().removeAdvancement(k);
+            }
+            if (a.icon.isBlank()) {
+                return;
+            }
+            ensureRoot();
+            com.google.gson.JsonObject j = new com.google.gson.JsonObject();
+            com.google.gson.JsonObject d = new com.google.gson.JsonObject();
+            com.google.gson.JsonObject ic = new com.google.gson.JsonObject();
+            ic.addProperty("id", "minecraft:" + a.icon.toLowerCase(Locale.ROOT));
+            d.add("icon", ic);
+            d.add("title", text(plain(a.name)));
+            d.add("description", text(a.desc.isBlank() ? plain(a.name) : plain(a.desc)));
+            d.addProperty("frame", a.frame);
+            d.addProperty("show_toast", true);
+            d.addProperty("announce_to_chat", a.announce);
+            d.addProperty("hidden", a.hidden);
+            j.add("display", d);
+            j.addProperty("parent", NS + ":root");
+            com.google.gson.JsonObject crit = new com.google.gson.JsonObject();
+            com.google.gson.JsonObject c1 = new com.google.gson.JsonObject();
+            c1.addProperty("trigger", "minecraft:impossible");
+            crit.add("done", c1);
+            j.add("criteria", crit);
+            Bukkit.getUnsafe().loadAdvancement(k, j.toString());
+        } catch (Throwable ex) {
+            vanillaBroken = true;
+            pl.getLogger().warning("Ванільні досягнення вимкнено (помилка API): " + ex);
+        }
+    }
+
+    private void syncAllVanilla() {
+        for (Ach a : achs.values()) {
+            syncVanilla(a);
+        }
+        // тих, хто вже отримав досягнення, відмічаємо і у ванільній вкладці
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            for (Ach a : achs.values()) {
+                if (has(p.getUniqueId(), a.id)) {
+                    awardSilently(p, a);
+                }
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void removeVanilla(Ach a) {
+        if (vanillaBroken) {
+            return;
+        }
+        try {
+            org.bukkit.NamespacedKey k = vkey(a.id);
+            if (Bukkit.getAdvancement(k) != null) {
+                Bukkit.getUnsafe().removeAdvancement(k);
+            }
+        } catch (Throwable ex) {
+            pl.getLogger().warning("Не вдалося прибрати ванільне досягнення: " + ex);
+        }
+    }
+
+    private void grantVanilla(Player p, Ach a) {
+        if (vanillaBroken || a.icon.isBlank()) {
+            return;
+        }
+        try {
+            org.bukkit.advancement.Advancement adv = Bukkit.getAdvancement(vkey(a.id));
+            if (adv == null) {
+                syncVanilla(a);
+                adv = Bukkit.getAdvancement(vkey(a.id));
+            }
+            if (adv != null) {
+                org.bukkit.advancement.AdvancementProgress ap = p.getAdvancementProgress(adv);
+                if (!ap.isDone()) {
+                    ap.awardCriteria("done");
+                }
+            }
+        } catch (Throwable ex) {
+            pl.getLogger().warning("Не вдалося видати ванільне досягнення: " + ex);
+        }
+    }
+
+    private void awardSilently(Player p, Ach a) {
+        grantVanilla(p, a);
     }
 
     boolean grant(Player p, String id) {
@@ -338,6 +488,10 @@ final class Achievements {
             p.sendMessage(pl.text("&cДля типу quest у полі «ціль» вкажи id існуючого квесту."));
             return false;
         }
+        if (!target.isEmpty() && !t.equals("quest") && !t.equals("ckill")) {
+            p.sendMessage(pl.text("&eУвага: для типу «" + t + "» поле «Ціль» не використовується, його очищено. Щоб рахувати конкретний квест, обери тип quest."));
+            target = "";
+        }
         a.name = QuestNPC.clean(v.apply("aname"), a.name);
         a.desc = QuestNPC.clean(v.apply("adesc"), "");
         a.type = t;
@@ -350,6 +504,15 @@ final class Achievements {
             return false;
         }
         a.commands = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("acmds"), "")));
+        String icon = QuestNPC.clean(v.apply("aicon"), "").toUpperCase(Locale.ROOT);
+        if (!icon.isEmpty() && (org.bukkit.Material.matchMaterial(icon) == null || !org.bukkit.Material.matchMaterial(icon).isItem())) {
+            p.sendMessage(pl.text("&cНевідомий предмет-іконка: &f" + icon + "&c - залишено попередню."));
+            icon = a.icon;
+        }
+        a.icon = icon;
+        String frame = QuestNPC.clean(v.apply("aframe"), "task").toLowerCase(Locale.ROOT);
+        a.frame = frame.equals("goal") || frame.equals("challenge") ? frame : "task";
+        syncVanilla(a);
         return true;
     }
 
@@ -360,6 +523,8 @@ final class Achievements {
         in.add(pl.line("atype", "Тип: " + String.join(" / ", TYPES), a.type, 10));
         in.add(pl.line("atarget", "Ціль: id квесту (quest) або id ворога (ckill); порожньо = будь-який", a.target, 40));
         in.add(pl.line("aamount", "Скільки разів потрібно", String.valueOf(a.amount), 6));
+        in.add(pl.line("aicon", "Ванільне досягнення: предмет-іконка (напр. DIAMOND; порожньо = без ванільного)", a.icon, 40));
+        in.add(pl.line("aframe", "Рамка: task (звичайна) / goal (ціль) / challenge (випробування)", a.frame, 10));
         in.add(pl.line("axp", "Нагорода: досвід", String.valueOf(a.xp), 6));
         in.add(pl.block("acmds", "Нагорода: команди ({player}), по рядку", String.join("\n", a.commands), 400));
         List<ActionButton> b = new ArrayList<>();
@@ -376,7 +541,15 @@ final class Achievements {
             saveDefs();
             openEditor(p, a);
         })));
+        b.add(pl.btn("Оголошувати в чат (ванільне): " + (a.announce ? "&aтак" : "&cні"), v -> pl.sync(() -> {
+            apply(p, a, v);
+            a.announce = !a.announce;
+            saveDefs();
+            syncVanilla(a);
+            openEditor(p, a);
+        })));
         b.add(pl.btn("&cВидалити", v -> pl.sync(() -> {
+            removeVanilla(a);
             achs.remove(a.id);
             saveDefs();
             openList(p);

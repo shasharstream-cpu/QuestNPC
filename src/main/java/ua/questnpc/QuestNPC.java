@@ -816,6 +816,23 @@ TabExecutor {
             this.savePoolChest(e, pcst);
             return;
         }
+        if (inventoryHolder instanceof SlotWin swin) {
+            ItemStack picked = null;
+            for (ItemStack it0 : e.getInventory().getContents()) {
+                if (it0 != null && !it0.getType().isAir()) {
+                    picked = it0.clone();
+                    break;
+                }
+            }
+            final ItemStack pickedFinal = picked;
+            HumanEntity heSlot = e.getPlayer();
+            Bukkit.getScheduler().runTask((Plugin) this, () -> {
+                if (heSlot instanceof Player plSlot && plSlot.isOnline()) {
+                    swin.done.accept(pickedFinal);
+                }
+            });
+            return;
+        }
         if (inventoryHolder instanceof RewardChest rcst) {
             this.saveRewardChest(e, rcst);
             return;
@@ -2118,7 +2135,7 @@ TabExecutor {
             case "killc" -> "Вбити свого ворога (з редактора ворогів)";
             case "inspect" -> "Оглянути квестовий об'єкт / труп";
             case "deliver" -> "Віддати предмети (за назвою)";
-            case "item" -> "Віддати предмет з лівої руки (точний)";
+            case "item" -> "Віддати конкретний предмет (точний)";
             case "mob" -> "Привести моба в зону";
             case "pool" -> "Набір предметів (кілька, скриня)";
             case "break" -> "Добути блоки";
@@ -2947,37 +2964,27 @@ TabExecutor {
                 this.openStageEditor(p, q, idx);
             })));
         }
-        if (sg.type.equals("deliver")) {
-            buttons.add(this.btn("&dВзяти предмет з лівої руки (точний, з зачаруваннями)", v -> this.sync(() -> {
+        if (sg.type.equals("deliver") || sg.type.equals("item")) {
+            buttons.add(this.btn(sg.type.equals("item") ? "&dЗамінити предмет (вікно)" : "&dОбрати точний предмет (вікно, з зачаруваннями)", v -> this.sync(() -> {
                 this.applyStage(p, sg, v);
-                ItemStack held = p.getInventory().getItemInOffHand();
-                if (held.getType().isAir()) {
-                    p.sendMessage(this.text("&cПоклади предмет у ліву руку (клавіша F міняє руки)."));
-                } else {
-                    sg.stack = this.encode(held.clone());
-                    sg.amount = held.getAmount();
-                    sg.material = held.getType();
-                    sg.type = "item";
-                    p.sendMessage(this.text("&aТепер NPC прийме саме цей предмет (з назвою й зачаруваннями): &f" + this.itemNameStr(held) + " x" + held.getAmount()));
+                ItemStack cur = null;
+                if (sg.type.equals("item") && sg.stack != null && !sg.stack.isBlank()) {
+                    try {
+                        cur = this.decode(sg.stack);
+                    } catch (RuntimeException ignored) {
+                    }
                 }
-                this.saveQuests();
-                this.openStageEditor(p, q, idx);
-            })));
-        }
-        if (sg.type.equals("item")) {
-            buttons.add(this.btn("&dЗамінити предмет на той, що в лівій руці", v -> this.sync(() -> {
-                this.applyStage(p, sg, v);
-                ItemStack held = p.getInventory().getItemInOffHand();
-                if (held.getType().isAir()) {
-                    p.sendMessage(this.text("&cПоклади предмет у ліву руку (клавіша F міняє руки)."));
-                } else {
-                    sg.stack = this.encode(held.clone());
-                    sg.amount = held.getAmount();
-                    sg.material = held.getType();
-                    p.sendMessage(this.text("&aПредмет оновлено: &f" + this.itemNameStr(held) + " x" + held.getAmount()));
-                }
-                this.saveQuests();
-                this.openStageEditor(p, q, idx);
+                this.openItemSlot(p, "&5Предмет для етапу", cur, picked -> {
+                    if (picked != null) {
+                        sg.stack = this.encode(picked.clone());
+                        sg.amount = picked.getAmount();
+                        sg.material = picked.getType();
+                        sg.type = "item";
+                        p.sendMessage(this.text("&aNPC прийме саме цей предмет: &f" + this.itemNameStr(picked) + " x" + picked.getAmount()));
+                        this.saveQuests();
+                    }
+                    this.openStageEditor(p, q, idx);
+                });
             })));
         }
         if (idx > 0) {
@@ -5575,15 +5582,24 @@ TabExecutor {
         } else if (t.equals("deliver")) {
             sg.material = Material.STONE;
         } else if (t.equals("item")) {
-            ItemStack held = p.getInventory().getItemInOffHand();
-            if (held.getType().isAir()) {
-                p.sendMessage(this.text("&cПоклади в ліву руку (клавіша F міняє руки) предмет, який треба принести NPC, і натисни ще раз."));
-                this.openStageTypes(p, q, QuestNPC.STAGE_CATS[7]);
-                return;
-            }
-            sg.stack = this.encode(held.clone());
-            sg.amount = held.getAmount();
-            sg.material = held.getType();
+            sg.material = Material.STONE;
+            q.stages.add(sg);
+            this.saveQuests();
+            this.openItemSlot(p, "&5Предмет для етапу", null, picked -> {
+                if (picked == null) {
+                    q.stages.remove(sg);
+                    this.saveQuests();
+                    p.sendMessage(this.text("&cВікно було порожнє: етап не додано."));
+                    this.openStageTypes(p, q, QuestNPC.STAGE_CATS[7]);
+                    return;
+                }
+                sg.stack = this.encode(picked.clone());
+                sg.amount = picked.getAmount();
+                sg.material = picked.getType();
+                this.saveQuests();
+                this.openStageEditor(p, q, q.stages.indexOf(sg));
+            });
+            return;
         } else if (QuestNPC.isCounter(t)) {
             sg.amount = t.equals("honey") || t.equals("trade") ? 3 : (t.equals("inspect") ? 1 : (t.equals("killc") ? 5 : 10));
         }
@@ -5627,6 +5643,29 @@ TabExecutor {
 
         PoolItem() {
         }
+    }
+
+    static final class SlotWin
+    implements InventoryHolder {
+        Inventory inv;
+        java.util.function.Consumer<ItemStack> done;
+
+        public Inventory getInventory() {
+            return this.inv;
+        }
+    }
+
+    /** Одне вікно для одного предмета (замість «ліва рука»): done отримує предмет або null, якщо вікно порожнє. */
+    void openItemSlot(Player p, String title, ItemStack current, java.util.function.Consumer<ItemStack> done) {
+        SlotWin w = new SlotWin();
+        w.done = done;
+        Inventory inv = Bukkit.createInventory((InventoryHolder) w, (int) 9, (Component) this.text(title));
+        w.inv = inv;
+        if (current != null && !current.getType().isAir()) {
+            inv.setItem(4, current);
+        }
+        p.openInventory(inv);
+        p.sendMessage(this.text("&7Поклади предмет у вікно (з назвою й зачаруваннями теж) і закрий його. Кількість = скільки поклав."));
     }
 
     static final class PoolChest

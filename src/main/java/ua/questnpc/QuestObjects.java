@@ -423,20 +423,9 @@ final class QuestObjects implements Listener {
                 cur = "&cпошкоджено";
             }
         }
-        b.add(pl.btn("Предмет-знахідка: " + cur + " &7(взяти з лівої руки)", v -> pl.sync(() -> {
+        b.add(pl.btn("Предмет-знахідка: " + cur + " &7(вікно)", v -> pl.sync(() -> {
             apply(p, o, v);
-            ItemStack held = p.getInventory().getItemInOffHand();
-            if (held.getType().isAir()) {
-                o.stack = "";
-                p.sendMessage(pl.text("&7Предмет прибрано (ліва рука порожня). Щоб задати, поклади предмет у ліву руку (F)."));
-            } else {
-                ItemStack one = held.clone();
-                one.setAmount(1);
-                o.stack = pl.encode(one);
-                o.amount = held.getAmount();
-            }
-            save();
-            openEditor(p, o);
+            openItemWindow(p, o);
         })));
         b.add(pl.btn("Перенести сюди (де я стою)", v -> pl.sync(() -> {
             apply(p, o, v);
@@ -465,6 +454,66 @@ final class QuestObjects implements Listener {
                 in, b, () -> openList(p));
     }
 
+    static final class ItemWin implements org.bukkit.inventory.InventoryHolder {
+        final Obj obj;
+        org.bukkit.inventory.Inventory inv;
+
+        ItemWin(Obj o) {
+            this.obj = o;
+        }
+
+        public org.bukkit.inventory.Inventory getInventory() {
+            return this.inv;
+        }
+    }
+
+    private void openItemWindow(Player p, Obj o) {
+        ItemWin w = new ItemWin(o);
+        org.bukkit.inventory.Inventory inv = Bukkit.createInventory(w, 9, pl.text("&5Предмет-знахідка"));
+        w.inv = inv;
+        if (!o.stack.isBlank()) {
+            try {
+                ItemStack it = pl.decode(o.stack);
+                it.setAmount(Math.max(1, Math.min(o.amount, it.getMaxStackSize())));
+                inv.setItem(4, it);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        p.openInventory(inv);
+        p.sendMessage(pl.text("&7Поклади у вікно предмет, який гравець знайде (з назвою й зачаруваннями теж). Порожнє вікно = без предмета. Закрий вікно, щоб зберегти."));
+    }
+
+    @EventHandler
+    public void onItemWinClose(org.bukkit.event.inventory.InventoryCloseEvent e) {
+        if (!(e.getInventory().getHolder() instanceof ItemWin w)) {
+            return;
+        }
+        ItemStack found = null;
+        for (ItemStack it : e.getInventory().getContents()) {
+            if (it != null && !it.getType().isAir()) {
+                found = it;
+                break;
+            }
+        }
+        if (found == null) {
+            w.obj.stack = "";
+        } else {
+            ItemStack one = found.clone();
+            one.setAmount(1);
+            w.obj.stack = pl.encode(one);
+            w.obj.amount = found.getAmount();
+        }
+        save();
+        if (e.getPlayer() instanceof Player p) {
+            p.sendMessage(pl.text(found == null ? "&7Предмет прибрано." : "&aПредмет збережено: &f" + pl.itemNameStr(found) + " x" + found.getAmount()));
+            Bukkit.getScheduler().runTask(pl, () -> {
+                if (p.isOnline()) {
+                    openEditor(p, w.obj);
+                }
+            });
+        }
+    }
+
     boolean command(CommandSender s, String[] a) {
         if (!a[0].equalsIgnoreCase("objects") && !a[0].equalsIgnoreCase("corpses")) {
             return false;
@@ -473,8 +522,48 @@ final class QuestObjects implements Listener {
             s.sendMessage("Тільки для гравців.");
             return true;
         }
+        if (a.length >= 2 && a[1].equalsIgnoreCase("clean")) {
+            double r = 64.0;
+            if (a.length >= 3) {
+                try {
+                    r = Math.max(1.0, Math.min(300.0, Double.parseDouble(a[2])));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            int n = 0;
+            for (Entity e : p.getWorld().getNearbyEntities(p.getLocation(), r, r, r)) {
+                if (isOrphan(e)) {
+                    e.remove();
+                    n++;
+                }
+            }
+            p.sendMessage(pl.text("&aПрибрано «осиротілих» об'єктів у радіусі " + (int) r + " блоків: &f" + n));
+            return true;
+        }
         openList(p);
         return true;
+    }
+
+    /** Підставка квестового об'єкта, якої немає у списку (залишок від видаленого або загубленого об'єкта). */
+    private boolean isOrphan(Entity e) {
+        if (!(e instanceof org.bukkit.entity.ArmorStand)) {
+            return false;
+        }
+        String id = e.getPersistentDataContainer().get(keyObj, PersistentDataType.STRING);
+        if (id == null) {
+            return false;
+        }
+        Obj o = objs.get(id);
+        return o == null || o.entity == null || !o.entity.equals(e.getUniqueId());
+    }
+
+    @EventHandler
+    public void onEntitiesLoad(org.bukkit.event.world.EntitiesLoadEvent e) {
+        for (Entity en : e.getEntities()) {
+            if (isOrphan(en)) {
+                en.remove();
+            }
+        }
     }
 
     List<String> ids() {

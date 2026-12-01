@@ -2589,7 +2589,7 @@ final class Creatures implements Listener {
         in.add(pl.line("dmax", "Кількість до", String.valueOf(dr.max), 4));
         in.add(pl.line("dquest", "Id квесту (порожньо = випадає всім)", dr.quest, 40));
         in.add(pl.line("dgroup", "Група (порожньо = звичайний шанс; в одній групі випадає ОДИН предмет, а «Шанс» стає вагою)", dr.group, 20));
-        pl.showMenu(p, "&5Предмет луту", "Предмет береться з лівої руки при додаванні.", in, List.of(
+        pl.showMenu(p, "&5Предмет луту", "Предмети додаються через вікно луту (кнопка вище).", in, List.of(
                 pl.btn("&aЗберегти", v -> pl.sync(() -> {
                     dr.chance = Math.max(0.0, Math.min(100.0, dbl(v.apply("chance"), 100.0)));
                     dr.min = Math.max(1, intOf(v.apply("dmin"), 1));
