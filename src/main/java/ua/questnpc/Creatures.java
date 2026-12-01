@@ -17,6 +17,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Ageable;
 import org.bukkit.entity.Enemy;
+import org.bukkit.Particle;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Item;
@@ -141,6 +142,11 @@ final class Creatures implements Listener {
         /** Ціна предметами: рядки «кількість|закодований предмет». */
         List<String> priceItems = new ArrayList<>();
         long duration;
+        /** v0.13.0: здібності боса через кому (push,pull,smash,teleport,snare), перезарядка, репутація за вбивство. */
+        String abilities = "";
+        int abilityCd = 8;
+        String repFaction = "";
+        int repGain = 0;
     }
 
     static final class Spawner {
@@ -194,6 +200,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpawners, 100L, 100L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMercs, 40L, 10L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickBars, 40L, 20L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickAbilities, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
@@ -351,6 +358,10 @@ final class Creatures implements Listener {
                 d.idleMax = Math.max(d.idleMin, s.getInt("idle-max", 90));
                 d.chatRadius = Math.max(3, s.getInt("chat-radius", 20));
                 d.xp = s.getInt("xp", 0);
+                d.abilities = s.getString("abilities", "");
+                d.abilityCd = Math.max(2, s.getInt("ability-cd", 8));
+                d.repFaction = s.getString("rep-faction", "");
+                d.repGain = s.getInt("rep-gain", 0);
                 d.hitEffect = s.getString("hit-effect", "");
                 d.commands = new ArrayList<>(s.getStringList("commands"));
                 List<String> g = s.getStringList("gear");
@@ -455,6 +466,10 @@ final class Creatures implements Listener {
             y.set(b + "idle-max", d.idleMax);
             y.set(b + "chat-radius", d.chatRadius);
             y.set(b + "xp", d.xp);
+            y.set(b + "abilities", d.abilities);
+            y.set(b + "ability-cd", d.abilityCd);
+            y.set(b + "rep-faction", d.repFaction);
+            y.set(b + "rep-gain", d.repGain);
             y.set(b + "hit-effect", d.hitEffect);
             y.set(b + "commands", d.commands);
             y.set(b + "gear", List.of(d.gear));
@@ -621,6 +636,98 @@ final class Creatures implements Listener {
             }
         }
         return s.loc.clone();
+    }
+
+    // ======================= v0.13.0: здібності боса =======================
+
+    private final Map<UUID, Long> abilityReady = new HashMap<>();
+
+    static String abilitiesClean(String raw) {
+        List<String> ok = new ArrayList<>();
+        for (String a : raw.toLowerCase(Locale.ROOT).split("[,;\\s]+")) {
+            if (a.equals("push") || a.equals("pull") || a.equals("smash") || a.equals("teleport") || a.equals("snare")) {
+                if (!ok.contains(a)) {
+                    ok.add(a);
+                }
+            }
+        }
+        return String.join(",", ok);
+    }
+
+    private void tickAbilities() {
+        java.util.Set<UUID> ids = new java.util.HashSet<>(bars.keySet());
+        for (Spawner sp : spawners.values()) {
+            ids.addAll(sp.alive);
+        }
+        long now = System.currentTimeMillis();
+        for (UUID id : ids) {
+            Entity en = Bukkit.getEntity(id);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid()) {
+                continue;
+            }
+            String did = defIdOf(mob);
+            Def d = did == null ? null : defs.get(did);
+            if (d == null || d.ally || d.abilities.isEmpty()) {
+                continue;
+            }
+            LivingEntity tg = mob.getTarget();
+            if (!(tg instanceof Player target) || !target.isOnline() || target.getWorld() != mob.getWorld()
+                || target.getLocation().distanceSquared(mob.getLocation()) > 14.0 * 14.0) {
+                continue;
+            }
+            Long ready = abilityReady.get(id);
+            if (ready != null && now < ready) {
+                continue;
+            }
+            String[] list = d.abilities.split(",");
+            String a = list[ThreadLocalRandom.current().nextInt(list.length)];
+            Location ml = mob.getLocation();
+            org.bukkit.util.Vector away = target.getLocation().toVector().subtract(ml.toVector());
+            away.setY(0);
+            if (away.lengthSquared() < 0.01) {
+                away = new org.bukkit.util.Vector(0, 0, 1);
+            }
+            away.normalize();
+            switch (a) {
+                case "push" -> {
+                    if (target.getLocation().distanceSquared(ml) > 36.0) {
+                        continue;
+                    }
+                    target.setVelocity(away.clone().multiply(1.4).setY(0.45));
+                    ml.getWorld().playSound(ml, org.bukkit.Sound.ENTITY_IRON_GOLEM_ATTACK, 1.0f, 0.8f);
+                }
+                case "pull" -> {
+                    target.setVelocity(away.clone().multiply(-1.2).setY(0.3));
+                    ml.getWorld().playSound(ml, org.bukkit.Sound.ENTITY_FISHING_BOBBER_RETRIEVE, 1.0f, 0.6f);
+                }
+                case "smash" -> {
+                    double dmg = d.damage > 0 ? d.damage : 6.0;
+                    ml.getWorld().spawnParticle(Particle.EXPLOSION, ml, 1);
+                    ml.getWorld().playSound(ml, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.2f);
+                    for (Entity near : mob.getNearbyEntities(4.0, 2.0, 4.0)) {
+                        if (near instanceof Player pn) {
+                            pn.damage(dmg, mob);
+                            pn.setVelocity(new org.bukkit.util.Vector(0, 0.6, 0));
+                        }
+                    }
+                }
+                case "teleport" -> {
+                    Location behind = target.getLocation().clone().subtract(target.getLocation().getDirection().setY(0).normalize().multiply(2.0));
+                    behind.setYaw(target.getLocation().getYaw() + 180.0f);
+                    ml.getWorld().spawnParticle(Particle.PORTAL, ml, 40, 0.4, 0.8, 0.4);
+                    mob.teleport(behind);
+                    behind.getWorld().playSound(behind, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
+                }
+                case "snare" -> {
+                    target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS, 80, 3));
+                    target.getWorld().playSound(target.getLocation(), org.bukkit.Sound.ENTITY_SPIDER_AMBIENT, 1.0f, 0.5f);
+                }
+                default -> {
+                }
+            }
+            abilityReady.put(id, now + d.abilityCd * 1000L);
+        }
+        abilityReady.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
     }
 
     private void tickSpawners() {
@@ -1099,6 +1206,11 @@ final class Creatures implements Listener {
         Player killer = le.getKiller();
         if (killer != null && !credit.contains(killer)) {
             credit.add(killer);
+        }
+        if (!d.repFaction.isEmpty() && d.repGain != 0 && pl.reputation != null) {
+            for (Player cp : credit) {
+                pl.reputation.add(cp, d.repFaction, d.repGain);
+            }
         }
         ThreadLocalRandom rnd = ThreadLocalRandom.current();
         for (Drop dr : d.drops) {
@@ -1824,6 +1936,10 @@ final class Creatures implements Listener {
         d.scale = Math.max(0.0625, Math.min(16.0, dbl(v.apply("scl"), 1.0)));
         d.xp = Math.max(0, intOf(v.apply("xp"), 0));
         d.hitEffect = hit;
+        d.abilities = abilitiesClean(QuestNPC.clean(v.apply("abil"), ""));
+        d.abilityCd = Math.max(2, intOf(v.apply("abilcd"), 8));
+        d.repFaction = Reputation.key(QuestNPC.clean(v.apply("repf"), ""));
+        d.repGain = intOf(v.apply("repg"), 0);
         d.skin = QuestNPC.clean(v.apply("cskin"), "");
         d.commands = new ArrayList<>(QuestNPC.lines(QuestNPC.clean(v.apply("cmds"), "")));
         if (d.ally) {
@@ -1850,6 +1966,10 @@ final class Creatures implements Listener {
         in.add(pl.line("beh", "Поведінка: aggressive / guard / neutral / coward", d.behavior, 12));
         in.add(pl.line("xp", "Досвід за вбивство", String.valueOf(d.xp), 6));
         in.add(pl.line("hit", "Ефект при ударі (напр. POISON:5:0 = отрута 5 с, рівень 1)", d.hitEffect, 40));
+        in.add(pl.line("abil", "Здібності боса через кому: push (відштовхнути), pull (притягнути), smash (удар по землі), teleport (до гравця), snare (сповільнити)", d.abilities, 60));
+        in.add(pl.line("abilcd", "Перезарядка здібностей, секунди", String.valueOf(d.abilityCd), 4));
+        in.add(pl.line("repf", "Репутація за вбивство: фракція (порожньо = без)", d.repFaction, 30));
+        in.add(pl.line("repg", "Репутація за вбивство: очки (може бути від'ємним)", String.valueOf(d.repGain), 6));
         in.add(pl.block("cmds", "Команди при смерті ({player} = той, хто бив), по рядку", String.join("\n", d.commands), 400));
         if (d.ally) {
             in.add(pl.line("dur", "Тривалість найму (напр. 30m, 2h; 0 = до звільнення)", d.duration <= 0 ? "0" : QuestNPC.fmtDuration(d.duration), 12));

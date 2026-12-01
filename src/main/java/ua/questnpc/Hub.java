@@ -32,6 +32,7 @@ final class Hub implements Listener {
         b.add(pl.btn("&bСвіт: NPC, об'єкти, трупи", v -> pl.sync(() -> openWorld(p))));
         b.add(pl.btn("&aКвести й досягнення", v -> pl.sync(() -> openQuests(p))));
         b.add(pl.btn("&cІстоти: вороги, найманці, спавнери", v -> pl.sync(() -> pl.creatures.openList(p))));
+        b.add(pl.btn("&5Місця: ефекти, скрині з лутом, зони, телепорти", v -> pl.sync(() -> pl.places.openMenu(p))));
         b.add(pl.btn("&dПредмети, сети броні, рецепти", v -> pl.sync(() -> pl.customItems.openMenu(p))));
         b.add(pl.btn("&7Сервіс: перевірка, перезавантаження", v -> pl.sync(() -> openService(p))));
         pl.showMenu(p, "&dМізкоправ", "ПКМ по блоку: створити NPC. ПКМ по NPC чи ворогу: його редактор. Shift+ПКМ у повітря: квести.",
@@ -109,6 +110,12 @@ final class Hub implements Listener {
             }
         }
         out.addAll(pl.customItems.problems());
+        out.addAll(pl.places.problems());
+        for (QuestNPC.Quest q : pl.quests.values()) {
+            if (!q.reqFaction.isEmpty() && q.reqRep == 0) {
+                out.add("Квест " + q.id + ": потрібна репутація «" + q.reqFaction + "», але мінімум 0 (умова завжди виконана)");
+            }
+        }
         return out;
     }
 
@@ -129,6 +136,9 @@ final class Hub implements Listener {
                         out.add("NPC №" + npcId + ": кнопка найму посилається на «" + t + "», це не найманець");
                     }
                 }
+            }
+            if (a.startsWith("go:") && !pl.places.points.containsKey(a.substring(3).trim())) {
+                out.add("NPC №" + npcId + ": кнопка телепорту посилається на пункт «" + a.substring(3).trim() + "», якого немає");
             }
             checkNode(c.next, npcId, out, depth + 1);
         }

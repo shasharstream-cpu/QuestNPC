@@ -168,6 +168,8 @@ TabExecutor {
     Hub hub;
     QuestObjects objects;
     Achievements achievements;
+    Reputation reputation;
+    Places places;
     private NamespacedKey wandKey;
     private NamespacedKey npcKey;
     private File dataFile;
@@ -225,6 +227,14 @@ TabExecutor {
         this.creatures = new Creatures(this);
         this.objects = new QuestObjects(this);
         this.achievements.start();
+        this.reputation = new Reputation(this);
+        this.reputation.start();
+        this.places = new Places(this);
+        this.places.start();
+        PluginCommand rcmd = this.getCommand("reputation");
+        if (rcmd != null) {
+            rcmd.setExecutor((CommandExecutor)this);
+        }
         this.customItems = new CustomItems(this);
         this.customItems.start();
         this.hub = new Hub(this);
@@ -267,6 +277,12 @@ TabExecutor {
         }
         if (this.achievements != null) {
             this.achievements.stop();
+            if (this.reputation != null) {
+                this.reputation.stop();
+            }
+            if (this.places != null) {
+                this.places.stop();
+            }
         }
         if (this.customItems != null) {
             this.customItems.stop();
@@ -551,6 +567,11 @@ TabExecutor {
                 } else {
                     this.openNode(p, n, node);
                 }
+            } else if (a.equals("travel")) {
+                this.places.openTravel(p, () -> this.openNode(p, n, node));
+            } else if (a.startsWith("go:")) {
+                this.places.travel(p, a.substring(3).trim());
+                this.openNode(p, n, c.next);
             } else if (a.startsWith("hire:")) {
                 this.creatures.openHire(p, a.substring(5).trim(), () -> this.openNode(p, n, node));
             } else {
@@ -607,8 +628,25 @@ TabExecutor {
                 }
                 yield false;
             }
+            case "rep" -> {
+                String[] rp = qid.split(">=");
+                yield rp.length == 2 && this.reputation.get(p.getUniqueId(), rp[0]) >= this.parseIntSafe(rp[1]);
+            }
+            case "time" -> {
+                long tm = p.getWorld().getTime();
+                boolean day = tm < 12300L || tm > 23850L;
+                yield qid.equals("day") ? day : (qid.equals("night") && !day);
+            }
             default -> false;
         };
+    }
+
+    private int parseIntSafe(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (NumberFormatException ex) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     void openCreate(Player p, Location loc) {
@@ -917,6 +955,9 @@ TabExecutor {
         }
         if (q.xp > 0) {
             p.giveExp(q.xp);
+        }
+        if (!q.repFaction.isEmpty() && q.repGain != 0) {
+            this.reputation.add(p, q.repFaction, q.repGain);
         }
         for (String entry : q.items) {
             String[] parts = entry.split(":");
@@ -1329,6 +1370,11 @@ TabExecutor {
                 q.excludes.add(r.toLowerCase(Locale.ROOT));
             }
             q.minLevel = Math.max(0, s.getInt("min-level", 0));
+            q.timeOfDay = s.getString("time-of-day", "");
+            q.reqFaction = s.getString("req-faction", "");
+            q.reqRep = s.getInt("req-rep", 0);
+            q.repFaction = s.getString("rep-faction", "");
+            q.repGain = s.getInt("rep-gain", 0);
             q.giver = s.getInt("giver", -1);
             q.dailyReset = Math.max(-1, QuestNPC.parseHhmm(s.getString("daily-reset", "")));
             q.timeLimit = Math.max(0L, s.getLong("time-limit", 0L));
@@ -1388,6 +1434,12 @@ TabExecutor {
                     case "honey":
                     case "breed":
                     case "craft":
+                    case "fish":
+                    case "smelt":
+                    case "eat":
+                    case "enchant":
+                    case "tame":
+                    case "shear":
                     case "trade": {
                         sg.targets = QuestNPC.ms(m, "targets", "");
                         sg.amount = Math.max(1, (int)QuestNPC.md(m, "amount", 1.0));
@@ -1638,6 +1690,9 @@ TabExecutor {
             }
             return true;
         }
+        if (command.getName().equalsIgnoreCase("reputation")) {
+            return this.reputation.command(s, a);
+        }
         if (command.getName().equalsIgnoreCase("mercs")) {
             if (s instanceof Player mp) {
                 this.creatures.openMercs(mp);
@@ -1858,6 +1913,17 @@ TabExecutor {
             if (q.minLevel > 0) {
                 y.set(b + "min-level", q.minLevel);
             }
+            if (!q.timeOfDay.isEmpty()) {
+                y.set(b + "time-of-day", q.timeOfDay);
+            }
+            if (!q.reqFaction.isEmpty()) {
+                y.set(b + "req-faction", q.reqFaction);
+                y.set(b + "req-rep", q.reqRep);
+            }
+            if (!q.repFaction.isEmpty() && q.repGain != 0) {
+                y.set(b + "rep-faction", q.repFaction);
+                y.set(b + "rep-gain", q.repGain);
+            }
             if (q.giver >= 0) {
                 y.set(b + "giver", q.giver);
             }
@@ -1910,7 +1976,7 @@ TabExecutor {
                         m.put("amount", sg.amount);
                         m.put("npc", sg.npc);
                     }
-                    case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade" -> {
+                    case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade", "fish", "smelt", "eat", "enchant", "tame", "shear" -> {
                         if (!sg.targets.isBlank()) {
                             m.put("targets", sg.targets);
                         }
@@ -2025,6 +2091,12 @@ TabExecutor {
             case "breed" -> "Розведи тварин";
             case "craft" -> "Скрафть потрібний предмет";
             case "trade" -> "Поторгуй";
+            case "fish" -> "Налови риби";
+            case "smelt" -> "Переплав і забери результат";
+            case "eat" -> "З'їж або випий вказане";
+            case "enchant" -> "Зачаруй предмети";
+            case "tame" -> "Приручи тварин";
+            case "shear" -> "Настрижи тварин";
             case "talk" -> "Поговори з NPC";
             default -> type;
         };
@@ -2055,6 +2127,12 @@ TabExecutor {
             case "breed" -> "Розвести тварин";
             case "craft" -> "Скрафтити";
             case "trade" -> "Поторгувати";
+            case "fish" -> "Наловити риби";
+            case "smelt" -> "Переплавити (забрати з печі)";
+            case "eat" -> "З'їсти / випити";
+            case "enchant" -> "Зачарувати предмет";
+            case "tame" -> "Приручити тварин";
+            case "shear" -> "Настригти тварин";
             case "talk" -> "Поговорити з NPC";
             default -> type;
         };
@@ -2361,6 +2439,12 @@ TabExecutor {
             }
         }
         q.timeLimit = QuestNPC.parseDuration(v.apply("timelimit"));
+        q.repFaction = Reputation.key(QuestNPC.clean(v.apply("repfaction"), ""));
+        try {
+            q.repGain = Integer.parseInt(QuestNPC.clean(v.apply("repgain"), "0"));
+        } catch (NumberFormatException ex) {
+            p.sendMessage(this.text("&cОчки репутації мають бути цілим числом - залишено попереднє значення."));
+        }
         List<String> cmds = new ArrayList<>();
         for (String c : QuestNPC.lines(v.apply("commands"))) {
             cmds.add(c.startsWith("/") ? c.substring(1) : c);
@@ -2427,6 +2511,8 @@ TabExecutor {
         inputs.add(this.line("cooldown", "Кулдаун повтору (напр. 30m, 12h, 1d; 0 = без; для повторюваних)", q.cooldown > 0L ? q.cooldown + "s" : "0", 12));
         inputs.add(this.line("dailyreset", "Щоденне оновлення о (ГГ:ХХ, напр. 04:00; порожньо = немає)", q.dailyReset >= 0 ? QuestNPC.hhmm(q.dailyReset) : "", 5));
         inputs.add(this.line("timelimit", "Ліміт часу на виконання (напр. 30m, 2h; 0 = без)", q.timeLimit > 0L ? q.timeLimit + "s" : "0", 12));
+        inputs.add(this.line("repfaction", "Нагорода: фракція репутації (порожньо = без)", q.repFaction, 30));
+        inputs.add(this.line("repgain", "Нагорода: очки репутації (може бути від'ємним)", String.valueOf(q.repGain), 6));
         inputs.add(this.block("commands", "Нагорода: команди від консолі ({player} = нік, по одній в рядок)",
             String.join("\n", q.commands), 500));
         List<ActionButton> buttons = new ArrayList<>();
@@ -2618,14 +2704,14 @@ TabExecutor {
                         p.sendMessage(this.text("&eУвага: NPC #" + sg.npc + " не існує."));
                     }
                 }
-                case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade" -> {
+                case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade", "fish", "smelt", "eat", "enchant", "tame", "shear" -> {
                     if (!sg.type.equals("honey")) {
                         String tg = QuestNPC.clean(v.apply("targets"), "");
                         String bad = this.invalidTargets(sg.type, tg);
                         if (bad != null) {
                             if (sg.type.equals("killc") || sg.type.equals("inspect")) {
                                 p.sendMessage(this.text("&cНевідомий id: &f" + bad + "&c. Подивись id у /mizkoprav " + (sg.type.equals("killc") ? "enemies" : "objects") + "."));
-                            } else if (sg.type.equals("breed")) {
+                            } else if (sg.type.equals("breed") || sg.type.equals("tame") || sg.type.equals("shear")) {
                                 p.sendMessage(this.text("&cНевідомий тип істоти: &f" + bad + "&c. Спробуй англійську назву, напр. COW."));
                             } else {
                                 this.suggestItems(p, bad.startsWith("#") ? bad.substring(1) : bad);
@@ -2740,7 +2826,7 @@ TabExecutor {
                 inputs.add(this.line("amount", "Кількість", String.valueOf(sg.amount), 5));
                 inputs.add(this.line("npc", "№ NPC, якому віддати (-1 = забрати з інвентаря автоматично)", String.valueOf(sg.npc), 5));
             }
-            case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade" -> {
+            case "killc", "inspect", "break", "harvest", "honey", "breed", "craft", "trade", "fish", "smelt", "eat", "enchant", "tame", "shear" -> {
                 if (!sg.type.equals("honey")) {
                     inputs.add(this.line("targets", QuestNPC.targetsHint(sg.type), sg.targets, 200));
                 }
@@ -3693,6 +3779,19 @@ TabExecutor {
         if (q.minLevel > 0 && p.getLevel() < q.minLevel) {
             return "потрібен рівень " + q.minLevel;
         }
+        if (!q.timeOfDay.isEmpty()) {
+            long t = p.getWorld().getTime();
+            boolean day = t < 12300L || t > 23850L;
+            if (q.timeOfDay.equals("day") && !day) {
+                return "цей квест видають лише вдень";
+            }
+            if (q.timeOfDay.equals("night") && day) {
+                return "цей квест видають лише вночі";
+            }
+        }
+        if (!q.reqFaction.isEmpty() && this.reputation.get(p.getUniqueId(), q.reqFaction) < q.reqRep) {
+            return "потрібна репутація «" + q.reqFaction + "»: " + q.reqRep;
+        }
         for (String rid : q.requires) {
             QState st = this.stateOf(p, rid);
             if (st == null || !"DONE".equals(st.status)) {
@@ -3832,6 +3931,14 @@ TabExecutor {
         } catch (NumberFormatException ex) {
             p.sendMessage(this.text("&cРівень має бути цілим числом - залишено попереднє значення."));
         }
+        String tod = QuestNPC.clean(v.apply("timeofday"), "").toLowerCase(Locale.ROOT);
+        q.timeOfDay = tod.equals("day") || tod.equals("night") ? tod : "";
+        q.reqFaction = Reputation.key(QuestNPC.clean(v.apply("reqfaction"), ""));
+        try {
+            q.reqRep = Integer.parseInt(QuestNPC.clean(v.apply("reqrep"), "0"));
+        } catch (NumberFormatException ex) {
+            p.sendMessage(this.text("&cОчки репутації мають бути цілим числом - залишено попереднє значення."));
+        }
         q.acceptReply = QuestNPC.clean(v.apply("acceptreply"), "");
         q.declineReply = QuestNPC.clean(v.apply("declinereply"), "");
         try {
@@ -3849,6 +3956,9 @@ TabExecutor {
         inputs.add(this.block("requires", "Вимоги: id квестів, які треба виконати раніше (кожен з нового рядка)", String.join("\n", q.requires), 400));
         inputs.add(this.block("excludes", "Несумісні: якщо гравець узяв один з цих квестів, цей закривається (id, з нового рядка)", String.join("\n", q.excludes), 400));
         inputs.add(this.line("minlevel", "Мінімальний рівень досвіду гравця (0 = без обмеження)", String.valueOf(q.minLevel), 4));
+        inputs.add(this.line("timeofday", "Видається лише: day (вдень) / night (вночі) / порожньо = завжди", q.timeOfDay, 5));
+        inputs.add(this.line("reqfaction", "Потрібна репутація: назва фракції (порожньо = не потрібна)", q.reqFaction, 30));
+        inputs.add(this.line("reqrep", "Мінімум очок репутації (може бути від'ємним)", String.valueOf(q.reqRep), 6));
         inputs.add(this.line("giver", "№ NPC, який видає квест (-1 = лише через кнопку в діалозі)", String.valueOf(q.giver), 5));
         inputs.add(this.block("acceptreply", "Відповідь NPC, коли гравець приймає квест (порожньо = без відповіді)", q.acceptReply, 400));
         inputs.add(this.block("declinereply", "Відповідь NPC, коли гравець відхиляє квест (порожньо = без відповіді)", q.declineReply, 400));
@@ -4110,6 +4220,11 @@ TabExecutor {
         c.requires = new ArrayList<>(q.requires);
         c.excludes = new ArrayList<>(q.excludes);
         c.minLevel = q.minLevel;
+        c.timeOfDay = q.timeOfDay;
+        c.reqFaction = q.reqFaction;
+        c.reqRep = q.reqRep;
+        c.repFaction = q.repFaction;
+        c.repGain = q.repGain;
         c.giver = -1;
         c.xp = q.xp;
         c.items = new ArrayList<>(q.items);
@@ -4927,7 +5042,8 @@ TabExecutor {
         {"Бій", "kill", "killc"},
         {"Добування", "break", "harvest", "honey"},
         {"Створення", "craft"},
-        {"Тварини", "breed"},
+        {"Тварини", "breed", "tame", "shear"},
+        {"Вміння", "fish", "smelt", "eat", "enchant"},
         {"Торгівля", "trade"},
         {"Предмети", "deliver", "item", "pool"},
         {"Розмови", "talk"},
@@ -4944,7 +5060,8 @@ TabExecutor {
     }
 
     private static boolean isAction(String t) {
-        return t.equals("break") || t.equals("harvest") || t.equals("honey") || t.equals("breed") || t.equals("craft") || t.equals("trade");
+        return t.equals("break") || t.equals("harvest") || t.equals("honey") || t.equals("breed") || t.equals("craft") || t.equals("trade")
+            || t.equals("fish") || t.equals("smelt") || t.equals("eat") || t.equals("enchant") || t.equals("tame") || t.equals("shear");
     }
 
     private static String targetsHint(String type) {
@@ -4956,6 +5073,12 @@ TabExecutor {
             case "breed" -> "Яких тварин (COW, SHEEP...; порожньо = будь-яких)";
             case "craft" -> "Що скрафтити (DIAMOND_SWORD, #planks; порожньо = будь-що)";
             case "trade" -> "Що отримати в угоді (DIAMOND, #logs; порожньо = будь-яка угода)";
+            case "fish" -> "Що виловити (COD, SALMON, #fishes; порожньо = будь-що)";
+            case "smelt" -> "Що забрати з печі (IRON_INGOT, COOKED_BEEF; порожньо = будь-що)";
+            case "eat" -> "Що з'їсти чи випити (BREAD, POTION; порожньо = будь-що)";
+            case "enchant" -> "Який предмет зачарувати (DIAMOND_SWORD; порожньо = будь-який)";
+            case "tame" -> "Яких тварин приручити (WOLF, CAT, HORSE; порожньо = будь-яких)";
+            case "shear" -> "Кого настригти (SHEEP, MOOSHROOM; порожньо = будь-кого)";
             default -> "Ціль";
         };
     }
@@ -5027,7 +5150,7 @@ TabExecutor {
             if (t.isEmpty()) {
                 continue;
             }
-            if (type.equals("breed")) {
+            if (type.equals("breed") || type.equals("tame") || type.equals("shear")) {
                 try {
                     EntityType.valueOf(t.toUpperCase(Locale.ROOT));
                 } catch (IllegalArgumentException ex) {
@@ -5255,6 +5378,80 @@ TabExecutor {
         this.actionProgress(p, "craft", n, sg -> this.matchMat(sg, made) && this.actionZoneOk(sg, loc));
     }
 
+    // ======================= v0.13.0: нові типи етапів =======================
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onActFish(org.bukkit.event.player.PlayerFishEvent e) {
+        if (e.getState() != org.bukkit.event.player.PlayerFishEvent.State.CAUGHT_FISH || !(e.getCaught() instanceof org.bukkit.entity.Item it)) {
+            return;
+        }
+        Player p = e.getPlayer();
+        if (!this.countsFor(p) || !this.hasStage(p, "fish")) {
+            return;
+        }
+        Material m = it.getItemStack().getType();
+        Location loc = p.getLocation();
+        this.actionProgress(p, "fish", 1, sg -> this.matchMat(sg, m) && this.actionZoneOk(sg, loc));
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onActSmelt(org.bukkit.event.inventory.FurnaceExtractEvent e) {
+        Player p = e.getPlayer();
+        if (!this.countsFor(p) || !this.hasStage(p, "smelt")) {
+            return;
+        }
+        Material m = e.getItemType();
+        int n = Math.max(1, e.getItemAmount());
+        Location loc = p.getLocation();
+        this.actionProgress(p, "smelt", n, sg -> this.matchMat(sg, m) && this.actionZoneOk(sg, loc));
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onActEat(org.bukkit.event.player.PlayerItemConsumeEvent e) {
+        Player p = e.getPlayer();
+        if (!this.countsFor(p) || !this.hasStage(p, "eat")) {
+            return;
+        }
+        Material m = e.getItem().getType();
+        Location loc = p.getLocation();
+        this.actionProgress(p, "eat", 1, sg -> this.matchMat(sg, m) && this.actionZoneOk(sg, loc));
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onActEnchant(org.bukkit.event.enchantment.EnchantItemEvent e) {
+        Player p = e.getEnchanter();
+        if (!this.countsFor(p) || !this.hasStage(p, "enchant")) {
+            return;
+        }
+        Material m = e.getItem().getType();
+        Location loc = p.getLocation();
+        this.actionProgress(p, "enchant", 1, sg -> this.matchMat(sg, m) && this.actionZoneOk(sg, loc));
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onActTame(org.bukkit.event.entity.EntityTameEvent e) {
+        if (!(e.getOwner() instanceof Player p)) {
+            return;
+        }
+        if (!this.countsFor(p) || !this.hasStage(p, "tame")) {
+            return;
+        }
+        EntityType t = e.getEntityType();
+        Location loc = e.getEntity().getLocation();
+        this.actionProgress(p, "tame", 1, sg -> this.matchEntity(sg, t) && this.actionZoneOk(sg, loc));
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onActShear(org.bukkit.event.player.PlayerShearEntityEvent e) {
+        Player p = e.getPlayer();
+        if (!this.countsFor(p) || !this.hasStage(p, "shear")) {
+            return;
+        }
+        EntityType t = e.getEntity().getType();
+        Location loc = e.getEntity().getLocation();
+        this.actionProgress(p, "shear", 1, sg -> this.matchEntity(sg, t) && this.actionZoneOk(sg, loc));
+    }
+
     // ---- торгівля: Paper (жителі й віртуальні торговці, зокрема наші NPC) і Shopkeepers ----
 
     private void hookTradeEvents() {
@@ -5339,7 +5536,7 @@ TabExecutor {
             ItemStack held = p.getInventory().getItemInOffHand();
             if (held.getType().isAir()) {
                 p.sendMessage(this.text("&cПоклади в ліву руку (клавіша F міняє руки) предмет, який треба принести NPC, і натисни ще раз."));
-                this.openStageTypes(p, q, QuestNPC.STAGE_CATS[6]);
+                this.openStageTypes(p, q, QuestNPC.STAGE_CATS[7]);
                 return;
             }
             sg.stack = this.encode(held.clone());
@@ -6357,6 +6554,11 @@ TabExecutor {
         List<String> requires = new ArrayList<String>();
         List<String> excludes = new ArrayList<String>();
         int minLevel = 0;
+        String timeOfDay = "";
+        String reqFaction = "";
+        int reqRep = 0;
+        String repFaction = "";
+        int repGain = 0;
         int giver = -1;
         int dailyReset = -1;
         long timeLimit = 0L;
