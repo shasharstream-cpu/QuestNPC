@@ -1,5 +1,5 @@
 name: QuestNPC
-version: 0.11.0
+version: 0.13.0
 main: ua.questnpc.QuestNPC
 api-version: "26.3"
 softdepend: [PlaceholderAPI, CMI, Shopkeepers, floodgate]
@@ -20,6 +20,10 @@ commands:
     description: Мої досягнення
     usage: /achievements
     aliases: [ach]
+  reputation:
+    description: Моя репутація
+    usage: /reputation
+    aliases: [rep]
 permissions:
   questnpc.admin:
     description: Створення і налаштування NPC та квестів
