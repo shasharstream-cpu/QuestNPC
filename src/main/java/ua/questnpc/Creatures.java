@@ -272,7 +272,7 @@ final class Creatures implements Listener {
         }
     }
 
-    private static PotionEffectType effectType(String name) {
+    static PotionEffectType effectType(String name) {
         return switch (name.toUpperCase(Locale.ROOT)) {
             case "POISON" -> PotionEffectType.POISON;
             case "SLOWNESS" -> PotionEffectType.SLOWNESS;
@@ -287,7 +287,7 @@ final class Creatures implements Listener {
             case "RESISTANCE" -> PotionEffectType.RESISTANCE;
             case "REGENERATION" -> PotionEffectType.REGENERATION;
             case "MINING_FATIGUE" -> PotionEffectType.MINING_FATIGUE;
-            default -> null;
+            default -> org.bukkit.Registry.EFFECT.get(NamespacedKey.minecraft(name.toLowerCase(Locale.ROOT)));
         };
     }
 

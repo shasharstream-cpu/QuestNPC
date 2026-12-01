@@ -1,0 +1,11 @@
+-proc:none
+-d
+/tmp/jout
+-Xmaxerrs
+5000
+Achievements.java
+Creatures.java
+CustomItems.java
+Hub.java
+QuestNPC.java
+QuestObjects.java

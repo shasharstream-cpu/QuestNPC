@@ -164,6 +164,8 @@ TabExecutor {
     private static final int MAX_CHOICES = 5;
     private static final int MAX_TRADES = 18;
     Creatures creatures;
+    CustomItems customItems;
+    Hub hub;
     QuestObjects objects;
     Achievements achievements;
     private NamespacedKey wandKey;
@@ -171,10 +173,10 @@ TabExecutor {
     private File dataFile;
     private File progressFile;
     private File questsFile;
-    private final Map<Integer, Npc> npcs = new LinkedHashMap<Integer, Npc>();
+    final Map<Integer, Npc> npcs = new LinkedHashMap<Integer, Npc>();
     private int nextId = 1;
     private final Map<UUID, Long> lastUse = new HashMap<UUID, Long>();
-    private final Map<String, Quest> quests = new LinkedHashMap<String, Quest>();
+    final Map<String, Quest> quests = new LinkedHashMap<String, Quest>();
     private final Map<UUID, Map<String, QState>> progress = new HashMap<UUID, Map<String, QState>>();
     private boolean progressDirty = false;
     private boolean uidGenerated = false;
@@ -223,6 +225,10 @@ TabExecutor {
         this.creatures = new Creatures(this);
         this.objects = new QuestObjects(this);
         this.achievements.start();
+        this.customItems = new CustomItems(this);
+        this.customItems.start();
+        this.hub = new Hub(this);
+        this.hub.start();
         this.creatures.start();
         this.objects.start();
         PluginCommand mcmd = this.getCommand("mercs");
@@ -261,6 +267,9 @@ TabExecutor {
         }
         if (this.achievements != null) {
             this.achievements.stop();
+        }
+        if (this.customItems != null) {
+            this.customItems.stop();
         }
         this.save();
         this.saveProgress();
@@ -332,16 +341,16 @@ TabExecutor {
     }
 
     private ItemStack createWand() {
-        ItemStack item = new ItemStack(Material.WRITABLE_BOOK);
+        ItemStack item = new ItemStack(Material.FEATHER);
         ItemMeta meta = item.getItemMeta();
         meta.displayName(this.text("&d\u041c\u0456\u0437\u043a\u043e\u043f\u0440\u0430\u0432"));
-        meta.lore(List.of(this.text("&7\u041f\u041a\u041c \u043f\u043e \u0431\u043b\u043e\u043a\u0443 - \u0441\u0442\u0432\u043e\u0440\u0438\u0442\u0438 NPC."), this.text("&7\u041f\u041a\u041c \u043f\u043e NPC - \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u0442\u0438.")));
+        meta.lore(List.of(this.text("&7ПКМ у повітря - головне меню."), this.text("&7ПКМ по блоку - створити NPC, по NPC або ворогу - налаштувати.")));
         meta.getPersistentDataContainer().set(this.wandKey, PersistentDataType.BYTE, (byte)1);
         item.setItemMeta(meta);
         return item;
     }
 
-    private boolean isWand(ItemStack item) {
+    boolean isWand(ItemStack item) {
         return item != null && item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(this.wandKey, PersistentDataType.BYTE);
     }
 
@@ -365,7 +374,7 @@ TabExecutor {
                 this.openQuestList(p);
                 return;
             }
-            p.sendMessage(this.text("&7\u041f\u041a\u041c \u043f\u043e \u0431\u043b\u043e\u043a\u0443 - \u0441\u0442\u0432\u043e\u0440\u0438\u0442\u0438 NPC, \u041f\u041a\u041c \u043f\u043e NPC - \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u0442\u0438."));
+            this.hub.open(p);
             return;
         }
         Block clicked = e.getClickedBlock();
@@ -602,7 +611,7 @@ TabExecutor {
         };
     }
 
-    private void openCreate(Player p, Location loc) {
+    void openCreate(Player p, Location loc) {
         ConfirmationType type = DialogType.confirmation((ActionButton)this.btn("&a\u0421\u0442\u0432\u043e\u0440\u0438\u0442\u0438", v -> this.sync(() -> {
             Npc n = this.createNpc(QuestNPC.clean((String)v.apply("name"), "NPC"), QuestNPC.clean((String)v.apply("skin"), ""), loc, QuestNPC.clean((String)v.apply("mob"), ""));
             p.sendMessage(this.text("&aNPC #" + n.id + " \u0441\u0442\u0432\u043e\u0440\u0435\u043d\u043e. \u041f\u041a\u041c \u043f\u043e \u043d\u044c\u043e\u043c\u0443 \u0437 \u041c\u0456\u0437\u043a\u043e\u043f\u0440\u0430\u0432\u043e\u043c - \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u043d\u043d\u044f."));
@@ -636,7 +645,7 @@ TabExecutor {
                 p.sendMessage(this.text("&cПоза доступна лише для NPC-людей (без типу моба)."));
             }
             this.openSettings(p, n);
-        })), this.btn("Розмови NPC", v -> this.sync(() -> this.openChatterList(p))), this.btn("Меню вибору (GUI)", v -> this.sync(() -> this.openHubEditor(p, n))), this.btn("&6\u041a\u0432\u0435\u0441\u0442\u0438 (\u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440)", v -> this.sync(() -> this.openQuestList(p))), this.btn("&c\u0412\u0438\u0434\u0430\u043b\u0438\u0442\u0438 NPC", v -> this.sync(() -> this.openDelete(p, n))));
+        })), this.btn("Розмови NPC", v -> this.sync(() -> this.openChatterList(p))), this.btn("Меню вибору (GUI)", v -> this.sync(() -> this.openHubEditor(p, n))), this.btn("&6Квести цього NPC (" + this.countQuestsOf(n.id) + ")", v -> this.sync(() -> this.openNpcQuests(p, n.id))), this.btn("&6\u041a\u0432\u0435\u0441\u0442\u0438 (\u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440)", v -> this.sync(() -> this.openQuestList(p))), this.btn("&c\u0412\u0438\u0434\u0430\u043b\u0438\u0442\u0438 NPC", v -> this.sync(() -> this.openDelete(p, n))));
         p.showDialog((DialogLike)this.dialog("&5NPC #" + n.id + ": " + n.name, List.of(this.para("\u0429\u043e \u0437\u043c\u0456\u043d\u0438\u0442\u0438?")), List.of(), (DialogType)DialogType.multiAction(buttons, (ActionButton)this.btn("&7\u0417\u0430\u043a\u0440\u0438\u0442\u0438", null), (int)1)));
     }
 
@@ -1332,6 +1341,7 @@ TabExecutor {
                 Stage sg = new Stage();
                 sg.type = QuestNPC.ms(m, "type", "").toLowerCase(Locale.ROOT);
                 sg.text = QuestNPC.ms(m, "text", "");
+                sg.text = QuestNPC.playerText(sg.type, sg.text);
                 sg.reply = QuestNPC.ms(m, "reply", "");
                 sg.replyFail = QuestNPC.ms(m, "reply-fail", "");
                 sg.chat = QuestNPC.ms(m, "chat", "");
@@ -1709,14 +1719,17 @@ TabExecutor {
                     s.sendMessage("Використання: /mizkoprav item <id> [нік]. Доступні предмети: " + ITEM_COURIER_SWORD);
                     return true;
                 }
-                ItemStack made = this.makeCustomItem(a[1].toLowerCase(Locale.ROOT));
-                if (made == null) {
-                    s.sendMessage("Невідомий предмет. Доступні: " + ITEM_COURIER_SWORD);
-                    return true;
-                }
+                String itemId = a[1].toLowerCase(Locale.ROOT);
                 Player ip = a.length > 2 ? Bukkit.getPlayerExact(a[2]) : (s instanceof Player ipp ? ipp : null);
                 if (ip == null) {
                     s.sendMessage("Гравця не знайдено. Використання: /mizkoprav item <id> [нік]");
+                    return true;
+                }
+                ItemStack made = this.makeCustomItem(itemId);
+                if (made == null) {
+                    if (!this.customItems.give(ip, itemId, s)) {
+                        s.sendMessage("Невідомий предмет. Доступні: " + ITEM_COURIER_SWORD + ", " + String.join(", ", this.customItems.ids()));
+                    }
                     return true;
                 }
                 ip.getInventory().addItem(new ItemStack[]{made}).values().forEach(rest -> ip.getWorld().dropItemNaturally(ip.getLocation(), rest));
@@ -1993,6 +2006,35 @@ TabExecutor {
         return out;
     }
 
+    /** Текст етапу для гравця за замовчуванням (без службових слів на кшталт «з лівої руки (точний)»). */
+    static String playerLabel(String type) {
+        return switch (type) {
+            case "reach" -> "Дійди до вказаного місця";
+            case "kill", "killc" -> "Знищ ворогів";
+            case "inspect" -> "Знайди й огляни місце";
+            case "deliver", "pool" -> "Принеси потрібні предмети";
+            case "item" -> "Принеси предмет";
+            case "mob" -> "Приведи тварину до вказаного місця";
+            case "break" -> "Добудь ресурси";
+            case "harvest" -> "Збери врожай";
+            case "honey" -> "Добудь мед";
+            case "breed" -> "Розведи тварин";
+            case "craft" -> "Скрафть потрібний предмет";
+            case "trade" -> "Поторгуй";
+            case "talk" -> "Поговори з NPC";
+            default -> type;
+        };
+    }
+
+    /** Порожній або службовий текст етапу замінюється зрозумілим для гравця. */
+    static String playerText(String type, String text) {
+        if (text == null || text.isBlank() || text.equals(QuestNPC.stageLabel(type))
+                || text.equals("Дійди до зони")) {
+            return QuestNPC.playerLabel(type);
+        }
+        return text;
+    }
+
     private static String stageLabel(String type) {
         return switch (type) {
             case "reach" -> "Дійти до зони";
@@ -2014,21 +2056,177 @@ TabExecutor {
         };
     }
 
-    private void openQuestList(Player p) {
+    void openQuestList(Player p) {
         List<ActionButton> buttons = new ArrayList<>();
-        buttons.add(this.btn("&a+ Новий квест", v -> this.sync(() -> this.openQuestNew(p))));
+        buttons.add(this.btn("&a+ Новий квест (без NPC)", v -> this.sync(() -> {
+            this.newQuestGiver.put(p.getUniqueId(), -1);
+            this.openQuestNew(p);
+        })));
         buttons.add(this.btn("&bЛінійки квестів", v -> this.sync(() -> this.openLineAdmin(p))));
         buttons.add(this.btn("&5Вороги й найманці", v -> this.sync(() -> this.creatures.openList(p))));
         buttons.add(this.btn("&5Квестові об'єкти й трупи", v -> this.sync(() -> this.objects.openList(p))));
         buttons.add(this.btn("&6Досягнення", v -> this.sync(() -> this.achievements.openList(p))));
         buttons.add(this.btn("&7Скопіювати id квесту...", v -> this.sync(() -> this.openQuestIds(p, () -> this.openQuestList(p)))));
+        for (Npc n : this.npcs.values()) {
+            int k = this.countQuestsOf(n.id);
+            if (k > 0) {
+                buttons.add(this.btn("&6" + n.name + " &8(NPC №" + n.id + ", квестів: " + k + ")", v -> this.sync(() -> this.openNpcQuests(p, n.id))));
+            }
+        }
+        int orphan = 0;
         for (Quest q : this.quests.values()) {
-            buttons.add(this.btn(q.name + " &8(" + q.id + ")", v -> this.sync(() -> this.openQuestEditor(p, q))));
+            if (q.giver < 0 || !this.npcs.containsKey(q.giver)) {
+                orphan++;
+            }
+        }
+        if (orphan > 0) {
+            buttons.add(this.btn("&7Квести без NPC-видавця (" + orphan + ")", v -> this.sync(() -> this.openNpcQuests(p, -1))));
         }
         p.showDialog((DialogLike) this.dialog("&5Квести",
-            List.of(this.para("Квестів: " + this.quests.size() + ". Обери квест, щоб змінити, або створи новий.")),
+            List.of(this.para("Квестів: " + this.quests.size() + ". Вони згруповані за NPC, який їх видає. Обери NPC, щоб побачити його квести, або створи новий.")),
             List.of(),
             (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Закрити", null), (int) 1)));
+    }
+
+    private final Map<UUID, Integer> newQuestGiver = new HashMap<>();
+
+    /** Список NPC для вибору: найближчі першими. */
+    void openNpcPicker(Player p, String title, boolean allowNone, java.util.function.IntConsumer pick, Runnable back) {
+        List<Npc> list = new ArrayList<>(this.npcs.values());
+        list.sort(java.util.Comparator.comparingDouble(n -> n.loc != null && n.loc.getWorld() != null && n.loc.getWorld().equals(p.getWorld())
+                ? n.loc.distanceSquared(p.getLocation()) : Double.MAX_VALUE));
+        List<ActionButton> b = new ArrayList<>();
+        if (allowNone) {
+            b.add(this.btn("&7Без NPC", v -> this.sync(() -> pick.accept(-1))));
+        }
+        for (Npc n : list) {
+            String where = n.loc != null && n.loc.getWorld() != null && n.loc.getWorld().equals(p.getWorld())
+                    ? Math.round(n.loc.distance(p.getLocation())) + " м" : "інший світ";
+            b.add(this.btn("&f" + n.name + " &8(№" + n.id + ", " + where + ")", v -> this.sync(() -> pick.accept(n.id))));
+        }
+        this.showMenu(p, "&b" + title, "Найближчі NPC зверху.", List.of(), b, back);
+    }
+
+    private String npcWhere(int id) {
+        Npc n = this.npcs.get(id);
+        if (n == null) {
+            return "";
+        }
+        return n.name + (n.loc == null ? "" : " &8(" + Math.round(n.loc.getX()) + ", " + Math.round(n.loc.getZ()) + ")");
+    }
+
+    private Component qty(int amount, Component what) {
+        return Component.text(amount + " × ").append(what);
+    }
+
+    /** Що саме треба зробити на етапі: предмети, місце, ціль. Показується гравцю в описі квесту. */
+    Component stageFacts(Player p, Stage sg) {
+        Component pre = LEGACY.deserialize("&f");
+        try {
+            switch (sg.type) {
+                case "reach": {
+                    String w = sg.world == null || sg.world.isBlank() ? "" : sg.world;
+                    return pre.append(Component.text("Йди до місця: " + Math.round(sg.x) + ", " + Math.round(sg.y) + ", " + Math.round(sg.z)
+                        + (w.isEmpty() || (p.getWorld().getName().equals(w)) ? "" : " (світ " + w + ")")));
+                }
+                case "kill":
+                    return sg.entity == null ? null : pre.append(Component.text("Вбий: ")).append(this.qty(sg.amount, Component.translatable(sg.entity.translationKey())));
+                case "killc": {
+                    String id = sg.targets == null ? "" : sg.targets.trim().toLowerCase(Locale.ROOT);
+                    Creatures.Def d = this.creatures.defs.get(id);
+                    Component nm = d == null ? Component.text("ворогів") : QuestNPC.colored(d.name);
+                    return pre.append(Component.text("Вбий: ")).append(this.qty(sg.amount, nm));
+                }
+                case "inspect": {
+                    QuestObjects.Obj o = this.objects.objs.get(sg.targets == null ? "" : sg.targets.trim().toLowerCase(Locale.ROOT));
+                    if (o == null) {
+                        return null;
+                    }
+                    return pre.append(Component.text("Знайди й огляни: ")).append(QuestNPC.colored(o.name))
+                        .append(Component.text(" (" + Math.round(o.loc.getX()) + ", " + Math.round(o.loc.getZ()) + ")"));
+                }
+                case "item": {
+                    Component c = pre.append(Component.text("Принеси: ")).append(this.qty(sg.amount, this.itemName(this.stackOf(sg.stack))));
+                    return sg.npc >= 0 ? c.append(LEGACY.deserialize(" &7→ " + this.npcWhere(sg.npc))) : c;
+                }
+                case "deliver": {
+                    Component c = pre.append(Component.text("Принеси: ")).append(this.qty(sg.amount,
+                        Component.translatable((sg.material == null ? Material.STONE : sg.material).translationKey())));
+                    return sg.npc >= 0 ? c.append(LEGACY.deserialize(" &7→ " + this.npcWhere(sg.npc))) : c;
+                }
+                case "pool": {
+                    Component c = pre.append(Component.text("Принеси: "));
+                    boolean first = true;
+                    for (PoolItem pi : sg.pool) {
+                        if (!first) {
+                            c = c.append(Component.text(", "));
+                        }
+                        first = false;
+                        c = c.append(Component.text(pi.amount + " × ")).append(this.poolName(pi));
+                    }
+                    return sg.npc >= 0 ? c.append(LEGACY.deserialize(" &7→ " + this.npcWhere(sg.npc))) : c;
+                }
+                case "talk":
+                    return sg.npc < 0 ? null : pre.append(LEGACY.deserialize("Поговори з: " + this.npcWhere(sg.npc)));
+                case "mob": {
+                    String what = sg.mobName != null && !sg.mobName.isBlank() ? sg.mobName : (sg.entity == null ? "тварину" : sg.entity.name().toLowerCase(Locale.ROOT));
+                    return pre.append(Component.text("Приведи: " + what + " до місця " + Math.round(sg.x) + ", " + Math.round(sg.z)));
+                }
+                default:
+                    if (QuestNPC.isCounter(sg.type)) {
+                        String t = sg.targets == null || sg.targets.isBlank() ? "" : " (" + sg.targets + ")";
+                        return pre.append(Component.text(QuestNPC.playerLabel(sg.type) + ": " + sg.amount + t));
+                    }
+                    return null;
+            }
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** Блок «Завдання» для вікна квесту: по рядку на етап. */
+    Component taskSummary(Player p, Quest q) {
+        Component out = null;
+        int i = 1;
+        for (Stage sg : q.stages) {
+            Component f = this.stageFacts(p, sg);
+            if (f != null) {
+                Component line = LEGACY.deserialize("&e" + i + ". ").append(f);
+                out = out == null ? line : out.append(Component.newline()).append(line);
+            }
+            i++;
+        }
+        return out == null ? null : LEGACY.deserialize("&6Що треба зробити:\n").append(out);
+    }
+
+    int countQuestsOf(int npcId) {
+        int k = 0;
+        for (Quest q : this.quests.values()) {
+            if (q.giver == npcId) {
+                k++;
+            }
+        }
+        return k;
+    }
+
+    /** Квести одного NPC (npcId = -1 - квести без видавця). */
+    void openNpcQuests(Player p, int npcId) {
+        List<ActionButton> b = new ArrayList<>();
+        b.add(this.btn(npcId >= 0 ? "&a+ Новий квест для цього NPC" : "&a+ Новий квест (без NPC)", v -> this.sync(() -> {
+            this.newQuestGiver.put(p.getUniqueId(), npcId);
+            this.openQuestNew(p);
+        })));
+        for (Quest q : this.quests.values()) {
+            boolean mine = npcId >= 0 ? q.giver == npcId : (q.giver < 0 || !this.npcs.containsKey(q.giver));
+            if (mine) {
+                b.add(this.btn(q.name + " &8(" + q.id + ")", v -> this.sync(() -> this.openQuestEditor(p, q))));
+            }
+        }
+        Npc n = this.npcs.get(npcId);
+        String title = npcId >= 0 ? "&5Квести: " + (n == null ? "NPC №" + npcId : n.name) : "&5Квести без NPC-видавця";
+        this.showMenu(p, title, npcId >= 0
+                ? "Квести, які видає цей NPC. Новий квест одразу прив'язується до нього."
+                : "Квести без видавця видаються лише кнопкою в діалозі.", List.of(), b, () -> this.openQuestList(p));
     }
 
     /** Перетворює текст (у т.ч. українською) на id квесту: малі латинські літери, цифри, _ і -. */
@@ -2085,9 +2283,13 @@ TabExecutor {
                     Quest q = new Quest();
                     q.id = id;
                     q.name = name.isEmpty() ? id : name;
+                    Integer gv = this.newQuestGiver.remove(p.getUniqueId());
+                    if (gv != null) {
+                        q.giver = gv;
+                    }
                     Stage sg = new Stage();
                     sg.type = "reach";
-                    sg.text = "Дійди до зони";
+                    sg.text = QuestNPC.playerLabel("reach");
                     this.fillHere(sg, p);
                     q.stages.add(sg);
                     this.quests.put(id, q);
@@ -2268,7 +2470,7 @@ TabExecutor {
 
     private boolean applyStage(Player p, Stage sg, Function<String, String> v) {
         try {
-            String text = QuestNPC.clean(v.apply("text"), QuestNPC.stageLabel(sg.type));
+            String text = QuestNPC.playerText(sg.type, QuestNPC.clean(v.apply("text"), ""));
             switch (sg.type) {
                 case "reach" -> {
                     String world = QuestNPC.clean(v.apply("world"), sg.world);
@@ -2484,6 +2686,18 @@ TabExecutor {
                 this.fillHere(sg, p);
                 this.saveQuests();
                 this.openStageEditor(p, q, idx);
+            })));
+        }
+        if (sg.type.equals("deliver") || sg.type.equals("item") || sg.type.equals("talk") || sg.type.equals("pool")) {
+            Npc curNpc = this.npcs.get(sg.npc);
+            buttons.add(this.btn("&bОбрати NPC зі списку (зараз: " + (curNpc == null ? "немає" : curNpc.name) + ")", v -> this.sync(() -> {
+                this.applyStage(p, sg, v);
+                this.saveQuests();
+                this.openNpcPicker(p, "NPC для цього етапу", sg.type.equals("talk") ? false : true, id -> {
+                    sg.npc = id;
+                    this.saveQuests();
+                    this.openStageEditor(p, q, idx);
+                }, () -> this.openStageEditor(p, q, idx));
             })));
         }
         if (sg.type.equals("deliver") || sg.type.equals("item") || sg.type.equals("talk")) {
@@ -2807,6 +3021,10 @@ TabExecutor {
             }
         }
         body.add(DialogBody.plainMessage((Component) this.fmt(sb.toString(), p)));
+        Component summary = this.taskSummary(p, q);
+        if (summary != null) {
+            body.add(DialogBody.plainMessage(summary));
+        }
         if (q.repeatable && q.cooldown > 0L) {
             long left = this.cooldownLeft(q, st);
             body.add(DialogBody.plainMessage((Component) this.fmt(left > 0L
@@ -3525,6 +3743,16 @@ TabExecutor {
         inputs.add(this.block("acceptreply", "Відповідь NPC, коли гравець приймає квест (порожньо = без відповіді)", q.acceptReply, 400));
         inputs.add(this.block("declinereply", "Відповідь NPC, коли гравець відхиляє квест (порожньо = без відповіді)", q.declineReply, 400));
         List<ActionButton> buttons = new ArrayList<>();
+        Npc curGiver = this.npcs.get(q.giver);
+        buttons.add(this.btn("&bВидавець зі списку (зараз: " + (curGiver == null ? "немає" : curGiver.name) + ")", v -> this.sync(() -> {
+            this.applyReq(p, q, v);
+            this.saveQuests();
+            this.openNpcPicker(p, "NPC, який видає квест", true, id -> {
+                q.giver = id;
+                this.saveQuests();
+                this.openReqEditor(p, q);
+            }, () -> this.openReqEditor(p, q));
+        })));
         buttons.add(this.btn("&7Скопіювати id квестів...", v -> this.sync(() -> {
             this.applyReq(p, q, v);
             this.saveQuests();
@@ -4425,10 +4653,13 @@ TabExecutor {
                 d.remove();
             }
         }, ticks);
-        if (this.getConfig().getBoolean("chatter.chat-messages", false)) {
-            Component msg = QuestNPC.colored(n.name).append(LEGACY.deserialize(" &8» &f" + l.text));
-            for (Player pl : this.chatterAudience(ch)) {
-                pl.sendMessage(msg);
+        if (this.getConfig().getBoolean("chatter.local-chat", true)) {
+            double r = Math.max(5.0, this.getConfig().getDouble("chatter.local-chat-radius", 25.0));
+            Component msg = QuestNPC.colored(n.name).append(LEGACY.deserialize(" &8» &f" + l.text.replaceAll("\\s*\\R\\s*", " ").strip()));
+            for (Player pl : n.loc.getWorld().getPlayers()) {
+                if (pl.getLocation().distanceSquared(n.loc) <= r * r) {
+                    pl.sendMessage(msg);
+                }
             }
         }
     }
@@ -4987,7 +5218,7 @@ TabExecutor {
     private void addStageOfType(Player p, Quest q, String t) {
         Stage sg = new Stage();
         sg.type = t;
-        sg.text = QuestNPC.stageLabel(t);
+        sg.text = QuestNPC.playerLabel(t);
         if (t.equals("reach") || t.equals("mob")) {
             this.fillHere(sg, p);
         } else if (t.equals("kill")) {
@@ -5580,10 +5811,13 @@ TabExecutor {
         this.saveQuests();
         HumanEntity he = e.getPlayer();
         if (he instanceof Player pl) {
-            pl.sendMessage(this.text("&aНабір збережено: " + pc.sg.pool.size() + " пунктів. Тепер задай кількості."));
+            pl.sendMessage(this.text("&aНабір збережено: " + pc.sg.pool.size() + " видів. Кількість = скільки поклав у вікно. Більше за стак: кнопка «Кількості предметів набору»."));
             Bukkit.getScheduler().runTask((Plugin) this, () -> {
                 if (pl.isOnline()) {
-                    this.openPoolAmounts(pl, pc.q, pc.sg);
+                    int ix = pc.q.stages.indexOf(pc.sg);
+                    if (ix >= 0) {
+                        this.openStageEditor(pl, pc.q, ix);
+                    }
                 }
             });
         }
@@ -5756,6 +5990,10 @@ TabExecutor {
         }
         body.add(DialogBody.plainMessage((Component) this.fmt(sb.toString(), p)));
         body.add(DialogBody.plainMessage(LEGACY.deserialize("&6Зараз: ").append(this.describeC(p, q, st))));
+        Component summary2 = this.taskSummary(p, q);
+        if (summary2 != null) {
+            body.add(DialogBody.plainMessage(summary2));
+        }
         boolean poolHere = !ready && st.stage < q.stages.size() && this.isHandIn(q.stages.get(st.stage));
         if (poolHere) {
             Stage ps = q.stages.get(st.stage);
@@ -5921,7 +6159,9 @@ TabExecutor {
             return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("item")) {
-            return List.of(ITEM_COURIER_SWORD).stream().filter(x -> x.startsWith(a[1].toLowerCase())).toList();
+            List<String> ids = new ArrayList<>(this.customItems.ids());
+            ids.add(0, ITEM_COURIER_SWORD);
+            return ids.stream().filter(x -> x.startsWith(a[1].toLowerCase())).toList();
         }
         if (a.length == 3 && a[0].equalsIgnoreCase("item")) {
             return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(x -> x.toLowerCase().startsWith(a[2].toLowerCase())).toList();
