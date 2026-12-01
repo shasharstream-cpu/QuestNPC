@@ -3586,6 +3586,12 @@ TabExecutor {
             long leftMs = Math.max(0L, st.startedAt + q.timeLimit * 1000L - System.currentTimeMillis());
             title = title.append(LEGACY.deserialize(" &c[" + QuestNPC.clock(leftMs / 1000L) + "]"));
         }
+        if (this.getConfig().getBoolean("tracker.arrow", true)) {
+            Location dest = this.questTarget(q, st);
+            if (dest != null && dest.getWorld() != null && dest.getWorld().equals(p.getWorld())) {
+                title = title.append(LEGACY.deserialize(" &b" + QuestNPC.arrowTo(p, dest) + " " + Math.round(dest.distance(p.getLocation())) + " м"));
+            }
+        }
         float prog = this.questFraction(p, q, st);
         net.kyori.adventure.bossbar.BossBar.Color color = "READY".equals(st.status)
             ? net.kyori.adventure.bossbar.BossBar.Color.GREEN : net.kyori.adventure.bossbar.BossBar.Color.YELLOW;
@@ -3598,6 +3604,42 @@ TabExecutor {
             bar.progress(prog);
             bar.color(color);
         }
+    }
+
+    /** Куди зараз іти за квестом: зона етапу, NPC для здачі, або NPC-видавець, коли все виконано. */
+    private Location questTarget(Quest q, QState st) {
+        if ("READY".equals(st.status)) {
+            Npc g = this.npcs.get(q.giver);
+            return g == null ? null : g.loc;
+        }
+        int ix = (int) st.stage;
+        if (ix < 0 || ix >= q.stages.size()) {
+            return null;
+        }
+        Stage sg = q.stages.get(ix);
+        switch (sg.type) {
+            case "reach", "mob" -> {
+                org.bukkit.World w = sg.world == null ? null : Bukkit.getWorld(sg.world);
+                return w == null ? null : new Location(w, sg.x + 0.5, sg.y, sg.z + 0.5);
+            }
+            case "deliver", "item", "pool", "talk" -> {
+                Npc n = this.npcs.get(sg.npc);
+                return n == null ? null : n.loc;
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    static String arrowTo(Player p, Location dest) {
+        double dx = dest.getX() - p.getLocation().getX();
+        double dz = dest.getZ() - p.getLocation().getZ();
+        double target = Math.toDegrees(Math.atan2(-dx, dz));
+        double diff = ((target - p.getLocation().getYaw()) % 360.0 + 540.0) % 360.0 - 180.0;
+        String[] arrows = {"↓", "↙", "←", "↖", "↑", "↗", "→", "↘"};
+        int i = (int) Math.round((diff + 180.0) / 45.0) % 8;
+        return arrows[i];
     }
 
     private void hideTracker(Player p) {
