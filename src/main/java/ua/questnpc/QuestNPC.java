@@ -778,6 +778,10 @@ TabExecutor {
             this.savePoolChest(e, pcst);
             return;
         }
+        if (inventoryHolder instanceof RewardChest rcst) {
+            this.saveRewardChest(e, rcst);
+            return;
+        }
         if (!(inventoryHolder instanceof TradeEditor)) {
             return;
         }
@@ -2294,8 +2298,8 @@ TabExecutor {
                     q.stages.add(sg);
                     this.quests.put(id, q);
                     this.saveQuests();
-                    p.sendMessage(this.text("&aКвест створено. id: &f" + id + "&a. Додай етапи й нагороди."));
-                    this.openQuestEditor(p, q);
+                    p.sendMessage(this.text("&aКвест створено. id: &f" + id));
+                    this.openQuestWizard(p, q);
                 } catch (RuntimeException ex) {
                     this.getLogger().log(java.util.logging.Level.SEVERE, "Не вдалося створити квест", ex);
                     p.sendMessage(this.text("&cПомилка створення квесту: &f" + ex));
@@ -2309,6 +2313,32 @@ TabExecutor {
             (DialogType) type));
     }
 
+    private void openQuestWizard(Player p, Quest q) {
+        Npc cur = this.npcs.get(q.giver);
+        List<ActionButton> buttons = new ArrayList<>();
+        buttons.add(this.btn("1. Хто видає квест: " + (cur == null ? "&cобрати NPC" : "&a" + cur.name), v -> this.sync(() ->
+            this.openNpcPicker(p, "NPC, який видає квест", true, id -> {
+                q.giver = id;
+                this.saveQuests();
+                this.openQuestWizard(p, q);
+            }, () -> this.openQuestWizard(p, q)))));
+        buttons.add(this.btn("2. Завдання: принести предмети", v -> this.sync(() -> this.wizardStage(p, q, "pool"))));
+        buttons.add(this.btn("2. Завдання: вбити мобів", v -> this.sync(() -> this.wizardStage(p, q, "killc"))));
+        buttons.add(this.btn("2. Завдання: дійти до місця (де ти стоїш)", v -> this.sync(() -> this.wizardStage(p, q, "reach"))));
+        buttons.add(this.btn("2. Завдання: поговорити з NPC", v -> this.sync(() -> this.wizardStage(p, q, "talk"))));
+        buttons.add(this.btn("3. Нагорода: предмети (вікно)", v -> this.sync(() -> this.openRewardChest(p, q))));
+        buttons.add(this.btn("&aГотово - до редактора квесту", v -> this.sync(() -> this.openQuestEditor(p, q))));
+        p.showDialog((DialogLike) this.dialog("&5Швидкий квест: " + q.name,
+            List.of(this.para("Три кроки: хто видає, що робити, що отримає гравець. Завдання можна обрати знову: воно замінить попереднє. Решту (текст, кілька етапів) змінюєш у редакторі.")),
+            List.of(),
+            (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Пропустити", v -> this.sync(() -> this.openQuestEditor(p, q))), (int) 1)));
+    }
+
+    private void wizardStage(Player p, Quest q, String type) {
+        q.stages.clear();
+        this.addStageOfType(p, q, type);
+    }
+
     private void applyQuestFields(Player p, Quest q, Function<String, String> v) {
         q.name = QuestNPC.clean(v.apply("name"), q.id);
         q.description = QuestNPC.clean(v.apply("description"), "");
@@ -2317,6 +2347,9 @@ TabExecutor {
         } catch (NumberFormatException ex) {
             p.sendMessage(this.text("&cДосвід має бути цілим числом - залишено попереднє значення."));
         }
+    }
+
+    private void applyQuestAdvanced(Player p, Quest q, Function<String, String> v) {
         q.cooldown = QuestNPC.parseDuration(v.apply("cooldown"));
         int dr = QuestNPC.parseHhmm(v.apply("dailyreset"));
         if (dr == -2) {
@@ -2328,15 +2361,6 @@ TabExecutor {
             }
         }
         q.timeLimit = QuestNPC.parseDuration(v.apply("timelimit"));
-        List<String> items = new ArrayList<>();
-        for (String entry : QuestNPC.lines(v.apply("items"))) {
-            if (Material.matchMaterial(entry.split(":")[0].trim()) == null) {
-                this.suggestItems(p, entry.split(":")[0]);
-                continue;
-            }
-            items.add(entry);
-        }
-        q.items = items;
         List<String> cmds = new ArrayList<>();
         for (String c : QuestNPC.lines(v.apply("commands"))) {
             cmds.add(c.startsWith("/") ? c.substring(1) : c);
@@ -2347,15 +2371,8 @@ TabExecutor {
     private void openQuestEditor(Player p, Quest q) {
         List<DialogInput> inputs = new ArrayList<>();
         inputs.add(this.line("name", "Назва квесту", q.name, 60));
-        inputs.add(this.block("description", "Опис", q.description, 500));
+        inputs.add(this.block("description", "Опис (що розповідає квест)", q.description, 500));
         inputs.add(this.line("xp", "Нагорода: досвід", String.valueOf(q.xp), 7));
-        inputs.add(this.line("cooldown", "Кулдаун повтору (напр. 30m, 12h, 1d; 0 = без; працює для повторюваних)", q.cooldown > 0L ? q.cooldown + "s" : "0", 12));
-        inputs.add(this.line("dailyreset", "Щоденне оновлення о (ГГ:ХХ, напр. 04:00; порожньо = немає)", q.dailyReset >= 0 ? QuestNPC.hhmm(q.dailyReset) : "", 5));
-        inputs.add(this.line("timelimit", "Ліміт часу на виконання (напр. 30m, 2h; 0 = без)", q.timeLimit > 0L ? q.timeLimit + "s" : "0", 12));
-        inputs.add(this.block("items", "Нагорода: предмети (МАТЕРІАЛ:кількість, кожен з нового рядка)",
-            String.join("\n", q.items), 500));
-        inputs.add(this.block("commands", "Нагорода: команди від консолі ({player} = нік, по одній в рядок)",
-            String.join("\n", q.commands), 500));
         List<ActionButton> buttons = new ArrayList<>();
         buttons.add(this.btn("&aЗберегти", v -> this.sync(() -> {
             this.applyQuestFields(p, q, v);
@@ -2363,50 +2380,31 @@ TabExecutor {
             p.sendMessage(this.text("&aКвест збережено."));
             this.openQuestEditor(p, q);
         })));
-        buttons.add(this.btn("Етапи: " + q.stages.size(), v -> this.sync(() -> {
+        buttons.add(this.btn("Етапи (що робити гравцю): " + q.stages.size(), v -> this.sync(() -> {
             this.applyQuestFields(p, q, v);
             this.saveQuests();
             this.openStages(p, q);
         })));
-        buttons.add(this.btn("&dНагорода: предмет з лівої руки (+) &7[" + q.stacks.size() + "]", v -> this.sync(() -> {
+        int rewardCount = q.stacks.size() + q.items.size();
+        buttons.add(this.btn("&dНагорода: предмети (вікно) &7[" + rewardCount + "]", v -> this.sync(() -> {
             this.applyQuestFields(p, q, v);
-            ItemStack held = p.getInventory().getItemInOffHand();
-            if (held.getType().isAir()) {
-                p.sendMessage(this.text("&cПоклади в ліву руку (клавіша F міняє руки) предмет, який хочеш додати в нагороду."));
-            } else {
-                q.stacks.add(this.encode(held.clone()));
-                p.sendMessage(this.text("&aПредмет додано в нагороду (зачарування й назва збережені): &f" + this.itemNameStr(held) + " x" + held.getAmount()));
-            }
             this.saveQuests();
-            this.openQuestEditor(p, q);
+            this.openRewardChest(p, q);
         })));
-        if (!q.stacks.isEmpty()) {
-            buttons.add(this.btn("&cОчистити предмети з лівої руки", v -> this.sync(() -> {
-                this.applyQuestFields(p, q, v);
-                q.stacks.clear();
+        Npc curGiver = this.npcs.get(q.giver);
+        buttons.add(this.btn("&bВидає NPC: " + (curGiver == null ? "не обрано" : curGiver.name), v -> this.sync(() -> {
+            this.applyQuestFields(p, q, v);
+            this.saveQuests();
+            this.openNpcPicker(p, "NPC, який видає квест", true, id -> {
+                q.giver = id;
                 this.saveQuests();
                 this.openQuestEditor(p, q);
-            })));
-        }
-        buttons.add(this.copyBtn("&7Скопіювати id: &f" + q.id, q.id));
-        buttons.add(this.copyBtn("&7Скопіювати дію «взяти»: &fquest:" + q.id, "quest:" + q.id));
-        buttons.add(this.copyBtn("&7Скопіювати дію «здати»: &fturnin:" + q.id, "turnin:" + q.id));
-        buttons.add(this.btn("&bВимоги, видавець, відповіді NPC", v -> this.sync(() -> {
-            this.applyQuestFields(p, q, v);
-            this.saveQuests();
-            this.openReqEditor(p, q);
+            }, () -> this.openQuestEditor(p, q));
         })));
-        buttons.add(this.btn("Повторюваний: " + (q.repeatable ? "&aтак" : "&cні"), v -> this.sync(() -> {
+        buttons.add(this.btn("&eДодатково (повтор, ліміт часу, команди, вимоги)", v -> this.sync(() -> {
             this.applyQuestFields(p, q, v);
-            q.repeatable = !q.repeatable;
             this.saveQuests();
-            this.openQuestEditor(p, q);
-        })));
-        buttons.add(this.btn("Здача NPC: " + (q.turnIn ? "&aтак" : "&cні (нагорода одразу)"), v -> this.sync(() -> {
-            this.applyQuestFields(p, q, v);
-            q.turnIn = !q.turnIn;
-            this.saveQuests();
-            this.openQuestEditor(p, q);
+            this.openQuestAdvanced(p, q);
         })));
         buttons.add(this.btn("&dДублювати квест", v -> this.sync(() -> {
             this.applyQuestFields(p, q, v);
@@ -2418,10 +2416,122 @@ TabExecutor {
             this.openQuestEditor(p, dup);
         })));
         buttons.add(this.btn("&cВидалити квест", v -> this.sync(() -> this.openQuestDelete(p, q))));
-        p.showDialog((DialogLike) this.dialog("&5Квест: " + q.id,
-            List.of(this.para("У діалозі NPC: дія &equest:" + q.id + "&r - взяти, &eturnin:" + q.id + "&r - здати.")),
+        p.showDialog((DialogLike) this.dialog("&5Квест: " + q.name,
+            List.of(this.para("Назва, опис і досвід тут. Решта (етапи, нагорода, NPC) нижче; рідкісні налаштування в «Додатково».")),
             inputs,
             (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Назад", v -> this.sync(() -> this.openQuestList(p))), (int) 1)));
+    }
+
+    private void openQuestAdvanced(Player p, Quest q) {
+        List<DialogInput> inputs = new ArrayList<>();
+        inputs.add(this.line("cooldown", "Кулдаун повтору (напр. 30m, 12h, 1d; 0 = без; для повторюваних)", q.cooldown > 0L ? q.cooldown + "s" : "0", 12));
+        inputs.add(this.line("dailyreset", "Щоденне оновлення о (ГГ:ХХ, напр. 04:00; порожньо = немає)", q.dailyReset >= 0 ? QuestNPC.hhmm(q.dailyReset) : "", 5));
+        inputs.add(this.line("timelimit", "Ліміт часу на виконання (напр. 30m, 2h; 0 = без)", q.timeLimit > 0L ? q.timeLimit + "s" : "0", 12));
+        inputs.add(this.block("commands", "Нагорода: команди від консолі ({player} = нік, по одній в рядок)",
+            String.join("\n", q.commands), 500));
+        List<ActionButton> buttons = new ArrayList<>();
+        buttons.add(this.btn("&aЗберегти", v -> this.sync(() -> {
+            this.applyQuestAdvanced(p, q, v);
+            this.saveQuests();
+            p.sendMessage(this.text("&aЗбережено."));
+            this.openQuestAdvanced(p, q);
+        })));
+        buttons.add(this.btn("Повторюваний: " + (q.repeatable ? "&aтак" : "&cні"), v -> this.sync(() -> {
+            this.applyQuestAdvanced(p, q, v);
+            q.repeatable = !q.repeatable;
+            this.saveQuests();
+            this.openQuestAdvanced(p, q);
+        })));
+        buttons.add(this.btn("Здача NPC: " + (q.turnIn ? "&aтак" : "&cні (нагорода одразу)"), v -> this.sync(() -> {
+            this.applyQuestAdvanced(p, q, v);
+            q.turnIn = !q.turnIn;
+            this.saveQuests();
+            this.openQuestAdvanced(p, q);
+        })));
+        buttons.add(this.btn("&bВимоги, видавець, відповіді NPC", v -> this.sync(() -> {
+            this.applyQuestAdvanced(p, q, v);
+            this.saveQuests();
+            this.openReqEditor(p, q);
+        })));
+        buttons.add(this.copyBtn("&7Скопіювати id: &f" + q.id, q.id));
+        buttons.add(this.copyBtn("&7Скопіювати дію «взяти»: &fquest:" + q.id, "quest:" + q.id));
+        buttons.add(this.copyBtn("&7Скопіювати дію «здати»: &fturnin:" + q.id, "turnin:" + q.id));
+        p.showDialog((DialogLike) this.dialog("&5Додатково: " + q.name,
+            List.of(this.para("Рідкісні налаштування. У діалозі NPC: дія &equest:" + q.id + "&r - взяти, &eturnin:" + q.id + "&r - здати.")),
+            inputs,
+            (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Назад", v -> this.sync(() -> {
+                this.applyQuestAdvanced(p, q, v);
+                this.saveQuests();
+                this.openQuestEditor(p, q);
+            })), (int) 1)));
+    }
+
+    static final class RewardChest
+    implements InventoryHolder {
+        final Quest q;
+        Inventory inv;
+
+        RewardChest(Quest q) {
+            this.q = q;
+        }
+
+        public Inventory getInventory() {
+            return this.inv;
+        }
+    }
+
+    private void openRewardChest(Player p, Quest q) {
+        RewardChest holder = new RewardChest(q);
+        Inventory inv = Bukkit.createInventory((InventoryHolder) holder, (int) 27, (Component) this.text("&5Нагорода за квест"));
+        holder.inv = inv;
+        int slot = 0;
+        for (String entry : q.items) {
+            String[] parts = entry.split(":");
+            Material m = Material.matchMaterial(parts[0].trim());
+            if (m == null || slot >= 27) {
+                continue;
+            }
+            int amount = 1;
+            if (parts.length > 1) {
+                try {
+                    amount = Math.max(1, Integer.parseInt(parts[1].trim()));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            inv.setItem(slot++, new ItemStack(m, Math.min(amount, m.getMaxStackSize())));
+        }
+        for (String enc : q.stacks) {
+            try {
+                if (slot < 27) {
+                    inv.setItem(slot++, this.decode(enc));
+                }
+            } catch (RuntimeException ex) {
+                this.getLogger().warning("Предмет нагороди квесту " + q.id + " не прочитано: " + ex.getMessage());
+            }
+        }
+        p.openInventory(inv);
+        p.sendMessage(this.text("&7Поклади у вікно предмети, які гравець отримає за квест (з назвою й зачаруваннями теж). Закрий вікно, щоб зберегти."));
+    }
+
+    private void saveRewardChest(InventoryCloseEvent e, RewardChest rc) {
+        List<String> stacks = new ArrayList<>();
+        for (ItemStack s0 : e.getInventory().getContents()) {
+            if (s0 != null && !s0.getType().isAir()) {
+                stacks.add(this.encode(s0.clone()));
+            }
+        }
+        rc.q.stacks = stacks;
+        rc.q.items = new ArrayList<>();
+        this.saveQuests();
+        HumanEntity he = e.getPlayer();
+        if (he instanceof Player pl) {
+            pl.sendMessage(this.text("&aНагороду збережено: " + stacks.size() + " предм."));
+            Bukkit.getScheduler().runTask((Plugin) this, () -> {
+                if (pl.isOnline()) {
+                    this.openQuestEditor(pl, rc.q);
+                }
+            });
+        }
     }
 
     private void openQuestDelete(Player p, Quest q) {
