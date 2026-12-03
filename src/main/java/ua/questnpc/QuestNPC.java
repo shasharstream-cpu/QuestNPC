@@ -349,11 +349,11 @@ TabExecutor {
     }
 
     DialogInput line(String key, String label, String initial, int maxLength) {
-        return DialogInput.text((String)key, (Component)Component.text((String)label)).width(300).initial(initial == null ? "" : initial).maxLength(maxLength).build();
+        return DialogInput.text((String)key, (Component)Component.text((String)label)).width(Math.max(120, Math.min(600, this.getConfig().getInt("dialog.input-width", 220)))).initial(initial == null ? "" : initial).maxLength(maxLength).build();
     }
 
     DialogInput block(String key, String label, String initial, int maxLength) {
-        return DialogInput.text((String)key, (Component)Component.text((String)label)).width(300).initial(initial == null ? "" : initial).maxLength(maxLength).multiline(TextDialogInput.MultilineOptions.create((Integer)null, (Integer)120)).build();
+        return DialogInput.text((String)key, (Component)Component.text((String)label)).width(Math.max(120, Math.min(600, this.getConfig().getInt("dialog.input-width", 220)))).initial(initial == null ? "" : initial).maxLength(maxLength).multiline(TextDialogInput.MultilineOptions.create((Integer)null, (Integer)120)).build();
     }
 
     private ItemStack createWand() {
@@ -2330,6 +2330,7 @@ TabExecutor {
 
     /** Перетворює текст (у т.ч. українською) на id квесту: малі латинські літери, цифри, _ і -. */
     static String slug(String in) {
+        in = in.replaceAll("(?i)&#[0-9a-f]{6}|&[0-9a-fk-or]", "");
         StringBuilder sb = new StringBuilder();
         for (char ch : in.toLowerCase(Locale.ROOT).toCharArray()) {
             String r = switch (ch) {

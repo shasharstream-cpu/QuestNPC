@@ -2,7 +2,12 @@ package ua.questnpc;
 
 import java.io.File;
 import java.io.IOException;
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -19,6 +24,8 @@ final class Reputation {
     private final File file;
     private final Map<UUID, Map<String, Integer>> data = new HashMap<>();
     private boolean dirty;
+    /** Реєстр фракцій: ключ -> {назва, опис}. Фракція може існувати й без запису (просто за назвою в квестах). */
+    private final Map<String, String[]> factions = new LinkedHashMap<>();
 
     Reputation(QuestNPC plugin) {
         this.pl = plugin;
@@ -44,10 +51,17 @@ final class Reputation {
 
     private void load() {
         data.clear();
+        factions.clear();
         if (!file.exists()) {
             return;
         }
         YamlConfiguration y = YamlConfiguration.loadConfiguration(file);
+        ConfigurationSection fs = y.getConfigurationSection("factions");
+        if (fs != null) {
+            for (String k : fs.getKeys(false)) {
+                factions.put(k, new String[] {fs.getString(k + ".name", k), fs.getString(k + ".desc", "")});
+            }
+        }
         ConfigurationSection root = y.getConfigurationSection("players");
         if (root == null) {
             return;
@@ -72,6 +86,10 @@ final class Reputation {
     void save() {
         dirty = false;
         YamlConfiguration y = new YamlConfiguration();
+        for (Map.Entry<String, String[]> fe : factions.entrySet()) {
+            y.set("factions." + fe.getKey() + ".name", fe.getValue()[0]);
+            y.set("factions." + fe.getKey() + ".desc", fe.getValue()[1]);
+        }
         for (Map.Entry<UUID, Map<String, Integer>> e : data.entrySet()) {
             for (Map.Entry<String, Integer> f : e.getValue().entrySet()) {
                 y.set("players." + e.getKey() + "." + f.getKey(), f.getValue());
@@ -98,7 +116,7 @@ final class Reputation {
         int now = m.getOrDefault(f, 0) + delta;
         m.put(f, now);
         dirty = true;
-        p.sendMessage(pl.text((delta > 0 ? "&a+" : "&c") + delta + " &7репутації: &f" + f.replace('_', ' ') + " &7(" + rank(now) + "&7)"));
+        p.sendMessage(pl.text((delta > 0 ? "&a+" : "&c") + delta + " &7репутації: &f" + label(f) + " &7(" + rank(now) + "&7)"));
     }
 
     static String rank(int pts) {
@@ -139,8 +157,125 @@ final class Reputation {
         }
         p.sendMessage(pl.text("&6Твоя репутація:"));
         for (Map.Entry<String, Integer> e : m.entrySet()) {
-            p.sendMessage(pl.text("&e" + e.getKey().replace('_', ' ') + "&7: &f" + e.getValue() + " &7(" + rank(e.getValue()) + "&7)"));
+            p.sendMessage(pl.text("&e" + label(e.getKey()) + "&7: &f" + e.getValue() + " &7(" + rank(e.getValue()) + "&7)"));
         }
         return true;
+    }
+
+    String label(String key) {
+        String[] f = factions.get(key(key));
+        return f != null && !f[0].isBlank() ? f[0] : key.replace('_', ' ');
+    }
+
+    /** Усі фракції, відомі плагіну: з реєстру, квестів, ворогів і збережених очок гравців. */
+    private Set<String> known() {
+        Set<String> out = new LinkedHashSet<>(factions.keySet());
+        for (QuestNPC.Quest q : pl.quests.values()) {
+            if (!q.repFaction.isEmpty()) {
+                out.add(key(q.repFaction));
+            }
+            if (!q.reqFaction.isEmpty()) {
+                out.add(key(q.reqFaction));
+            }
+        }
+        for (Creatures.Def d : pl.creatures.defs.values()) {
+            if (!d.repFaction.isEmpty()) {
+                out.add(key(d.repFaction));
+            }
+        }
+        for (Map<String, Integer> m : data.values()) {
+            out.addAll(m.keySet());
+        }
+        out.remove("");
+        return out;
+    }
+
+    private int usage(String fk) {
+        int n = 0;
+        for (QuestNPC.Quest q : pl.quests.values()) {
+            if (key(q.repFaction).equals(fk) || key(q.reqFaction).equals(fk)) {
+                n++;
+            }
+        }
+        for (Creatures.Def d : pl.creatures.defs.values()) {
+            if (key(d.repFaction).equals(fk)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    void openMenu(Player p, Runnable back) {
+        List<ActionButton> b = new ArrayList<>();
+        for (String fk : known()) {
+            int players = 0;
+            for (Map<String, Integer> m : data.values()) {
+                if (m.containsKey(fk)) {
+                    players++;
+                }
+            }
+            b.add(pl.btn("&e" + label(fk) + " &8- &7квестів/ворогів: " + usage(fk) + ", гравців: " + players, v -> pl.sync(() -> openFaction(p, fk, back))));
+        }
+        b.add(pl.btn("&a+ Нова фракція", v -> pl.sync(() -> pl.showMenu(p, "&aНова фракція",
+            "Ключ фракції пишеться латиницею без пробілів (напр. guards). Саме його вказують у квестах і ворогах.",
+            List.of(pl.line("fkey", "Ключ (латиницею)", "", 30), pl.line("fname", "Назва (кольори &, hex)", "", 60)),
+            List.of(pl.btn("&aСтворити", w -> pl.sync(() -> {
+                String k = key(QuestNPC.slug(QuestNPC.clean(w.apply("fkey"), "")));
+                if (k.isEmpty()) {
+                    p.sendMessage(pl.text("&cВкажи ключ латиницею."));
+                    openMenu(p, back);
+                    return;
+                }
+                String nm = QuestNPC.clean(w.apply("fname"), "");
+                factions.put(k, new String[] {nm.isEmpty() ? k : nm, ""});
+                save();
+                openFaction(p, k, back);
+            }))), () -> openMenu(p, back)))));
+        pl.showMenu(p, "&6Фракції й репутація",
+            "Фракція - це група, з якою гравець набуває репутації (квести, вбивства ворогів). Ранги: від -100 Ворожий до 500+ Шанований. Гравець бачить свою репутацію командою /reputation.",
+            List.of(), b, back);
+    }
+
+    private void openFaction(Player p, String fk, Runnable back) {
+        String[] f = factions.getOrDefault(fk, new String[] {fk, ""});
+        List<ActionButton> b = new ArrayList<>();
+        b.add(pl.btn("&aЗберегти назву й опис", v -> pl.sync(() -> {
+            String nm = QuestNPC.clean(v.apply("fname"), "");
+            factions.put(fk, new String[] {nm.isEmpty() ? fk : nm, QuestNPC.clean(v.apply("fdesc"), "")});
+            save();
+            p.sendMessage(pl.text("&aЗбережено."));
+            openFaction(p, fk, back);
+        })));
+        b.add(pl.btn("&eНарахувати репутацію гравцю", v -> pl.sync(() -> {
+            Player t = Bukkit.getPlayerExact(QuestNPC.clean(v.apply("fplayer"), ""));
+            if (t == null) {
+                p.sendMessage(pl.text("&cГравця онлайн не знайдено."));
+            } else {
+                try {
+                    add(t, fk, Integer.parseInt(QuestNPC.clean(v.apply("famt"), "0").trim()));
+                } catch (NumberFormatException ex) {
+                    p.sendMessage(pl.text("&cКількість має бути цілим числом (можна від'ємне)."));
+                }
+            }
+            openFaction(p, fk, back);
+        })));
+        b.add(pl.btn("&cСкинути репутацію всіх гравців з цією фракцією", v -> pl.sync(() -> {
+            for (Map<String, Integer> m : data.values()) {
+                m.remove(fk);
+            }
+            dirty = true;
+            p.sendMessage(pl.text("&aРепутацію скинуто."));
+            openFaction(p, fk, back);
+        })));
+        b.add(pl.btn("&cПрибрати з реєстру (назва й опис)", v -> pl.sync(() -> {
+            factions.remove(fk);
+            save();
+            openMenu(p, back);
+        })));
+        pl.showMenu(p, "&6Фракція: " + label(fk),
+            "Ключ: " + fk + ". Використовується в квестах і ворогах: " + usage(fk) + ". Прибрати фракцію з квестів/ворогів треба в їхніх редакторах.",
+            List.of(pl.line("fname", "Назва (кольори &, hex)", f[0], 60), pl.line("fdesc", "Опис", f[1], 200),
+                pl.line("fplayer", "Нарахувати: нік гравця", "", 16), pl.line("famt", "Нарахувати: кількість (можна мінус)", "10", 8)),
+            b, () -> openMenu(p, back));
     }
 }
