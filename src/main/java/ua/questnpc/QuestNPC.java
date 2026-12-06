@@ -295,7 +295,35 @@ TabExecutor {
     void showMenu(Player p, String title, String body, List<DialogInput> inputs, List<ActionButton> buttons, Runnable back) {
         ActionButton exit = back == null ? this.btn("&7Закрити", null) : this.btn("&7Назад", v -> this.sync(back));
         DialogType type = buttons.isEmpty() ? DialogType.notice(exit) : DialogType.multiAction(buttons, exit, 1);
-        p.showDialog((DialogLike) this.dialog(title, List.of(this.para(body)), inputs, type));
+        StringBuilder hintText = new StringBuilder();
+        for (DialogInput in : inputs) {
+            String[] h = this.labelHints.get(in.key());
+            if (h != null) {
+                hintText.append("\n&8").append(h[0]).append(": &7").append(h[1]);
+            }
+        }
+        String full = hintText.length() == 0 ? body : body + "\n\n&8Підказки до полів:" + hintText;
+        p.showDialog((DialogLike) this.dialog(title, List.of(this.para(full)), inputs, type));
+    }
+
+    /** Підписи полів, які довелося скоротити, щоб вікно не ставало ширшим за екран: ключ -> {коротко, повністю}. */
+    private final Map<String, String[]> labelHints = new HashMap<>();
+
+    private String shortLabel(String key, String label) {
+        int max = 34;
+        if (label.length() <= max) {
+            this.labelHints.remove(key);
+            return label;
+        }
+        int cut = label.indexOf(" (");
+        String shortened;
+        if (cut >= 6 && cut <= max) {
+            shortened = label.substring(0, cut);
+        } else {
+            shortened = label.substring(0, max - 1).trim() + "…";
+        }
+        this.labelHints.put(key, new String[] {shortened, label});
+        return shortened;
     }
 
     boolean questActive(Player p, String qid) {
@@ -349,11 +377,11 @@ TabExecutor {
     }
 
     DialogInput line(String key, String label, String initial, int maxLength) {
-        return DialogInput.text((String)key, (Component)Component.text((String)label)).width(Math.max(120, Math.min(600, this.getConfig().getInt("dialog.input-width", 220)))).initial(initial == null ? "" : initial).maxLength(maxLength).build();
+        return DialogInput.text((String)key, (Component)Component.text((String)this.shortLabel(key, label))).width(Math.max(120, Math.min(600, this.getConfig().getInt("dialog.input-width", 220)))).initial(initial == null ? "" : initial).maxLength(maxLength).build();
     }
 
     DialogInput block(String key, String label, String initial, int maxLength) {
-        return DialogInput.text((String)key, (Component)Component.text((String)label)).width(Math.max(120, Math.min(600, this.getConfig().getInt("dialog.input-width", 220)))).initial(initial == null ? "" : initial).maxLength(maxLength).multiline(TextDialogInput.MultilineOptions.create((Integer)null, (Integer)120)).build();
+        return DialogInput.text((String)key, (Component)Component.text((String)this.shortLabel(key, label))).width(Math.max(120, Math.min(600, this.getConfig().getInt("dialog.input-width", 220)))).initial(initial == null ? "" : initial).maxLength(maxLength).multiline(TextDialogInput.MultilineOptions.create((Integer)null, (Integer)120)).build();
     }
 
     private ItemStack createWand() {
