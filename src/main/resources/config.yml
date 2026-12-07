@@ -90,3 +90,8 @@ amulet-bag:
 # Ширина полів вводу у вікнах (120-600). Якщо вікна вилазять за екран, зменш, напр. 160.
 dialog:
   input-width: 220
+
+# Дороговказ (/mizkoprav item route_stick)
+route-tool:
+  name: "&6Дороговказ"
+  model: ""     # item_model з ресурспака, напр. questnpc:route_stick
