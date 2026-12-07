@@ -95,3 +95,7 @@ dialog:
 route-tool:
   name: "&6Дороговказ"
   model: ""     # item_model з ресурспака, напр. questnpc:route_stick
+
+# Титуловані квести: оголошення для всіх, коли хтось став першим виконавцем ({player}, {quest})
+titled:
+  broadcast: "&6&l{player} &eпершим виконав квест &f«{quest}»&e і здобув привілей!"
