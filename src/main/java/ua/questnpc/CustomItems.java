@@ -460,6 +460,9 @@ final class CustomItems implements Listener {
         if (id.equals(BAG_ID)) {
             return makeBag();
         }
+        if (id.equals(NpcLife.STICK_ID) && pl.life != null) {
+            return pl.life.makeStick();
+        }
         Item it = items.get(id);
         if (it != null) {
             return makeItem(it);
@@ -567,6 +570,7 @@ final class CustomItems implements Listener {
     List<String> ids() {
         List<String> out = new ArrayList<>(items.keySet());
         out.add(BAG_ID);
+        out.add(NpcLife.STICK_ID);
         for (ArmorSet s : sets.values()) {
             for (String k : SLOT_KEYS) {
                 out.add(s.id + "_" + k);

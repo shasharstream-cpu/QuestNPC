@@ -1174,6 +1174,19 @@ final class Creatures implements Listener {
         }
     }
 
+    /** Для NPC: вести манекена до точки (pathfinding через водія). */
+    void walk(Mannequin mq, Location dest, double speed) {
+        driveToward(mq, dest, speed);
+    }
+
+    /** Для NPC: зупинитись і прибрати водія. */
+    void stopWalk(Mannequin mq) {
+        UUID did = drivers.remove(mq.getUniqueId());
+        if (did != null) {
+            removeEntity(did);
+        }
+    }
+
     private void driveToward(Mannequin mq, Location dest, double speed) {
         org.bukkit.entity.Mob dr = driverOf(mq);
         if (dr == null) {

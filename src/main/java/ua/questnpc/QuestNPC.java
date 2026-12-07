@@ -169,6 +169,8 @@ TabExecutor {
     QuestObjects objects;
     Achievements achievements;
     Reputation reputation;
+    NpcLife life;
+    private boolean npcsDirty;
     Places places;
     private NamespacedKey wandKey;
     private NamespacedKey npcKey;
@@ -221,7 +223,7 @@ TabExecutor {
         this.getServer().getScheduler().runTaskTimer((Plugin)this, this::checkReach, 40L, 20L);
         this.getServer().getScheduler().runTaskTimer((Plugin)this, this::updateTrackers, 40L, 20L);
         this.getServer().getScheduler().runTaskTimer((Plugin)this, this::tickChatters, 200L, 20L);
-        this.getServer().getScheduler().runTaskTimer((Plugin)this, this::maintainPoses, 100L, 100L);
+        this.getServer().getScheduler().runTaskTimer((Plugin)this, this::maintainPoses, 100L, 20L);
         this.hookTradeEvents();
         this.achievements = new Achievements(this);
         this.creatures = new Creatures(this);
@@ -239,6 +241,14 @@ TabExecutor {
         this.customItems.start();
         this.hub = new Hub(this);
         this.hub.start();
+        this.life = new NpcLife(this);
+        this.life.start();
+        this.getServer().getScheduler().runTaskTimer((Plugin)this, () -> {
+            if (this.npcsDirty) {
+                this.npcsDirty = false;
+                this.save();
+            }
+        }, 1200L, 1200L);
         this.creatures.start();
         this.objects.start();
         PluginCommand mcmd = this.getCommand("mercs");
@@ -249,6 +259,7 @@ TabExecutor {
         if (acmd != null) {
             acmd.setExecutor((CommandExecutor)this);
         }
+        this.getServer().getScheduler().runTaskTimer((Plugin)this, this::healNpcs, 100L, 200L);
         this.getServer().getScheduler().runTaskTimer((Plugin)this, () -> {
             if (this.progressDirty) {
                 this.saveProgress();
@@ -287,6 +298,9 @@ TabExecutor {
         if (this.customItems != null) {
             this.customItems.stop();
         }
+        if (this.life != null) {
+            this.life.stop();
+        }
         this.save();
         this.saveProgress();
     }
@@ -299,10 +313,10 @@ TabExecutor {
         for (DialogInput in : inputs) {
             String[] h = this.labelHints.get(in.key());
             if (h != null) {
-                hintText.append("\n&8").append(h[0]).append(": &7").append(h[1]);
+                hintText.append("\n&8• ").append(h[0]).append(": &7").append(h[1]);
             }
         }
-        String full = hintText.length() == 0 ? body : body + "\n\n&8Підказки до полів:" + hintText;
+        String full = hintText.length() == 0 ? body : body + "\n&8Підказки:" + hintText;
         p.showDialog((DialogLike) this.dialog(title, List.of(this.para(full)), inputs, type));
     }
 
@@ -310,70 +324,26 @@ TabExecutor {
     private final Map<String, String[]> labelHints = new HashMap<>();
 
     private String shortLabel(String key, String label) {
-        int max = 34;
+        int max = 44;
         if (label.length() <= max) {
             this.labelHints.remove(key);
             return label;
         }
         int cut = label.indexOf(" (");
-        String shortened;
+        String head;
+        String rest;
         if (cut >= 6 && cut <= max) {
-            shortened = label.substring(0, cut);
+            head = label.substring(0, cut);
+            rest = label.substring(cut).trim();
         } else {
-            shortened = label.substring(0, max - 1).trim() + "…";
+            int sp = label.lastIndexOf(' ', max - 1);
+            int at = sp >= 12 ? sp : max - 1;
+            head = label.substring(0, at).trim();
+            rest = label.substring(at).trim();
         }
-        this.labelHints.put(key, new String[] {shortened, label});
-        return shortened;
-    }
-
-    boolean questActive(Player p, String qid) {
-        QState st = this.stateOf(p, qid);
-        return st != null && "ACTIVE".equals(st.status);
-    }
-
-    long questStartedAt(Player p, String qid) {
-        QState st = this.stateOf(p, qid);
-        return st == null ? 0L : st.startedAt;
-    }
-
-    boolean hasQuest(String qid) {
-        return this.quests.containsKey(qid);
-    }
-
-    Component text(String legacy) {
-        return LEGACY.deserialize(legacy).decoration(TextDecoration.ITALIC, false);
-    }
-
-    private Component fmt(String raw, Player p) {
-        return LEGACY.deserialize(this.papi(p, raw.replace("{player}", p.getName())));
-    }
-
-    static String clean(String s, String fallback) {
-        if (s == null || s.isBlank()) {
-            return fallback;
-        }
-        return s.trim();
-    }
-
-    void sync(Runnable r) {
-        if (Bukkit.isPrimaryThread()) {
-            r.run();
-        } else {
-            Bukkit.getScheduler().runTask((Plugin)this, r);
-        }
-    }
-
-    ActionButton btn(String label, Consumer<Function<String, String>> cb) {
-        DialogAction.CustomClickAction action = cb == null ? null : DialogAction.customClick((view, audience) -> cb.accept(arg_0 -> ((DialogResponseView)view).getText(arg_0)), (ClickCallback.Options)CLICK_OPTS);
-        return ActionButton.create((Component)LEGACY.deserialize(label), null, (int)200, (DialogAction)action);
-    }
-
-    private Dialog dialog(String title, List<DialogBody> body, List<DialogInput> inputs, DialogType type) {
-        return Dialog.create(factory -> ((DialogRegistryEntry.Builder)factory.empty()).base(DialogBase.builder((Component)QuestNPC.colored(title)).canCloseWithEscape(true).body(body).inputs(inputs).build()).type(type));
-    }
-
-    private DialogBody para(String legacy) {
-        return DialogBody.plainMessage((Component)LEGACY.deserialize(legacy));
+        String shown = head.equals(label) ? label : head + (cut >= 6 && cut <= max ? "" : "…");
+        this.labelHints.put(key, new String[] {head, rest});
+        return shown;
     }
 
     DialogInput line(String key, String label, String initial, int maxLength) {
@@ -502,9 +472,15 @@ TabExecutor {
     }
 
     private void removeNpc(Npc n) {
+        if (this.life != null) {
+            this.life.forget(n.id);
+        }
         Entity m = this.entityOf(n);
         this.dropSeat(n);
         if (m != null) {
+            if (m.getVehicle() instanceof org.bukkit.entity.ArmorStand st) {
+                st.remove();
+            }
             m.remove();
         }
         this.npcs.remove(n.id);
@@ -536,7 +512,9 @@ TabExecutor {
         if (n == null || this.tooFast(p)) {
             return;
         }
-        if (this.isWand(p.getInventory().getItemInMainHand())) {
+        if (this.life != null && this.life.isStick(p.getInventory().getItemInMainHand())) {
+            this.life.pickNpc(p, n);
+        } else if (this.isWand(p.getInventory().getItemInMainHand())) {
             if (p.hasPermission("questnpc.admin")) {
                 this.openSettings(p, n);
             }
@@ -711,7 +689,7 @@ TabExecutor {
                 p.sendMessage(this.text("&cПоза доступна лише для NPC-людей (без типу моба)."));
             }
             this.openSettings(p, n);
-        })), this.btn("Розмови NPC", v -> this.sync(() -> this.openChatterList(p))), this.btn("Меню вибору (GUI)", v -> this.sync(() -> this.openHubEditor(p, n))), this.btn("&6Квести цього NPC (" + this.countQuestsOf(n.id) + ")", v -> this.sync(() -> this.openNpcQuests(p, n.id))), this.btn("&6\u041a\u0432\u0435\u0441\u0442\u0438 (\u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440)", v -> this.sync(() -> this.openQuestList(p))), this.btn("&c\u0412\u0438\u0434\u0430\u043b\u0438\u0442\u0438 NPC", v -> this.sync(() -> this.openDelete(p, n))));
+        })), this.btn("&bЖиве NPC: погляд, робота, маршрут, розклад", v -> this.sync(() -> this.life.openMenu(p, n))), this.btn("Розмови NPC", v -> this.sync(() -> this.openChatterList(p))), this.btn("Меню вибору (GUI)", v -> this.sync(() -> this.openHubEditor(p, n))), this.btn("&6Квести цього NPC (" + this.countQuestsOf(n.id) + ")", v -> this.sync(() -> this.openNpcQuests(p, n.id))), this.btn("&6\u041a\u0432\u0435\u0441\u0442\u0438 (\u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440)", v -> this.sync(() -> this.openQuestList(p))), this.btn("&c\u0412\u0438\u0434\u0430\u043b\u0438\u0442\u0438 NPC", v -> this.sync(() -> this.openDelete(p, n))));
         p.showDialog((DialogLike)this.dialog("&5NPC #" + n.id + ": " + n.name, List.of(this.para("\u0429\u043e \u0437\u043c\u0456\u043d\u0438\u0442\u0438?")), List.of(), (DialogType)DialogType.multiAction(buttons, (ActionButton)this.btn("&7\u0417\u0430\u043a\u0440\u0438\u0442\u0438", null), (int)1)));
     }
 
@@ -1784,6 +1762,36 @@ TabExecutor {
                 }
                 this.removeNpc(n);
                 s.sendMessage("\u00a7aNPC #" + n.id + " \u0432\u0438\u0434\u0430\u043b\u0435\u043d\u043e.");
+                break;
+            }
+            case "npc": {
+                Npc n = this.byArg(a);
+                if (n == null || !(s instanceof Player)) {
+                    s.sendMessage("§cВкажи номер NPC з /mizkoprav list (команда для гравців).");
+                    return true;
+                }
+                this.openSettings((Player) s, n);
+                break;
+            }
+            case "respawn": {
+                if (a.length >= 2 && a[1].equalsIgnoreCase("all")) {
+                    int cnt = 0;
+                    for (Npc n : new ArrayList<>(this.npcs.values())) {
+                        if (n.loc != null && n.loc.getWorld() != null && this.entityOf(n) == null) {
+                            this.respawnNpc(n);
+                            cnt++;
+                        }
+                    }
+                    s.sendMessage("§aСтворено заново NPC: " + cnt);
+                    break;
+                }
+                Npc n = this.byArg(a);
+                if (n == null || n.loc == null || n.loc.getWorld() == null) {
+                    s.sendMessage("§cВкажи номер NPC з /mizkoprav list або all.");
+                    return true;
+                }
+                this.respawnNpc(n);
+                s.sendMessage("§aNPC #" + n.id + " створено заново на збереженому місці.");
                 break;
             }
             case "tp": {
@@ -4516,6 +4524,22 @@ TabExecutor {
 
     // ======================= v0.7.0: ВИГЛЯД МОБА, ПОЗИ, ЕТАП «ПРИВЕСТИ МОБА», ПОВІДОМЛЕННЯ NPC =======================
 
+    java.util.Collection<Npc> allNpcs() {
+        return this.npcs.values();
+    }
+
+    Entity npcEntity(Npc n) {
+        return this.entityIfLoaded(n);
+    }
+
+    void markNpcsDirty() {
+        this.npcsDirty = true;
+    }
+
+    void openNpcSettings(Player p, Npc n) {
+        this.openSettings(p, n);
+    }
+
     private Entity entityIfLoaded(Npc n) {
         if (n.entity == null || n.loc == null || n.loc.getWorld() == null) {
             return null;
@@ -4543,6 +4567,42 @@ TabExecutor {
         }
     }
 
+    /** v0.16.1: якщо сутність NPC зникла (чужий плагін очистив світ, збій збереження), створює її заново на збереженому місці. */
+    private void healNpcs() {
+        for (Npc n : new ArrayList<>(this.npcs.values())) {
+            if (n.loc == null || n.loc.getWorld() == null) {
+                continue;
+            }
+            org.bukkit.World w = n.loc.getWorld();
+            int cx = n.loc.getBlockX() >> 4;
+            int cz = n.loc.getBlockZ() >> 4;
+            if (!w.isChunkLoaded(cx, cz) || !w.getChunkAt(cx, cz).isEntitiesLoaded()) {
+                continue;
+            }
+            if (n.entity != null && w.getEntity(n.entity) != null) {
+                continue;
+            }
+            Entity found = null;
+            for (Entity e : w.getChunkAt(cx, cz).getEntities()) {
+                Integer id = e.getPersistentDataContainer().get(this.npcKey, PersistentDataType.INTEGER);
+                if (id != null && id == n.id && e.isValid()) {
+                    found = e;
+                    break;
+                }
+            }
+            if (found != null) {
+                n.entity = found.getUniqueId();
+                this.save();
+                continue;
+            }
+            Entity e = this.spawnNpcEntity(n, n.loc);
+            n.entity = e.getUniqueId();
+            this.applySkin(n);
+            this.save();
+            this.getLogger().warning("NPC #" + n.id + " (" + n.name + ") зник зі світу, створено заново.");
+        }
+    }
+
     private Entity spawnNpcEntity(Npc n, Location loc) {
         if (!n.mobType.isBlank()) {
             try {
@@ -4561,6 +4621,9 @@ TabExecutor {
         Location at = old != null ? old.getLocation() : n.loc;
         this.dropSeat(n);
         if (old != null) {
+            if (old.getVehicle() instanceof org.bukkit.entity.ArmorStand st) {
+                st.remove();
+            }
             old.remove();
         }
         Entity e = this.spawnNpcEntity(n, at);
@@ -4602,15 +4665,16 @@ TabExecutor {
             if (!(e instanceof Mannequin)) {
                 continue;
             }
-            if (n.pose.equals("lie")) {
+            String pz = this.life != null ? this.life.effectivePose(n) : n.pose;
+            if (pz.equals("lie")) {
                 if (e.getPose() != org.bukkit.entity.Pose.SLEEPING) {
                     e.setPose(org.bukkit.entity.Pose.SLEEPING, true);
                 }
-            } else if (n.pose.equals("sneak")) {
+            } else if (pz.equals("sneak")) {
                 if (e.getPose() != org.bukkit.entity.Pose.SNEAKING) {
                     e.setPose(org.bukkit.entity.Pose.SNEAKING, true);
                 }
-            } else if (n.pose.equals("sit")) {
+            } else if (pz.equals("sit")) {
                 if (!(e.getVehicle() instanceof org.bukkit.entity.ArmorStand)) {
                     this.dropSeat(n);
                     org.bukkit.entity.ArmorStand seat = (org.bukkit.entity.ArmorStand) e.getWorld().spawnEntity(e.getLocation().add(0.0, off, 0.0), EntityType.ARMOR_STAND);
@@ -4619,7 +4683,8 @@ TabExecutor {
                     seat.setGravity(false);
                     seat.setSilent(true);
                     seat.setInvulnerable(true);
-                    seat.setPersistent(false);
+                    // Постійна підставка: інакше Minecraft не зберігає й самих сидячих NPC (пасажира) при вивантаженні чанка.
+                    seat.setPersistent(true);
                     seat.addPassenger(e);
                     n.seat = seat.getUniqueId();
                 }
