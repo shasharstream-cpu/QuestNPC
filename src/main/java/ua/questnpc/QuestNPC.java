@@ -242,6 +242,7 @@ TabExecutor {
         this.customItems.start();
         this.hub = new Hub(this);
         this.hub.start();
+        this.loadSkinCache();
         this.life = new NpcLife(this);
         this.life.start();
         this.boards = new Boards(this);
@@ -511,19 +512,126 @@ TabExecutor {
         return n;
     }
 
+    /** Кеш скінів: нік (нижнім регістром) -> {значення textures, підпис}. Працює й без зв'язку з Mojang після першого успіху. */
+    private final Map<String, String[]> skinCache = new HashMap<String, String[]>();
+    private final java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(8)).build();
+
+    private java.io.File skinCacheFile() {
+        return new java.io.File(this.getDataFolder(), "skincache.yml");
+    }
+
+    private void loadSkinCache() {
+        this.skinCache.clear();
+        java.io.File fl = this.skinCacheFile();
+        if (!fl.exists()) {
+            return;
+        }
+        org.bukkit.configuration.file.YamlConfiguration y = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(fl);
+        org.bukkit.configuration.ConfigurationSection root = y.getConfigurationSection("skins");
+        if (root == null) {
+            return;
+        }
+        for (String k : root.getKeys(false)) {
+            this.skinCache.put(k, new String[] {root.getString(k + ".value", ""), root.getString(k + ".signature", ""), root.getString(k + ".uuid", "")});
+        }
+    }
+
+    private synchronized void saveSkinCache() {
+        org.bukkit.configuration.file.YamlConfiguration y = new org.bukkit.configuration.file.YamlConfiguration();
+        for (Map.Entry<String, String[]> e : this.skinCache.entrySet()) {
+            y.set("skins." + e.getKey() + ".value", e.getValue()[0]);
+            y.set("skins." + e.getKey() + ".signature", e.getValue()[1]);
+            y.set("skins." + e.getKey() + ".uuid", e.getValue()[2]);
+        }
+        try {
+            y.save(this.skinCacheFile());
+        } catch (java.io.IOException ex) {
+            this.getLogger().warning("Не вдалося зберегти skincache.yml: " + ex.getMessage());
+        }
+    }
+
+    private void setSkinOn(Npc n, String nick, String[] c) {
+        Entity m = this.entityOf(n);
+        if (!(m instanceof Mannequin mm)) {
+            return;
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(c[2]);
+        } catch (IllegalArgumentException ex) {
+            id = UUID.nameUUIDFromBytes(("OfflinePlayer:" + nick).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        PlayerProfile pp = Bukkit.createProfile(id, nick);
+        pp.setProperty(new com.destroystokyo.paper.profile.ProfileProperty("textures", c[0], c[1].isEmpty() ? null : c[1]));
+        mm.setProfile(ResolvableProfile.resolvableProfile((PlayerProfile)pp));
+    }
+
+    private String httpGet(String url) throws Exception {
+        java.net.http.HttpRequest rq = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).timeout(java.time.Duration.ofSeconds(10)).GET().build();
+        java.net.http.HttpResponse<String> rs = this.http.send(rq, java.net.http.HttpResponse.BodyHandlers.ofString());
+        if (rs.statusCode() == 204 || rs.statusCode() == 404) {
+            return null;
+        }
+        if (rs.statusCode() != 200) {
+            throw new java.io.IOException("Mojang відповів " + rs.statusCode());
+        }
+        return rs.body();
+    }
+
+    /** Скін NPC за ніком: спочатку з кешу, потім напряму з серверів Mojang (працює й на сервері в offline-режимі за проксі). */
     private void applySkin(Npc n) {
+        this.applySkin(n, 0);
+    }
+
+    private void applySkin(Npc n, int attempt) {
         if (n.skin == null || n.skin.isBlank()) {
             return;
         }
-        PlayerProfile profile = Bukkit.createProfile((String)n.skin);
-        profile.update().thenAccept(resolved -> this.sync(() -> {
-            Entity m = this.entityOf(n);
-            if (m instanceof Mannequin mm && resolved != null) {
-                mm.setProfile(ResolvableProfile.resolvableProfile((PlayerProfile)resolved));
+        String nick = n.skin.trim();
+        String key = nick.toLowerCase(Locale.ROOT);
+        String[] cached = this.skinCache.get(key);
+        if (cached != null && attempt == 0) {
+            this.setSkinOn(n, nick, cached);
+            if (cached.length > 3) {
+                return;
             }
-        })).exceptionally(ex -> {
-            this.getLogger().warning("\u041d\u0435 \u0432\u0434\u0430\u043b\u043e\u0441\u044c \u0437\u0430\u0432\u0430\u043d\u0442\u0430\u0436\u0438\u0442\u0438 \u0441\u043a\u0456\u043d '" + n.skin + "': " + ex.getMessage());
-            return null;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> {
+            try {
+                String body = this.httpGet("https://api.mojang.com/users/profiles/minecraft/" + java.net.URLEncoder.encode(nick, java.nio.charset.StandardCharsets.UTF_8));
+                if (body == null) {
+                    this.getLogger().warning("Скін '" + nick + "': такого гравця немає в Mojang (нік має бути ліцензійним).");
+                    return;
+                }
+                String rawId = com.google.gson.JsonParser.parseString(body).getAsJsonObject().get("id").getAsString();
+                String prof = this.httpGet("https://sessionserver.mojang.com/session/minecraft/profile/" + rawId + "?unsigned=false");
+                if (prof == null) {
+                    return;
+                }
+                com.google.gson.JsonArray props = com.google.gson.JsonParser.parseString(prof).getAsJsonObject().getAsJsonArray("properties");
+                String value = null;
+                String sig = "";
+                for (com.google.gson.JsonElement el : props) {
+                    com.google.gson.JsonObject po = el.getAsJsonObject();
+                    if ("textures".equals(po.get("name").getAsString())) {
+                        value = po.get("value").getAsString();
+                        sig = po.has("signature") ? po.get("signature").getAsString() : "";
+                    }
+                }
+                if (value == null) {
+                    return;
+                }
+                String dashed = rawId.replaceFirst("(\\p{XDigit}{8})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}+)", "$1-$2-$3-$4-$5");
+                String[] fresh = new String[] {value, sig, dashed};
+                this.skinCache.put(key, fresh);
+                this.saveSkinCache();
+                this.sync(() -> this.setSkinOn(n, nick, fresh));
+            } catch (Exception ex) {
+                this.getLogger().warning("Скін '" + nick + "' не завантажився (спроба " + (attempt + 1) + "): " + ex.getMessage());
+                if (attempt < 3) {
+                    Bukkit.getScheduler().runTaskLater((Plugin)this, () -> this.applySkin(n, attempt + 1), 600L * (attempt + 1));
+                }
+            }
         });
     }
 
@@ -1838,6 +1946,17 @@ TabExecutor {
                     return true;
                 }
                 this.openSettings((Player) s, n);
+                break;
+            }
+            case "skins": {
+                int cnt = 0;
+                for (Npc n : new ArrayList<>(this.npcs.values())) {
+                    if (n.skin != null && !n.skin.isBlank()) {
+                        this.applySkin(n, 1);
+                        cnt++;
+                    }
+                }
+                s.sendMessage("§aОновлюю скіни NPC: " + cnt + ". Результат дивись у консолі, якщо чогось немає.");
                 break;
             }
             case "respawn": {
