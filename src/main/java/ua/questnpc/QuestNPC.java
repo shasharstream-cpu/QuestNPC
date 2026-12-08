@@ -2008,6 +2008,30 @@ TabExecutor {
                 p.teleportAsync(n.loc);
                 break;
             }
+            case "bring": {
+                Npc n = this.byArg(a);
+                if (n == null || !(s instanceof Player)) {
+                    s.sendMessage("\u00a7c\u0412\u043a\u0430\u0436\u0438 \u043d\u043e\u043c\u0435\u0440 NPC \u0437 /mizkoprav list (\u043a\u043e\u043c\u0430\u043d\u0434\u0430 \u0434\u043b\u044f \u0433\u0440\u0430\u0432\u0446\u0456\u0432).");
+                    return true;
+                }
+                Player p = (Player)s;
+                Location l = p.getLocation();
+                Entity m = this.entityOf(n);
+                if (m == null) {
+                    n.loc = l.clone();
+                    this.respawnNpc(n);
+                } else {
+                    if (m.getVehicle() != null) {
+                        m.leaveVehicle();
+                    }
+                    this.dropSeat(n);
+                    m.teleport(l);
+                    n.loc = l.clone();
+                }
+                this.save();
+                s.sendMessage("\u00a7aNPC #" + n.id + " \u043f\u0435\u0440\u0435\u043d\u0435\u0441\u0435\u043d\u043e \u0434\u043e \u0442\u0435\u0431\u0435.");
+                break;
+            }
             case "here": {
                 if (!(s instanceof Player)) {
                     s.sendMessage("\u0422\u0456\u043b\u044c\u043a\u0438 \u0434\u043b\u044f \u0433\u0440\u0430\u0432\u0446\u0456\u0432.");
@@ -2132,7 +2156,7 @@ TabExecutor {
                 if (this.creatures.command(s, a) || this.objects.command(s, a) || this.achievements.command(s, a)) {
                     return true;
                 }
-                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|npc <\u2116>|respawn <\u2116|all>|skins|skinclear [нік|all]|tp <\u2116>|here|quests|editor|item|version|reload|enemies|spawners|spawn|hire|objects|ach]");
+                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|npc <\u2116>|respawn <\u2116|all>|skins|skinclear [нік|all]|tp <\u2116>|bring <\u2116>|here|quests|editor|item|version|reload|enemies|spawners|spawn|hire|objects|ach]");
             }
         }
         return true;

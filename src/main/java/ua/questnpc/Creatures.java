@@ -1144,6 +1144,14 @@ final class Creatures implements Listener {
         }
     }
 
+    /** Невидимий водій не повинен мати броні/предметів: інакше вони висять у повітрі (ванільний спавн зомбі дає випадкову екіпіровку). */
+    private static void stripGear(org.bukkit.entity.Mob x) {
+        org.bukkit.inventory.EntityEquipment eq = x.getEquipment();
+        if (eq != null) {
+            eq.clear();
+        }
+    }
+
     private org.bukkit.entity.Mob driverOf(Mannequin mq) {
         UUID did = drivers.get(mq.getUniqueId());
         if (did != null) {
@@ -1164,7 +1172,9 @@ final class Creatures implements Listener {
                 x.setAdult();
                 x.setShouldBurnInDay(false);
                 x.setRemoveWhenFarAway(false);
+                stripGear(x);
             });
+            stripGear(h);
             Bukkit.getMobGoals().removeAllGoals(h);
             drivers.put(mq.getUniqueId(), h.getUniqueId());
             return h;
@@ -1193,6 +1203,7 @@ final class Creatures implements Listener {
             moveToward(mq, dest, speed);
             return;
         }
+        stripGear(dr);
         Location ml = mq.getLocation();
         if (dr.getWorld() != mq.getWorld() || dr.getLocation().distanceSquared(ml) > 2.5 * 2.5) {
             dr.teleport(ml);
