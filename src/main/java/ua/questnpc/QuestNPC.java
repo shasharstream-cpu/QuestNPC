@@ -170,6 +170,7 @@ TabExecutor {
     Achievements achievements;
     Reputation reputation;
     NpcLife life;
+    Boards boards;
     private boolean npcsDirty;
     Places places;
     private NamespacedKey wandKey;
@@ -243,6 +244,8 @@ TabExecutor {
         this.hub.start();
         this.life = new NpcLife(this);
         this.life.start();
+        this.boards = new Boards(this);
+        this.boards.start();
         this.getServer().getScheduler().runTaskTimer((Plugin)this, () -> {
             if (this.npcsDirty) {
                 this.npcsDirty = false;
@@ -301,6 +304,9 @@ TabExecutor {
         if (this.life != null) {
             this.life.stop();
         }
+        if (this.boards != null) {
+            this.boards.stop();
+        }
         this.save();
         this.saveProgress();
     }
@@ -344,6 +350,56 @@ TabExecutor {
         String shown = head.equals(label) ? label : head + (cut >= 6 && cut <= max ? "" : "…");
         this.labelHints.put(key, new String[] {head, rest});
         return shown;
+    }
+
+    boolean questActive(Player p, String qid) {
+        QState st = this.stateOf(p, qid);
+        return st != null && "ACTIVE".equals(st.status);
+    }
+
+    long questStartedAt(Player p, String qid) {
+        QState st = this.stateOf(p, qid);
+        return st == null ? 0L : st.startedAt;
+    }
+
+    boolean hasQuest(String qid) {
+        return this.quests.containsKey(qid);
+    }
+
+    Component text(String legacy) {
+        return LEGACY.deserialize(legacy).decoration(TextDecoration.ITALIC, false);
+    }
+
+    private Component fmt(String raw, Player p) {
+        return LEGACY.deserialize(this.papi(p, raw.replace("{player}", p.getName())));
+    }
+
+    static String clean(String s, String fallback) {
+        if (s == null || s.isBlank()) {
+            return fallback;
+        }
+        return s.trim();
+    }
+
+    void sync(Runnable r) {
+        if (Bukkit.isPrimaryThread()) {
+            r.run();
+        } else {
+            Bukkit.getScheduler().runTask((Plugin)this, r);
+        }
+    }
+
+    ActionButton btn(String label, Consumer<Function<String, String>> cb) {
+        DialogAction.CustomClickAction action = cb == null ? null : DialogAction.customClick((view, audience) -> cb.accept(arg_0 -> ((DialogResponseView)view).getText(arg_0)), (ClickCallback.Options)CLICK_OPTS);
+        return ActionButton.create((Component)LEGACY.deserialize(label), null, (int)200, (DialogAction)action);
+    }
+
+    private Dialog dialog(String title, List<DialogBody> body, List<DialogInput> inputs, DialogType type) {
+        return Dialog.create(factory -> ((DialogRegistryEntry.Builder)factory.empty()).base(DialogBase.builder((Component)QuestNPC.colored(title)).canCloseWithEscape(true).body(body).inputs(inputs).build()).type(type));
+    }
+
+    private DialogBody para(String legacy) {
+        return DialogBody.plainMessage((Component)LEGACY.deserialize(legacy));
     }
 
     DialogInput line(String key, String label, String initial, int maxLength) {
@@ -920,6 +976,9 @@ TabExecutor {
         this.progress.computeIfAbsent(p.getUniqueId(), k -> new LinkedHashMap()).put(qid, new QState());
         this.tracked.put(p.getUniqueId(), qid);
         this.progress.get(p.getUniqueId()).get(qid).startedAt = System.currentTimeMillis();
+        if (this.boards != null) {
+            this.boards.started(qid);
+        }
         this.saveProgress();
         p.sendMessage(this.text("&6\u041a\u0432\u0435\u0441\u0442 \u0432\u0437\u044f\u0442\u043e: &f" + q.name));
         if (!q.stages.isEmpty()) {
@@ -965,6 +1024,10 @@ TabExecutor {
     }
 
     private void complete(Player p, Quest q, QState st) {
+        if (this.boards != null) {
+            this.boards.completed(q.id);
+            this.boards.titleCheck(p, q);
+        }
         st.status = "DONE";
         st.doneAt = System.currentTimeMillis();
         this.saveProgress();
@@ -1400,6 +1463,10 @@ TabExecutor {
             q.repGain = s.getInt("rep-gain", 0);
             q.giver = s.getInt("giver", -1);
             q.dailyReset = Math.max(-1, QuestNPC.parseHhmm(s.getString("daily-reset", "")));
+            q.weekDay = Math.max(0, Math.min(7, s.getInt("week-day", 0)));
+            q.titled = s.getBoolean("titled", false);
+            q.titleCmds = new ArrayList<String>(s.getStringList("title-commands"));
+            q.titleRevoke = new ArrayList<String>(s.getStringList("title-revoke"));
             q.timeLimit = Math.max(0L, s.getLong("time-limit", 0L));
             q.acceptReply = s.getString("accept-reply", "");
             q.declineReply = s.getString("decline-reply", "");
@@ -1983,6 +2050,14 @@ TabExecutor {
             if (q.dailyReset >= 0) {
                 y.set(b + "daily-reset", QuestNPC.hhmm(q.dailyReset));
             }
+            if (q.weekDay > 0) {
+                y.set(b + "week-day", q.weekDay);
+            }
+            if (q.titled) {
+                y.set(b + "titled", true);
+                y.set(b + "title-commands", q.titleCmds);
+                y.set(b + "title-revoke", q.titleRevoke);
+            }
             if (q.timeLimit > 0L) {
                 y.set(b + "time-limit", q.timeLimit);
             }
@@ -2492,6 +2567,14 @@ TabExecutor {
                 q.repeatable = true;
             }
         }
+        try {
+            q.weekDay = Math.max(0, Math.min(7, Integer.parseInt(QuestNPC.clean(v.apply("weekday"), "0"))));
+            if (q.weekDay > 0) {
+                q.repeatable = true;
+            }
+        } catch (NumberFormatException ex) {
+            p.sendMessage(this.text("&cДень тижня має бути числом 0-7 - залишено попереднє значення."));
+        }
         q.timeLimit = QuestNPC.parseDuration(v.apply("timelimit"));
         q.repFaction = Reputation.key(QuestNPC.clean(v.apply("repfaction"), ""));
         try {
@@ -2564,6 +2647,7 @@ TabExecutor {
         List<DialogInput> inputs = new ArrayList<>();
         inputs.add(this.line("cooldown", "Кулдаун повтору (напр. 30m, 12h, 1d; 0 = без; для повторюваних)", q.cooldown > 0L ? q.cooldown + "s" : "0", 12));
         inputs.add(this.line("dailyreset", "Щоденне оновлення о (ГГ:ХХ, напр. 04:00; порожньо = немає)", q.dailyReset >= 0 ? QuestNPC.hhmm(q.dailyReset) : "", 5));
+        inputs.add(this.line("weekday", "Щотижневе оновлення: день (1 = пн ... 7 = нд; 0 = немає; час бере з поля вище)", String.valueOf(q.weekDay), 1));
         inputs.add(this.line("timelimit", "Ліміт часу на виконання (напр. 30m, 2h; 0 = без)", q.timeLimit > 0L ? q.timeLimit + "s" : "0", 12));
         inputs.add(this.line("repfaction", "Нагорода: фракція репутації (порожньо = без)", q.repFaction, 30));
         inputs.add(this.line("repgain", "Нагорода: очки репутації (може бути від'ємним)", String.valueOf(q.repGain), 6));
@@ -2587,6 +2671,11 @@ TabExecutor {
             q.turnIn = !q.turnIn;
             this.saveQuests();
             this.openQuestAdvanced(p, q);
+        })));
+        buttons.add(this.btn("&6Титул: перший виконавець" + (q.titled ? " &a(увімкнено)" : ""), v -> this.sync(() -> {
+            this.applyQuestAdvanced(p, q, v);
+            this.saveQuests();
+            this.boards.openTitleEditor(p, q, () -> this.openQuestAdvanced(p, q));
         })));
         buttons.add(this.btn("&bВимоги, видавець, відповіді NPC", v -> this.sync(() -> {
             this.applyQuestAdvanced(p, q, v);
@@ -3278,6 +3367,13 @@ TabExecutor {
         if (q.dailyReset >= 0) {
             body.add(DialogBody.plainMessage((Component) this.fmt("&7Оновлюється щодня о &f" + QuestNPC.hhmm(q.dailyReset), p)));
         }
+        if (q.weekDay > 0) {
+            body.add(DialogBody.plainMessage((Component) this.fmt("&7Оновлюється щотижня: " + new String[] {"", "пн", "вт", "ср", "чт", "пт", "сб", "нд"}[q.weekDay] + " о &f" + QuestNPC.hhmm(Math.max(0, q.dailyReset)), p)));
+        }
+        String titleInfo = this.boards == null ? null : this.boards.titleLine(q);
+        if (titleInfo != null) {
+            body.add(DialogBody.plainMessage((Component) this.fmt(titleInfo, p)));
+        }
         if (q.timeLimit > 0L) {
             body.add(DialogBody.plainMessage((Component) this.fmt("&cЛіміт часу: &f" + QuestNPC.fmtDuration(q.timeLimit), p)));
         }
@@ -3448,6 +3544,9 @@ TabExecutor {
         }
         if (q.dailyReset >= 0) {
             left = Math.max(left, this.dailyLeft(q, st));
+        }
+        if (q.weekDay > 0) {
+            left = Math.max(left, this.weeklyLeft(q, st));
         }
         return left;
     }
@@ -3812,7 +3911,7 @@ TabExecutor {
         ConfirmationType type = DialogType.confirmation(
             (ActionButton) this.btn("&aПрийняти", v -> this.sync(() -> {
                 if (this.startQuest(p, q.id)) {
-                    if (!q.acceptReply.isBlank()) {
+                    if (n != null && !q.acceptReply.isBlank()) {
                         this.openReply(p, n, q.acceptReply);
                     } else {
                         onAccept.run();
@@ -3823,7 +3922,7 @@ TabExecutor {
             })),
             (ActionButton) this.btn("&cВідхилити", v -> this.sync(() -> {
                 p.sendMessage(this.text("&7Ти відмовився від квесту: &f" + q.name));
-                if (!q.declineReply.isBlank()) {
+                if (n != null && !q.declineReply.isBlank()) {
                     this.openReply(p, n, q.declineReply);
                 } else {
                     onDecline.run();
@@ -4207,6 +4306,19 @@ TabExecutor {
     }
 
     /** Скільки мс лишилось до найближчого щоденного оновлення після виконання квесту. */
+    private long weeklyLeft(Quest q, QState st) {
+        java.time.ZoneId zone = this.zone();
+        java.time.ZonedDateTime done = java.time.Instant.ofEpochMilli(st.doneAt).atZone(zone);
+        int minutes = Math.max(0, q.dailyReset);
+        java.time.ZonedDateTime next = done.toLocalDate().atTime(minutes / 60, minutes % 60).atZone(zone);
+        int diff = (q.weekDay - next.getDayOfWeek().getValue() + 7) % 7;
+        next = next.plusDays(diff);
+        if (!next.isAfter(done)) {
+            next = next.plusDays(7L);
+        }
+        return Math.max(0L, next.toInstant().toEpochMilli() - System.currentTimeMillis());
+    }
+
     private long dailyLeft(Quest q, QState st) {
         java.time.ZoneId zone = this.zone();
         java.time.ZonedDateTime done = java.time.Instant.ofEpochMilli(st.doneAt).atZone(zone);
@@ -4523,6 +4635,51 @@ TabExecutor {
     }
 
     // ======================= v0.7.0: ВИГЛЯД МОБА, ПОЗИ, ЕТАП «ПРИВЕСТИ МОБА», ПОВІДОМЛЕННЯ NPC =======================
+
+    void saveQuestsNow() {
+        this.saveQuests();
+    }
+
+    String questTagFor(Player p, Quest q) {
+        return this.questTag(p, q);
+    }
+
+    java.time.ZoneId zoneId() {
+        return this.zone();
+    }
+
+    /** Показує вікно пропозиції квесту без NPC (для дошки оголошень). */
+    void offerQuest(Player p, String qid, Runnable back) {
+        Quest q = this.quests.get(qid);
+        if (q == null) {
+            p.sendMessage(this.text("&cКвест не знайдено."));
+            back.run();
+            return;
+        }
+        QState st = this.stateOf(p, qid);
+        if (st != null && !"DONE".equals(st.status)) {
+            p.sendMessage(this.text("READY".equals(st.status) ? "&6Цей квест вже виконано, час його здати." : "&7Ти вже береш участь у цьому квесті."));
+            back.run();
+            return;
+        }
+        if (st != null && !q.repeatable) {
+            p.sendMessage(this.text("&7Цей квест уже виконано."));
+            back.run();
+            return;
+        }
+        if (st != null && this.cooldownLeft(q, st) > 0L) {
+            p.sendMessage(this.text("&eЦей квест можна взяти знову через &f" + QuestNPC.fmtDuration(this.cooldownLeft(q, st) / 1000L + 1L)));
+            back.run();
+            return;
+        }
+        String why = this.blockReason(p, q);
+        if (why != null) {
+            p.sendMessage(this.text("&cКвест закрито: &f" + why));
+            back.run();
+            return;
+        }
+        this.openQuestOffer(p, null, q, back, back);
+    }
 
     java.util.Collection<Npc> allNpcs() {
         return this.npcs.values();
@@ -6736,6 +6893,10 @@ TabExecutor {
         int repGain = 0;
         int giver = -1;
         int dailyReset = -1;
+        int weekDay = 0;
+        boolean titled;
+        List<String> titleCmds = new ArrayList<String>();
+        List<String> titleRevoke = new ArrayList<String>();
         long timeLimit = 0L;
         String acceptReply = "";
         String declineReply = "";

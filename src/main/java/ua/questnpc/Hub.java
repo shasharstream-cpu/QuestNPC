@@ -33,6 +33,7 @@ final class Hub implements Listener {
         b.add(pl.btn("&aКвести й досягнення", v -> pl.sync(() -> openQuests(p))));
         b.add(pl.btn("&cІстоти: вороги, найманці, спавнери", v -> pl.sync(() -> pl.creatures.openList(p))));
         b.add(pl.btn("&5Місця: ефекти, скрині з лутом, зони, телепорти", v -> pl.sync(() -> pl.places.openMenu(p))));
+        b.add(pl.btn("&6Дошки оголошень і статистика", v -> pl.sync(() -> pl.boards.openAdmin(p, () -> open(p)))));
         b.add(pl.btn("&6Фракції й репутація", v -> pl.sync(() -> pl.reputation.openMenu(p, () -> open(p)))));
         b.add(pl.btn("&dПредмети, сети броні, рецепти", v -> pl.sync(() -> pl.customItems.openMenu(p))));
         b.add(pl.btn("&7Сервіс: перевірка, перезавантаження", v -> pl.sync(() -> openService(p))));
