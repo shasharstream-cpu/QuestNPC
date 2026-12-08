@@ -1,5 +1,5 @@
 name: QuestNPC
-version: 0.18.3
+version: 0.18.5
 main: ua.questnpc.QuestNPC
 api-version: "26.3"
 softdepend: [PlaceholderAPI, CMI, Shopkeepers, floodgate]
@@ -7,7 +7,7 @@ description: NPC with skins and native dialogs, edited in-game with the Mizkopra
 commands:
   mizkoprav:
     description: Видати Мізкоправ, керувати NPC і квестами
-    usage: /mizkoprav [give|list|remove|npc|respawn|skins|skinclear|tp|here|quests|editor|version|markers|resetphrases|chatter|sheet|bedrock|item|enemies|spawners|spawn|hire|objects|ach|reload]
+    usage: /mizkoprav [give|list|remove|npc|respawn|skins|skinclear|bring|tp|here|quests|editor|version|markers|resetphrases|chatter|sheet|bedrock|item|enemies|spawners|spawn|hire|objects|ach|reload]
     aliases: [npcwand]
     permission: questnpc.admin
   quests:
