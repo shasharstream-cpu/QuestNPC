@@ -578,7 +578,7 @@ TabExecutor {
         return rs.body();
     }
 
-    /** Скін NPC за ніком: спочатку з кешу, потім напряму з серверів Mojang (працює й на сервері в offline-режимі за проксі). */
+    /** Скін NPC за ніком: зафіксований у кеші (зміна скіна гравцем не діє), оновлюється лише через /mizkoprav skins або зміну ніка. Спочатку кеш, потім напряму з серверів Mojang (працює й на сервері в offline-режимі за проксі). */
     private void applySkin(Npc n) {
         this.applySkin(n, 0);
     }
@@ -592,9 +592,7 @@ TabExecutor {
         String[] cached = this.skinCache.get(key);
         if (cached != null && attempt == 0) {
             this.setSkinOn(n, nick, cached);
-            if (cached.length > 3) {
-                return;
-            }
+            return;
         }
         Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> {
             try {
@@ -874,7 +872,7 @@ TabExecutor {
                 m.customName((Component)QuestNPC.colored(n.name));
             }
             if (skinChanged) {
-                this.applySkin(n);
+                this.applySkin(n, 1);
             }
             this.save();
             p.sendMessage(this.text("&a\u0417\u0431\u0435\u0440\u0435\u0436\u0435\u043d\u043e."));
@@ -1948,7 +1946,27 @@ TabExecutor {
                 this.openSettings((Player) s, n);
                 break;
             }
-            case "skins": {
+            case "skinclear": {
+                String what = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "all";
+                int removed;
+                if (what.equals("all")) {
+                    removed = this.skinCache.size();
+                    this.skinCache.clear();
+                } else {
+                    removed = this.skinCache.remove(what) != null ? 1 : 0;
+                }
+                this.saveSkinCache();
+                int cnt = 0;
+                for (Npc n : new ArrayList<>(this.npcs.values())) {
+                    if (n.skin != null && !n.skin.isBlank() && (what.equals("all") || n.skin.trim().equalsIgnoreCase(what))) {
+                        this.applySkin(n, 1);
+                        cnt++;
+                    }
+                }
+                s.sendMessage("\u00a7aСкін-кеш очищено: " + removed + ". Завантажую свіжі скіни для NPC: " + cnt + ".");
+                break;
+            }
+            case "skins", "skin": {
                 int cnt = 0;
                 for (Npc n : new ArrayList<>(this.npcs.values())) {
                     if (n.skin != null && !n.skin.isBlank()) {
@@ -2114,7 +2132,7 @@ TabExecutor {
                 if (this.creatures.command(s, a) || this.objects.command(s, a) || this.achievements.command(s, a)) {
                     return true;
                 }
-                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|tp <\u2116>|here|quests|editor|enemies|spawners|spawn|hire|objects|ach|reload]");
+                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|npc <\u2116>|respawn <\u2116|all>|skins|skinclear [нік|all]|tp <\u2116>|here|quests|editor|item|version|reload|enemies|spawners|spawn|hire|objects|ach]");
             }
         }
         return true;
