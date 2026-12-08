@@ -735,6 +735,27 @@ TabExecutor {
                 } else {
                     this.openNode(p, n, node);
                 }
+            } else if (a.startsWith("give:")) {
+                String[] gp = a.substring(5).trim().split(":");
+                int amount = 1;
+                if (gp.length > 1) {
+                    try {
+                        amount = Math.max(1, Math.min(64, Integer.parseInt(gp[1].trim())));
+                    } catch (NumberFormatException ex) {
+                        amount = 1;
+                    }
+                }
+                ItemStack gi = this.customItems.make(gp[0].trim());
+                if (gi == null) {
+                    p.sendMessage(this.text("&c\u041f\u0440\u0435\u0434\u043c\u0435\u0442 '" + gp[0].trim() + "' \u043d\u0435 \u0437\u043d\u0430\u0439\u0434\u0435\u043d\u043e. \u041f\u043e\u0432\u0456\u0434\u043e\u043c \u0430\u0434\u043c\u0456\u043d\u0443."));
+                    this.getLogger().warning("Діалог NPC #" + n.id + ": дія give:" + gp[0].trim() + " - такого кастомного предмета немає.");
+                } else {
+                    gi.setAmount(amount);
+                    for (ItemStack left : p.getInventory().addItem(new ItemStack[] {gi}).values()) {
+                        p.getWorld().dropItemNaturally(p.getLocation(), left);
+                    }
+                }
+                this.openNode(p, n, c.next);
             } else if (a.equals("travel")) {
                 this.places.openTravel(p, () -> this.openNode(p, n, node));
             } else if (a.startsWith("go:")) {
@@ -901,7 +922,7 @@ TabExecutor {
         for (int i = 0; i < 5; ++i) {
             Choice c = i < old.size() ? (Choice)old.get(i) : null;
             inputs.add(this.line("label" + i, "\u0412\u0430\u0440\u0456\u0430\u043d\u0442 " + (i + 1) + ": \u0442\u0435\u043a\u0441\u0442 \u043a\u043d\u043e\u043f\u043a\u0438 (\u043f\u043e\u0440\u043e\u0436\u043d\u044c\u043e = \u043d\u0435\u043c\u0430)", c == null ? "" : c.label, 40));
-            inputs.add(this.line("act" + i, "   \u0434\u0456\u044f: trade / close / quest:id / turnin:id", c == null ? "" : c.action, 60));
+            inputs.add(this.line("act" + i, "   дія: trade / close / quest:id / turnin:id / give:предмет[:к-сть]", c == null ? "" : c.action, 60));
             inputs.add(this.line("cond" + i, "   \u0443\u043c\u043e\u0432\u0430: new:id, active:id, ready:id, done:id (!=навпаки), once = одноразова, cd:10m = кулдаун", c == null ? "" : c.cond, 80));
         }
         ArrayList<ActionButton> buttons = new ArrayList<ActionButton>();
