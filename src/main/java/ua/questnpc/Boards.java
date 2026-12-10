@@ -237,7 +237,8 @@ final class Boards implements Listener {
             }
             if (!cmd.isBlank()) {
                 try {
-                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
+                    boolean ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
+                    pl.getLogger().info("[Титул] > " + cmd + (ok ? "" : "   <-- команда не виконалась (невідома або без прав)"));
                 } catch (RuntimeException ex) {
                     pl.getLogger().warning("Команда титулу «" + cmd + "» не виконалась: " + ex.getMessage());
                 }
@@ -247,9 +248,15 @@ final class Boards implements Listener {
 
     /** Викликається при виконанні квесту: якщо він титулований і ще ніхто не виконував, гравець стає першим і отримує привілей. */
     void titleCheck(Player p, QuestNPC.Quest q) {
-        if (!q.titled || titles.containsKey(q.id)) {
+        if (!q.titled) {
             return;
         }
+        if (titles.containsKey(q.id)) {
+            pl.getLogger().info("[Титул] " + p.getName() + " виконав «" + q.id + "», але титул уже в " + titles.get(q.id)[1] + " (перший виконавець). Скинути: /mizkoprav title reset " + q.id);
+            return;
+        }
+        pl.getLogger().info("[Титул] " + p.getName() + " першим виконав «" + q.id + "». Виконую команд: " + q.titleCmds.size()
+            + (q.titleCmds.isEmpty() ? " (список порожній: додай команди в редакторі титулу!)" : ""));
         titles.put(q.id, new String[] {p.getUniqueId().toString(), p.getName(), String.valueOf(System.currentTimeMillis())});
         saveTitles();
         runCommands(q.titleCmds, p.getName(), p.getUniqueId().toString(), q.name);

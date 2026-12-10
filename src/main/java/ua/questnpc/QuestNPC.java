@@ -1219,6 +1219,13 @@ TabExecutor {
         return true;
     }
 
+    /** Останній етап виконано просто в NPC (віддав предмети, поговорив): одразу здаємо квест, не змушуючи гравця говорити ще раз. */
+    private void finishAtNpc(Player p, Quest q, QState st) {
+        if ("READY".equals(st.status) && this.getConfig().getBoolean("quest.auto-turn-in", true)) {
+            this.complete(p, q, st);
+        }
+    }
+
     private void advance(Player p, Quest q, QState st) {
         if (st.stage < q.stages.size()) {
             this.sendStageChat(p, q, q.stages.get(st.stage));
@@ -1246,6 +1253,9 @@ TabExecutor {
     private void complete(Player p, Quest q, QState st) {
         if (this.boards != null) {
             this.boards.completed(q.id);
+            if (q.titled) {
+                this.getLogger().info("[Титул] квест «" + q.id + "» завершено гравцем " + p.getName() + ", перевіряю титул.");
+            }
             this.boards.titleCheck(p, q);
         }
         st.status = "DONE";
@@ -1312,6 +1322,7 @@ TabExecutor {
             }
             if (sg.type.equals("talk")) {
                 this.advance(p, q, st);
+                this.finishAtNpc(p, q, st);
                 if (reply == null && !sg.reply.isBlank()) {
                     reply = sg.reply;
                 }
@@ -5113,7 +5124,7 @@ TabExecutor {
 
     private void respawnNpc(Npc n) {
         Entity old = this.entityOf(n);
-        Location at = old != null ? old.getLocation() : n.loc;
+        Location at = old != null && n.seat == null ? old.getLocation() : n.loc;
         this.dropSeat(n);
         if (old != null) {
             if (old.getVehicle() instanceof org.bukkit.entity.ArmorStand st) {
@@ -5172,7 +5183,14 @@ TabExecutor {
             } else if (pz.equals("sit")) {
                 if (!(e.getVehicle() instanceof org.bukkit.entity.ArmorStand)) {
                     this.dropSeat(n);
-                    org.bukkit.entity.ArmorStand seat = (org.bukkit.entity.ArmorStand) e.getWorld().spawnEntity(e.getLocation().add(0.0, off, 0.0), EntityType.ARMOR_STAND);
+                    // Опорна точка: збережене місце стояння, а не поточна позиція сутності. Позиція сидячого вже опущена
+                    // на висоту сидіння, і від неї кожне перестворення підставки опускало б NPC ще нижче (провалювання в блоки).
+                    Location anchor = n.loc != null && n.loc.getWorld() == e.getWorld() && n.loc.distanceSquared(e.getLocation()) < 9.0 ? n.loc.clone() : e.getLocation();
+                    if (e.getVehicle() != null) {
+                        e.leaveVehicle();
+                    }
+                    e.teleport(anchor);
+                    org.bukkit.entity.ArmorStand seat = (org.bukkit.entity.ArmorStand) e.getWorld().spawnEntity(anchor.clone().add(0.0, off, 0.0), EntityType.ARMOR_STAND);
                     seat.setInvisible(true);
                     seat.setMarker(true);
                     seat.setGravity(false);
@@ -6633,6 +6651,9 @@ TabExecutor {
         if (this.poolComplete(sg, st)) {
             String reply = sg.reply;
             this.advance(p, q, st);
+            if (containers) {
+                this.finishAtNpc(p, q, st);
+            }
             return reply.isBlank() ? null : reply;
         }
         if (total == 0L && announceMissing) {
