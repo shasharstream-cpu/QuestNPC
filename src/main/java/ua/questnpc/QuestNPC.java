@@ -453,6 +453,16 @@ TabExecutor {
             return;
         }
         Location loc = clicked.getRelative(e.getBlockFace()).getLocation().add(0.5, 0.0, 0.5);
+        if (e.getBlockFace() == org.bukkit.block.BlockFace.UP) {
+            // Висота за реальною поверхнею блока: напівблоки, килимки, сніг, грядки тощо, а не за цілим блоком.
+            double top = 0.0;
+            for (org.bukkit.util.BoundingBox bb : clicked.getCollisionShape().getBoundingBoxes()) {
+                top = Math.max(top, bb.getMaxY());
+            }
+            if (top > 0.0 && top < 1.0) {
+                loc.setY(clicked.getY() + top);
+            }
+        }
         loc.setYaw(p.getLocation().getYaw() + 180.0f);
         loc.setPitch(0.0f);
         if (this.tooFast(p)) {
@@ -479,6 +489,10 @@ TabExecutor {
             mq.setDescription(null);
             mq.setImmovable(true);
             this.applyPose(mq, n);
+        }
+        if (m instanceof org.bukkit.entity.EnderCrystal ec) {
+            ec.setShowingBottom(this.getConfig().getBoolean("crystal.show-bottom", false));
+            ec.setBeamTarget(null);
         }
         if (m instanceof org.bukkit.entity.LivingEntity le) {
             le.setRemoveWhenFarAway(false);
@@ -710,6 +724,68 @@ TabExecutor {
         p.showDialog((DialogLike)this.dialog(n.name, List.of(DialogBody.plainMessage((Component)this.fmt(shown, p))), List.of(), (DialogType)type));
     }
 
+    // ======================= ІНТЕГРАЦІЯ З QuestTP (призми) =======================
+
+    private Object questTp() {
+        org.bukkit.plugin.Plugin t = Bukkit.getPluginManager().getPlugin("QuestTP");
+        return t != null && t.isEnabled() ? t : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    List<String> prismNames() {
+        Object t = this.questTp();
+        if (t == null) {
+            return List.of();
+        }
+        try {
+            return (List<String>)t.getClass().getMethod("interestNames").invoke(t);
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            this.getLogger().warning("QuestTP: не вдалося отримати список призм: " + ex.getMessage());
+            return List.of();
+        }
+    }
+
+    boolean prismGo(Player p, String name) {
+        Object t = this.questTp();
+        if (t == null) {
+            p.sendMessage(this.text("&cQuestTP \u043d\u0435 \u0432\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u043e \u043d\u0430 \u0441\u0435\u0440\u0432\u0435\u0440\u0456."));
+            return false;
+        }
+        try {
+            return (Boolean)t.getClass().getMethod("teleportToInterest", Player.class, String.class).invoke(t, p, name);
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            this.getLogger().warning("QuestTP: телепорт до призми '" + name + "' не вдався: " + ex.getMessage());
+            return false;
+        }
+    }
+
+    boolean prismHome(Player p) {
+        Object t = this.questTp();
+        if (t == null) {
+            return false;
+        }
+        try {
+            return (Boolean)t.getClass().getMethod("teleportHome", Player.class).invoke(t, p);
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            this.getLogger().warning("QuestTP: телепорт до дому не вдався: " + ex.getMessage());
+            return false;
+        }
+    }
+
+    void openPrisms(Player p, Runnable back) {
+        List<String> names = this.prismNames();
+        ArrayList<ActionButton> b = new ArrayList<ActionButton>();
+        for (String nm : names) {
+            b.add(this.btn("&d" + nm.replace('_', ' '), v -> this.sync(() -> this.prismGo(p, nm))));
+        }
+        b.add(this.btn("&6\u0414\u043e\u0434\u043e\u043c\u0443 (\u0442\u0432\u043e\u044f \u041f\u0440\u0438\u0437\u043c\u0430 \u041c\u0430\u043d\u0434\u0440\u0456\u0432\u043d\u0438\u043a\u0430)", v -> this.sync(() -> {
+            if (!this.prismHome(p)) {
+                p.sendMessage(this.text("&c\u0423 \u0442\u0435\u0431\u0435 \u0449\u0435 \u043d\u0435\u043c\u0430\u0454 \u043f\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u043e\u0457 \u041f\u0440\u0438\u0437\u043c\u0438 \u041c\u0430\u043d\u0434\u0440\u0456\u0432\u043d\u0438\u043a\u0430.\u0020"));
+            }
+        })));
+        this.showMenu(p, "&dПризми: куди вирушити?", this.questTp() == null ? "QuestTP не встановлено." : (names.isEmpty() ? "Поки немає жодної Призми Призначення, але можна повернутись додому." : "Обери Призму Призначення. Стій спокійно під час відліку."), List.of(), b, back);
+    }
+
     private void runChoice(Player p, Npc n, Node node, Choice c) {
         this.markChoiceUsed(p, c);
         String a;
@@ -735,6 +811,23 @@ TabExecutor {
                 } else {
                     this.openNode(p, n, node);
                 }
+            } else if (a.equals("prisms")) {
+                this.openPrisms(p, () -> this.openNode(p, n, node));
+            } else if (a.equals("prism:home")) {
+                if (!this.prismHome(p)) {
+                    p.sendMessage(this.text("&c\u0423 \u0442\u0435\u0431\u0435 \u0449\u0435 \u043d\u0435\u043c\u0430\u0454 \u043f\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u043e\u0457 \u041f\u0440\u0438\u0437\u043c\u0438 \u041c\u0430\u043d\u0434\u0440\u0456\u0432\u043d\u0438\u043a\u0430."));
+                }
+            } else if (a.startsWith("prism:")) {
+                this.prismGo(p, c.action.trim().substring(6).trim());
+            } else if (a.startsWith("cmd:")) {
+                String cmdLine = c.action.trim().substring(4).trim().replace("{player}", p.getName());
+                if (cmdLine.startsWith("/")) {
+                    cmdLine = cmdLine.substring(1);
+                }
+                if (!cmdLine.isEmpty()) {
+                    Bukkit.dispatchCommand((CommandSender)Bukkit.getConsoleSender(), cmdLine);
+                }
+                this.openNode(p, n, c.next);
             } else if (a.startsWith("give:")) {
                 String[] gp = a.substring(5).trim().split(":");
                 int amount = 1;
@@ -843,7 +936,7 @@ TabExecutor {
             Npc n = this.createNpc(QuestNPC.clean((String)v.apply("name"), "NPC"), QuestNPC.clean((String)v.apply("skin"), ""), loc, QuestNPC.clean((String)v.apply("mob"), ""));
             p.sendMessage(this.text("&aNPC #" + n.id + " \u0441\u0442\u0432\u043e\u0440\u0435\u043d\u043e. \u041f\u041a\u041c \u043f\u043e \u043d\u044c\u043e\u043c\u0443 \u0437 \u041c\u0456\u0437\u043a\u043e\u043f\u0440\u0430\u0432\u043e\u043c - \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u043d\u043d\u044f."));
         })), (ActionButton)this.btn("&c\u0421\u043a\u0430\u0441\u0443\u0432\u0430\u0442\u0438", null));
-        p.showDialog((DialogLike)this.dialog("&5\u0421\u0442\u0432\u043e\u0440\u0435\u043d\u043d\u044f NPC", List.of(this.para("NPC \u0437'\u044f\u0432\u0438\u0442\u044c\u0441\u044f \u043d\u0430 \u0432\u0438\u0431\u0440\u0430\u043d\u043e\u043c\u0443 \u043c\u0456\u0441\u0446\u0456. \u0421\u043a\u0456\u043d \u0431\u0435\u0440\u0435\u0442\u044c\u0441\u044f \u0437\u0430 \u043d\u0456\u043a\u043e\u043c \u0433\u0440\u0430\u0432\u0446\u044f (\u043f\u043e\u0442\u0440\u0456\u0431\u0435\u043d \u043e\u043d\u043b\u0430\u0439\u043d-\u0440\u0435\u0436\u0438\u043c \u0441\u0435\u0440\u0432\u0435\u0440\u0430).")), List.of(this.line("name", "Ім'я NPC (&-кольори, &#RRGGBB або <gradient:#f00:#00f>...)", "\u041d\u043e\u0432\u0438\u0439 NPC", 150), this.line("skin", "\u0421\u043a\u0456\u043d: \u043d\u0456\u043a \u0433\u0440\u0430\u0432\u0446\u044f", p.getName(), 16), this.line("mob", "Вигляд: тип моба (порожньо = людина зі скіном; напр. VILLAGER, COW, ALLAY)", "", 30)), (DialogType)type));
+        p.showDialog((DialogLike)this.dialog("&5\u0421\u0442\u0432\u043e\u0440\u0435\u043d\u043d\u044f NPC", List.of(this.para("NPC \u0437'\u044f\u0432\u0438\u0442\u044c\u0441\u044f \u043d\u0430 \u0432\u0438\u0431\u0440\u0430\u043d\u043e\u043c\u0443 \u043c\u0456\u0441\u0446\u0456. \u0421\u043a\u0456\u043d \u0431\u0435\u0440\u0435\u0442\u044c\u0441\u044f \u0437\u0430 \u043d\u0456\u043a\u043e\u043c \u0433\u0440\u0430\u0432\u0446\u044f (\u043f\u043e\u0442\u0440\u0456\u0431\u0435\u043d \u043e\u043d\u043b\u0430\u0439\u043d-\u0440\u0435\u0436\u0438\u043c \u0441\u0435\u0440\u0432\u0435\u0440\u0430).")), List.of(this.line("name", "Ім'я NPC (&-кольори, &#RRGGBB або <gradient:#f00:#00f>...)", "\u041d\u043e\u0432\u0438\u0439 NPC", 150), this.line("skin", "\u0421\u043a\u0456\u043d: \u043d\u0456\u043a \u0433\u0440\u0430\u0432\u0446\u044f", p.getName(), 16), this.line("mob", "Вигляд: тип моба (порожньо = людина зі скіном; напр. VILLAGER, COW, ALLAY, END_CRYSTAL)", "", 30)), (DialogType)type));
     }
 
     private void openSettings(Player p, Npc n) {
@@ -922,7 +1015,7 @@ TabExecutor {
         for (int i = 0; i < 5; ++i) {
             Choice c = i < old.size() ? (Choice)old.get(i) : null;
             inputs.add(this.line("label" + i, "\u0412\u0430\u0440\u0456\u0430\u043d\u0442 " + (i + 1) + ": \u0442\u0435\u043a\u0441\u0442 \u043a\u043d\u043e\u043f\u043a\u0438 (\u043f\u043e\u0440\u043e\u0436\u043d\u044c\u043e = \u043d\u0435\u043c\u0430)", c == null ? "" : c.label, 40));
-            inputs.add(this.line("act" + i, "   дія: trade / close / quest:id / turnin:id / give:предмет[:к-сть]", c == null ? "" : c.action, 60));
+            inputs.add(this.line("act" + i, "   дія: trade / close / quest:id / turnin:id / give:предмет[:к-сть] / cmd:команда {player} / prisms / prism:назва / prism:home", c == null ? "" : c.action, 60));
             inputs.add(this.line("cond" + i, "   \u0443\u043c\u043e\u0432\u0430: new:id, active:id, ready:id, done:id (!=навпаки), once = одноразова, cd:10m = кулдаун", c == null ? "" : c.cond, 80));
         }
         ArrayList<ActionButton> buttons = new ArrayList<ActionButton>();
@@ -2123,6 +2216,66 @@ TabExecutor {
                 this.openChatterList((Player) s);
                 return true;
             }
+            case "title": {
+                if (this.boards != null) {
+                    this.boards.titleCommand(s, a);
+                }
+                return true;
+            }
+            case "resetquests": {
+                if (a.length < 2) {
+                    s.sendMessage("Використання: /mizkoprav resetquests <нік> [id_квесту] | all confirm [id_квесту]");
+                    return true;
+                }
+                boolean everyone = a[1].equalsIgnoreCase("all");
+                String only = null;
+                if (everyone) {
+                    if (a.length < 3 || !a[2].equalsIgnoreCase("confirm")) {
+                        s.sendMessage(this.text("&cЦе скине квести ВСІХ гравців. Підтвердь: &f/mizkoprav resetquests all confirm [id_квесту]"));
+                        return true;
+                    }
+                    only = a.length > 3 ? a[3] : null;
+                } else {
+                    only = a.length > 2 ? a[2] : null;
+                }
+                List<UUID> targets = new ArrayList<UUID>();
+                if (everyone) {
+                    targets.addAll(this.progress.keySet());
+                } else {
+                    org.bukkit.OfflinePlayer op = Bukkit.getPlayerExact(a[1]);
+                    if (op == null) {
+                        op = Bukkit.getOfflinePlayerIfCached(a[1]);
+                    }
+                    if (op == null) {
+                        s.sendMessage(this.text("&cГравця '" + a[1] + "' не знайдено."));
+                        return true;
+                    }
+                    targets.add(op.getUniqueId());
+                }
+                int cleared = 0;
+                for (UUID u : targets) {
+                    Map<String, QState> m = this.progress.get(u);
+                    if (m == null) {
+                        continue;
+                    }
+                    if (only == null) {
+                        cleared += m.size();
+                        this.progress.remove(u);
+                        this.choiceUses.remove(u);
+                        this.linesDone.remove(u);
+                        this.tracked.remove(u);
+                    } else if (m.remove(only) != null) {
+                        cleared++;
+                        if (only.equals(this.tracked.get(u))) {
+                            this.tracked.remove(u);
+                        }
+                    }
+                }
+                this.progressDirty = true;
+                this.saveProgress();
+                s.sendMessage(this.text("&aСкинуто записів про квести: &f" + cleared + "&a (" + (everyone ? "усі гравці" : a[1]) + (only == null ? ", усі квести" : ", квест " + only) + ")."));
+                return true;
+            }
             case "resetphrases": {
                 Player rp = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : (s instanceof Player rpp ? rpp : null);
                 if (rp == null) {
@@ -2177,7 +2330,7 @@ TabExecutor {
                 if (this.creatures.command(s, a) || this.objects.command(s, a) || this.achievements.command(s, a)) {
                     return true;
                 }
-                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|npc <\u2116>|respawn <\u2116|all>|skins|skinclear [нік|all]|tp <\u2116>|bring <\u2116>|here|quests|editor|item|version|reload|enemies|spawners|spawn|hire|objects|ach]");
+                s.sendMessage("\u00a7e/mizkoprav [give|list|remove <\u2116>|npc <\u2116>|respawn <\u2116|all>|skins|skinclear [нік|all]|resetquests|title list/test/untest/reset|tp <\u2116>|bring <\u2116>|here|quests|editor|item|version|reload|enemies|spawners|spawn|hire|objects|ach]");
             }
         }
         return true;
@@ -4896,6 +5049,9 @@ TabExecutor {
         }
         try {
             EntityType t = EntityType.valueOf(raw.trim().toUpperCase(Locale.ROOT).replace(' ', '_'));
+            if (t == EntityType.END_CRYSTAL) {
+                return t.name();
+            }
             if (!t.isAlive() || !t.isSpawnable() || t == EntityType.PLAYER || t == EntityType.WITHER
                 || t == EntityType.ENDER_DRAGON || t.name().equals("MANNEQUIN")) {
                 return "";

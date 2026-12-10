@@ -63,7 +63,25 @@ final class Hub implements Listener {
             p.performCommand("mizkoprav reload");
             openService(p);
         })));
+        b.add(pl.btn("&cСкинути квести всім гравцям", v -> pl.sync(() -> openResetAll(p))));
         pl.showMenu(p, "&7Сервіс", "QuestNPC " + pl.getPluginMeta().getVersion(), List.of(), b, () -> open(p));
+    }
+
+    private void openResetAll(Player p) {
+        List<ActionButton> b = new ArrayList<>();
+        b.add(pl.btn("&cТАК, скинути квести ВСІМ", v -> pl.sync(() -> {
+            p.performCommand("mizkoprav resetquests all confirm");
+            openService(p);
+        })));
+        b.add(pl.btn("&6Скинути ще й титули (першого виконавця)", v -> pl.sync(() -> {
+            p.performCommand("mizkoprav resetquests all confirm");
+            p.performCommand("mizkoprav title reset all");
+            openService(p);
+        })));
+        pl.showMenu(p, "&cСкинути квести всім?",
+            "Усі квести стануть невиконаними для ВСІХ гравців (і тих, хто офлайн): активні скасуються, прогрес, кулдауни й одноразові фрази зітруться. "
+                + "Видані раніше нагороди не забираються. Скасувати це не можна. Перед цим зроби копію progress.yml.",
+            List.of(), b, () -> openService(p));
     }
 
     /** Збирає список знайдених проблем у даних. */

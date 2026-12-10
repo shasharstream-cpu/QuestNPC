@@ -258,6 +258,66 @@ final class Boards implements Listener {
         p.playSound(p.getLocation(), org.bukkit.Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 0.8f);
     }
 
+    /** Команда /mizkoprav title: list | test <квест> [нік] | untest <квест> [нік] | reset <квест|all>. */
+    void titleCommand(org.bukkit.command.CommandSender s, String[] a) {
+        String sub = a.length > 1 ? a[1].toLowerCase() : "list";
+        if (sub.equals("list")) {
+            int n = 0;
+            for (QuestNPC.Quest q : pl.quests.values()) {
+                if (!q.titled) {
+                    continue;
+                }
+                String[] t = titles.get(q.id);
+                s.sendMessage(pl.text("&e" + q.id + " &7- " + (t == null ? "вільний" : "перший: &f" + t[1])));
+                n++;
+            }
+            s.sendMessage(pl.text(n == 0 ? "&7Титулованих квестів немає." : "&7Тест: &f/mizkoprav title test <квест> [нік]&7, скидання: &f/mizkoprav title reset <квест|all>"));
+            return;
+        }
+        if (a.length < 3) {
+            s.sendMessage("Використання: /mizkoprav title list | test <квест> [нік] | untest <квест> [нік] | reset <квест|all>");
+            return;
+        }
+        if (sub.equals("reset")) {
+            int cleared = 0;
+            for (QuestNPC.Quest q : pl.quests.values()) {
+                if (!(a[2].equalsIgnoreCase("all") || q.id.equals(a[2])) || !titles.containsKey(q.id)) {
+                    continue;
+                }
+                String[] t = titles.remove(q.id);
+                runCommands(q.titleRevoke, t[1], t[0], q.name);
+                cleared++;
+            }
+            saveTitles();
+            s.sendMessage(pl.text("&aТитулів скинуто: &f" + cleared + "&a (привілеї зняті командами зняття). Наступний виконавець знову стане першим."));
+            return;
+        }
+        QuestNPC.Quest q = pl.quests.get(a[2]);
+        if (q == null) {
+            s.sendMessage(pl.text("&cКвесту '" + a[2] + "' не існує."));
+            return;
+        }
+        Player target = a.length > 3 ? Bukkit.getPlayerExact(a[3]) : (s instanceof Player sp ? sp : null);
+        if (target == null) {
+            s.sendMessage(pl.text("&cВкажи нік гравця онлайн."));
+            return;
+        }
+        List<String> cmds = sub.equals("untest") ? q.titleRevoke : q.titleCmds;
+        if (!sub.equals("test") && !sub.equals("untest")) {
+            s.sendMessage("Невідомо: " + sub);
+            return;
+        }
+        if (cmds.isEmpty()) {
+            s.sendMessage(pl.text("&eУ квесту немає команд " + (sub.equals("test") ? "при виконанні" : "зняття") + "."));
+            return;
+        }
+        for (String c : cmds) {
+            s.sendMessage(pl.text("&7> &f" + fill(c, target.getName(), target.getUniqueId().toString(), q.name)));
+        }
+        runCommands(cmds, target.getName(), target.getUniqueId().toString(), q.name);
+        s.sendMessage(pl.text("&aВиконано від консолі для &f" + target.getName() + "&a. Титул НЕ записано (тест). Дивись відповідь LuckPerms у консолі."));
+    }
+
     /** Рядок для вікна пропозиції квесту; null, якщо квест не титулований. */
     String titleLine(QuestNPC.Quest q) {
         if (!q.titled) {

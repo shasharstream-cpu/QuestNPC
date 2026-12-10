@@ -56,6 +56,8 @@ final class Places implements Listener {
         List<String> items = new ArrayList<>();
         int refill = 300;
         long last;
+        /** id квесту: скриню можуть відкрити лише гравці з цим активним квестом (порожньо = всі). */
+        String quest = "";
     }
 
     static final class Zone {
@@ -167,6 +169,7 @@ final class Places implements Listener {
                 lt.items = new ArrayList<>(s.getStringList("items"));
                 lt.refill = Math.max(10, s.getInt("refill", 300));
                 lt.last = s.getLong("last", 0L);
+                lt.quest = s.getString("quest", "");
                 loots.put(id, lt);
             }
         }
@@ -228,6 +231,7 @@ final class Places implements Listener {
             y.set(b + "items", l.items);
             y.set(b + "refill", l.refill);
             y.set(b + "last", l.last);
+            y.set(b + "quest", l.quest);
         }
         for (Zone z : zones.values()) {
             String b = "zones." + z.id + ".";
@@ -375,6 +379,43 @@ final class Places implements Listener {
         }
         p.openInventory(inv);
         p.sendMessage(pl.text("&7Поклади предмети, якими скриня наповнюється. Закрий вікно, щоб зберегти. Кожне оновлення скриня очищається й наповнюється заново."));
+    }
+
+    /** Скриня, прив'язана до квесту, не відкривається гравцям без цього активного квесту. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onLootOpen(org.bukkit.event.inventory.InventoryOpenEvent e) {
+        if (!(e.getPlayer() instanceof Player p) || e.getInventory().getHolder() instanceof LootWin) {
+            return;
+        }
+        Location at = e.getInventory().getLocation();
+        if (at == null || at.getWorld() == null) {
+            return;
+        }
+        List<Location> spots = new ArrayList<>();
+        spots.add(at);
+        if (e.getInventory().getHolder() instanceof org.bukkit.block.DoubleChest dc) {
+            if (dc.getLeftSide() instanceof org.bukkit.block.Chest lc) {
+                spots.add(lc.getLocation());
+            }
+            if (dc.getRightSide() instanceof org.bukkit.block.Chest rc) {
+                spots.add(rc.getLocation());
+            }
+        }
+        for (Loot l : loots.values()) {
+            if (l.quest.isEmpty() || l.loc.getWorld() != at.getWorld()) {
+                continue;
+            }
+            for (Location sp : spots) {
+                if (sp.getBlockX() == l.loc.getBlockX() && sp.getBlockY() == l.loc.getBlockY() && sp.getBlockZ() == l.loc.getBlockZ()) {
+                    if (p.getGameMode() == org.bukkit.GameMode.CREATIVE || pl.questActive(p, l.quest)) {
+                        return;
+                    }
+                    e.setCancelled(true);
+                    p.sendMessage(pl.text(pl.getConfig().getString("loot.locked-message", "&cСкриня зачинена. Щоб її відкрити, потрібно виконувати відповідне завдання.")));
+                    return;
+                }
+            }
+        }
     }
 
     @EventHandler
@@ -631,9 +672,13 @@ final class Places implements Listener {
         List<DialogInput> in = new ArrayList<>();
         in.add(pl.line("name", "Назва", l.name, 40));
         in.add(pl.line("refill", "Наповнювати кожні (секунди, мін. 10)", String.valueOf(l.refill), 7));
+        in.add(pl.line("quest", "Квест: id (відкривають лише з активним квестом; порожньо = усі)", l.quest, 60));
         List<ActionButton> b = new ArrayList<>();
         b.add(pl.btn("&aЗберегти", v -> pl.sync(() -> {
             applyLoot(l, v);
+            if (!l.quest.isEmpty() && !pl.hasQuest(l.quest)) {
+                p.sendMessage(pl.text("&eУвага: квесту '" + l.quest + "' не існує. Скопіюй id у редакторі квестів."));
+            }
             p.sendMessage(pl.text("&aЗбережено."));
             openLootEditor(p, l);
         })));
@@ -672,6 +717,10 @@ final class Places implements Listener {
     private void applyLoot(Loot l, java.util.function.Function<String, String> v) {
         l.name = QuestNPC.clean(v.apply("name"), l.name);
         l.refill = Math.max(10, intOf(v.apply("refill"), l.refill));
+        String qv = v.apply("quest");
+        if (qv != null) {
+            l.quest = QuestNPC.clean(qv, "").trim();
+        }
         save();
     }
 
