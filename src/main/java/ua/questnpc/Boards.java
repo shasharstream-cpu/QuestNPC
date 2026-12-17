@@ -614,4 +614,51 @@ final class Boards implements Listener {
         }
         pl.showMenu(p, "&6Квести дошки «" + b.name + "»", "Натисни квест, щоб додати чи прибрати його з дошки.", List.of(), btns, () -> openEdit(p, b));
     }
+
+    // ------------------------------------------------------------ API для аддонів
+
+    /** Нова дошка на блоці. Повертає її id. */
+    String apiCreate(String name, Location block, List<String> quests, int pick, String rotate) {
+        String base = "board";
+        int n = 1;
+        while (boards.containsKey(base + n)) {
+            n++;
+        }
+        Board b = new Board(base + n);
+        if (name != null && !name.isBlank()) {
+            b.name = name;
+        }
+        b.world = block.getWorld().getName();
+        b.x = block.getBlockX();
+        b.y = block.getBlockY();
+        b.z = block.getBlockZ();
+        b.quests = new ArrayList<>(quests == null ? List.of() : quests);
+        b.pick = Math.max(0, pick);
+        b.rotate = rotate == null ? "day" : rotate;
+        boards.put(b.id, b);
+        save();
+        return b.id;
+    }
+
+    boolean apiSetQuests(String id, List<String> quests) {
+        Board b = boards.get(id);
+        if (b == null) {
+            return false;
+        }
+        b.quests = new ArrayList<>(quests == null ? List.of() : quests);
+        save();
+        return true;
+    }
+
+    boolean apiRemove(String id) {
+        if (boards.remove(id) == null) {
+            return false;
+        }
+        save();
+        return true;
+    }
+
+    java.util.Set<String> apiIds() {
+        return java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(boards.keySet()));
+    }
 }

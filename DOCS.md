@@ -657,6 +657,30 @@ conversations:
 | **Unlimited Name Tags** | Змінює нікнейми гравців, на NPC не впливає. Інтеграція не потрібна. |
 | **Команди нагород** | Будь-який плагін економіки чи видачі предметів підключається командою від консолі в полі «Нагорода: команди». |
 
+### 15.1. API для аддонів (з 0.20.0)
+
+Інші плагіни можуть керувати QuestNPC з коду. У `plugin.yml` аддона: `depend: [QuestNPC]`.
+
+```java
+QuestNpcApi api = Bukkit.getServicesManager().load(QuestNpcApi.class);
+int id = api.createNpc("&6Староста Остап", "Notch", loc, "");
+YamlConfiguration q = new YamlConfiguration();
+q.set("name", "Дрова для коваля");
+q.set("stages", List.of(Map.of("type", "deliver", "material", "OAK_LOG", "amount", 32)));
+q.set("rewards.xp", 50);
+api.putQuest("v_verbivka_wood", q);
+```
+
+| Що | Методи |
+|---|---|
+| NPC | `createNpc`, `removeNpc`, `npcIds`, `npcIdOf`, `npcLocation`, `setDialog` (JSON як поле `tree` у `npcs.yml`), `setLife` (секція як у `npclife.yml`) |
+| Квести | `putQuest` (секція як один квест у `quests.yml`), `removeQuest`, `hasQuest`, `questIds`, `putLine`, `removeLine`, `questStatus` |
+| Місця | `createBoard`, `setBoardQuests`, `removeBoard`, `createZone`, `removeZone` |
+| Репутація | `addReputation` |
+| Події | `QuestAcceptEvent`, `QuestCompleteEvent`, `NpcInteractEvent` (скасовується) |
+
+Усе створене через API зберігається у звичайних файлах і редагується Мізкоправом. Викликати лише з основного потоку.
+
 ---
 
 ## 16. Приклади (рецепти)

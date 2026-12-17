@@ -185,7 +185,7 @@ TabExecutor {
     private final Map<UUID, Map<String, QState>> progress = new HashMap<UUID, Map<String, QState>>();
     private boolean progressDirty = false;
     private boolean uidGenerated = false;
-    private final Map<String, Line> lines = new LinkedHashMap<>();
+    final Map<String, Line> lines = new LinkedHashMap<>();
     private final Map<UUID, java.util.Set<String>> linesDone = new HashMap<>();
     private final Map<UUID, Map<String, Long>> choiceUses = new HashMap<>();
     private final Map<UUID, String> tracked = new HashMap<>();
@@ -247,6 +247,7 @@ TabExecutor {
         this.life.start();
         this.boards = new Boards(this);
         this.boards.start();
+        this.getServer().getServicesManager().register(ua.questnpc.api.QuestNpcApi.class, new ApiImpl(this), (Plugin)this, org.bukkit.plugin.ServicePriority.Normal);
         this.getServer().getScheduler().runTaskTimer((Plugin)this, () -> {
             if (this.npcsDirty) {
                 this.npcsDirty = false;
@@ -471,7 +472,7 @@ TabExecutor {
         this.openCreate(p, loc);
     }
 
-    private Integer npcIdOf(Entity entity) {
+    Integer npcIdOf(Entity entity) {
         if (!(entity instanceof org.bukkit.entity.LivingEntity)) {
             return null;
         }
@@ -511,7 +512,7 @@ TabExecutor {
         return n.loc.getWorld().getEntity(n.entity);
     }
 
-    private Npc createNpc(String name, String skin, Location loc, String mob) {
+    Npc createNpc(String name, String skin, Location loc, String mob) {
         Npc n = new Npc(this.nextId++);
         n.name = name;
         n.skin = skin;
@@ -647,7 +648,7 @@ TabExecutor {
         });
     }
 
-    private void removeNpc(Npc n) {
+    void removeNpc(Npc n) {
         if (this.life != null) {
             this.life.forget(n.id);
         }
@@ -695,6 +696,11 @@ TabExecutor {
                 this.openSettings(p, n);
             }
         } else {
+            ua.questnpc.api.NpcInteractEvent ev = new ua.questnpc.api.NpcInteractEvent(p, n.id);
+            Bukkit.getPluginManager().callEvent(ev);
+            if (ev.isCancelled()) {
+                return;
+            }
             String reply = this.questsOnTalk(p, n.id);
             if (reply != null) {
                 this.openReply(p, n, reply);
@@ -1164,7 +1170,7 @@ TabExecutor {
         p.openMerchant(merchant, true);
     }
 
-    private QState stateOf(Player p, String qid) {
+    QState stateOf(Player p, String qid) {
         Map<String, QState> m = this.progress.get(p.getUniqueId());
         return m == null ? null : m.get(qid);
     }
@@ -1200,6 +1206,7 @@ TabExecutor {
             this.boards.started(qid);
         }
         this.saveProgress();
+        Bukkit.getPluginManager().callEvent(new ua.questnpc.api.QuestAcceptEvent(p, qid));
         p.sendMessage(this.text("&6\u041a\u0432\u0435\u0441\u0442 \u0432\u0437\u044f\u0442\u043e: &f" + q.name));
         if (!q.stages.isEmpty()) {
             p.sendMessage(this.text("&6\u0415\u0442\u0430\u043f 1: &f" + q.stages.get((int)0).text));
@@ -1261,6 +1268,7 @@ TabExecutor {
         st.status = "DONE";
         st.doneAt = System.currentTimeMillis();
         this.saveProgress();
+        Bukkit.getPluginManager().callEvent(new ua.questnpc.api.QuestCompleteEvent(p, q.id));
         p.sendMessage(this.text("&a&l\u041a\u0432\u0435\u0441\u0442 \u0432\u0438\u043a\u043e\u043d\u0430\u043d\u043e: &f" + q.name));
         p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
         this.notifyTitle(p, "&a&lКвест виконано!", "&f" + q.name);
@@ -1470,7 +1478,7 @@ TabExecutor {
         return ItemStack.deserializeBytes((byte[])Base64.getDecoder().decode(s));
     }
 
-    private void save() {
+    void save() {
         YamlConfiguration y = new YamlConfiguration();
         y.set("next-id", (Object)this.nextId);
         for (Npc n : this.npcs.values()) {
@@ -1584,7 +1592,7 @@ TabExecutor {
         return o;
     }
 
-    private Node nodeFromJson(JsonObject o, Node parent, String fromLabel, int depth) {
+    Node nodeFromJson(JsonObject o, Node parent, String fromLabel, int depth) {
         Node node = new Node(o.has("text") ? o.get("text").getAsString() : "...", parent, fromLabel);
         if (o.has("uid")) {
             node.uid = o.get("uid").getAsString();
@@ -1673,189 +1681,8 @@ TabExecutor {
                 this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 \"" + rawId + "\": id \u043c\u0430\u0454 \u0441\u043a\u043b\u0430\u0434\u0430\u0442\u0438\u0441\u044c \u0437 a-z, 0-9, _ \u0442\u0430 -. \u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043e.");
                 continue;
             }
-            Quest q = new Quest();
-            q.id = id;
-            q.name = s.getString("name", id);
-            q.description = s.getString("description", "");
-            q.repeatable = s.getBoolean("repeatable", false);
-            q.turnIn = s.getBoolean("turn-in", false);
-            q.cooldown = Math.max(0L, s.getLong("cooldown", 0L));
-            for (String r : s.getStringList("requires")) {
-                q.requires.add(r.toLowerCase(Locale.ROOT));
-            }
-            for (String r : s.getStringList("excludes")) {
-                q.excludes.add(r.toLowerCase(Locale.ROOT));
-            }
-            q.minLevel = Math.max(0, s.getInt("min-level", 0));
-            q.timeOfDay = s.getString("time-of-day", "");
-            q.reqFaction = s.getString("req-faction", "");
-            q.reqRep = s.getInt("req-rep", 0);
-            q.repFaction = s.getString("rep-faction", "");
-            q.repGain = s.getInt("rep-gain", 0);
-            q.giver = s.getInt("giver", -1);
-            q.dailyReset = Math.max(-1, QuestNPC.parseHhmm(s.getString("daily-reset", "")));
-            q.weekDay = Math.max(0, Math.min(7, s.getInt("week-day", 0)));
-            q.titled = s.getBoolean("titled", false);
-            q.titleCmds = new ArrayList<String>(s.getStringList("title-commands"));
-            q.titleRevoke = new ArrayList<String>(s.getStringList("title-revoke"));
-            q.timeLimit = Math.max(0L, s.getLong("time-limit", 0L));
-            q.acceptReply = s.getString("accept-reply", "");
-            q.declineReply = s.getString("decline-reply", "");
-            q.xp = s.getInt("rewards.xp", 0);
-            q.items = s.getStringList("rewards.items");
-            q.stacks = new ArrayList<>(s.getStringList("rewards.stacks"));
-            q.commands = s.getStringList("rewards.commands");
-            boolean valid = true;
-            int index = 0;
-            for (Map m : s.getMapList("stages")) {
-                ++index;
-                Stage sg = new Stage();
-                sg.type = QuestNPC.ms(m, "type", "").toLowerCase(Locale.ROOT);
-                sg.text = QuestNPC.ms(m, "text", "");
-                sg.text = QuestNPC.playerText(sg.type, sg.text);
-                sg.reply = QuestNPC.ms(m, "reply", "");
-                sg.replyFail = QuestNPC.ms(m, "reply-fail", "");
-                sg.chat = QuestNPC.ms(m, "chat", "");
-                sg.chatNpc = (int)QuestNPC.md(m, "chat-npc", -1.0);
-                switch (sg.type) {
-                    case "reach": {
-                        sg.world = QuestNPC.ms(m, "world", "world");
-                        sg.x = QuestNPC.md(m, "x", 0.0);
-                        sg.y = QuestNPC.md(m, "y", 64.0);
-                        sg.z = QuestNPC.md(m, "z", 0.0);
-                        sg.radius = QuestNPC.md(m, "radius", 5.0);
-                        sg.height = QuestNPC.md(m, "height", -1.0);
-                        break;
-                    }
-                    case "kill": {
-                        try {
-                            sg.entity = EntityType.valueOf((String)QuestNPC.ms(m, "entity", "").toUpperCase(Locale.ROOT));
-                        }
-                        catch (IllegalArgumentException ex) {
-                            this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + ", \u0435\u0442\u0430\u043f " + index + ": \u043d\u0435\u0432\u0456\u0434\u043e\u043c\u0438\u0439 entity.");
-                            valid = false;
-                        }
-                        sg.amount = (int)QuestNPC.md(m, "amount", 1.0);
-                        break;
-                    }
-                    case "deliver": {
-                        sg.material = Material.matchMaterial((String)QuestNPC.ms(m, "material", ""));
-                        if (sg.material == null) {
-                            this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + ", \u0435\u0442\u0430\u043f " + index + ": \u043d\u0435\u0432\u0456\u0434\u043e\u043c\u0438\u0439 material.");
-                            valid = false;
-                        }
-                        sg.amount = (int)QuestNPC.md(m, "amount", 1.0);
-                        sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
-                        break;
-                    }
-                    case "killc":
-                    case "inspect":
-                    case "break":
-                    case "harvest":
-                    case "honey":
-                    case "breed":
-                    case "craft":
-                    case "fish":
-                    case "smelt":
-                    case "eat":
-                    case "enchant":
-                    case "tame":
-                    case "shear":
-                    case "trade": {
-                        sg.targets = QuestNPC.ms(m, "targets", "");
-                        sg.amount = Math.max(1, (int)QuestNPC.md(m, "amount", 1.0));
-                        Object zoneVal = m.get("zone");
-                        sg.zone = zoneVal instanceof Boolean zb && zb;
-                        if (sg.zone) {
-                            sg.world = QuestNPC.ms(m, "world", "world");
-                            sg.x = QuestNPC.md(m, "x", 0.0);
-                            sg.y = QuestNPC.md(m, "y", 64.0);
-                            sg.z = QuestNPC.md(m, "z", 0.0);
-                            sg.radius = QuestNPC.md(m, "radius", 5.0);
-                            sg.height = QuestNPC.md(m, "height", -1.0);
-                        }
-                        break;
-                    }
-                    case "mob": {
-                        sg.world = QuestNPC.ms(m, "world", "world");
-                        sg.x = QuestNPC.md(m, "x", 0.0);
-                        sg.y = QuestNPC.md(m, "y", 64.0);
-                        sg.z = QuestNPC.md(m, "z", 0.0);
-                        sg.radius = QuestNPC.md(m, "radius", 5.0);
-                        sg.height = QuestNPC.md(m, "height", -1.0);
-                        sg.mobName = QuestNPC.ms(m, "mob-name", "");
-                        String metype = QuestNPC.ms(m, "entity", "");
-                        if (!metype.isEmpty()) {
-                            try {
-                                sg.entity = EntityType.valueOf(metype.toUpperCase(Locale.ROOT));
-                            } catch (IllegalArgumentException ex3) {
-                                this.getLogger().warning("Квест " + id + ", етап " + index + ": невідомий тип моба " + metype);
-                            }
-                        }
-                        if (sg.mobName.isBlank()) {
-                            this.getLogger().warning("Квест " + id + ", етап " + index + ": не вказано mob-name.");
-                            valid = false;
-                        }
-                        break;
-                    }
-                    case "pool": {
-                        sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
-                        Object poolObj = m.get("pool");
-                        if (poolObj instanceof List<?> poolRaw) {
-                            for (Object po : poolRaw) {
-                                if (!(po instanceof Map<?, ?> pm)) {
-                                    continue;
-                                }
-                                PoolItem pit = new PoolItem();
-                                pit.exact = Boolean.TRUE.equals(pm.get("exact"));
-                                pit.amount = pm.get("amount") instanceof Number an ? Math.max(1L, an.longValue()) : 1L;
-                                if (pit.exact) {
-                                    pit.stack = String.valueOf(pm.get("stack"));
-                                    try {
-                                        pit.material = this.decode(pit.stack).getType();
-                                    } catch (RuntimeException exd) {
-                                        this.getLogger().warning("Квест " + id + ", етап " + index + ": пошкоджений предмет у наборі.");
-                                        continue;
-                                    }
-                                } else {
-                                    pit.material = Material.matchMaterial(String.valueOf(pm.get("material")));
-                                    if (pit.material == null) {
-                                        this.getLogger().warning("Квест " + id + ", етап " + index + ": невідомий матеріал у наборі: " + pm.get("material"));
-                                        continue;
-                                    }
-                                }
-                                sg.pool.add(pit);
-                            }
-                        }
-                        break;
-                    }
-                    case "item": {
-                        sg.stack = QuestNPC.ms(m, "stack", "");
-                        sg.amount = (int)QuestNPC.md(m, "amount", 1.0);
-                        sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
-                        try {
-                            this.decode(sg.stack);
-                        } catch (RuntimeException ex2) {
-                            this.getLogger().warning("Квест " + id + ", етап " + index + ": пошкоджений предмет (stack).");
-                            valid = false;
-                        }
-                        break;
-                    }
-                    case "talk": {
-                        sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
-                        break;
-                    }
-                    default: {
-                        this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + ", \u0435\u0442\u0430\u043f " + index + ": \u043d\u0435\u0432\u0456\u0434\u043e\u043c\u0438\u0439 type \"" + sg.type + "\".");
-                        valid = false;
-                    }
-                }
-                q.stages.add(sg);
-            }
-            if (!valid || q.stages.isEmpty()) {
-                this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + " \u043f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043e \u0447\u0435\u0440\u0435\u0437 \u043f\u043e\u043c\u0438\u043b\u043a\u0438 \u0432 \u0435\u0442\u0430\u043f\u0430\u0445.");
-                continue;
-            }
+            Quest q = this.parseQuest(id, s);
+            if (q == null) continue;
             this.quests.put(id, q);
         }
         ConfigurationSection ls = y.getConfigurationSection("lines");
@@ -1879,6 +1706,194 @@ TabExecutor {
             }
         }
         this.getLogger().info("\u0417\u0430\u0432\u0430\u043d\u0442\u0430\u0436\u0435\u043d\u043e \u043a\u0432\u0435\u0441\u0442\u0456\u0432: " + this.quests.size());
+    }
+
+    /** Розбирає один квест у форматі quests.yml. null, якщо в етапах є помилки. */
+    Quest parseQuest(String id, ConfigurationSection s) {
+        Quest q = new Quest();
+        q.id = id;
+        q.name = s.getString("name", id);
+        q.description = s.getString("description", "");
+        q.repeatable = s.getBoolean("repeatable", false);
+        q.turnIn = s.getBoolean("turn-in", false);
+        q.cooldown = Math.max(0L, s.getLong("cooldown", 0L));
+        for (String r : s.getStringList("requires")) {
+            q.requires.add(r.toLowerCase(Locale.ROOT));
+        }
+        for (String r : s.getStringList("excludes")) {
+            q.excludes.add(r.toLowerCase(Locale.ROOT));
+        }
+        q.minLevel = Math.max(0, s.getInt("min-level", 0));
+        q.timeOfDay = s.getString("time-of-day", "");
+        q.reqFaction = s.getString("req-faction", "");
+        q.reqRep = s.getInt("req-rep", 0);
+        q.repFaction = s.getString("rep-faction", "");
+        q.repGain = s.getInt("rep-gain", 0);
+        q.giver = s.getInt("giver", -1);
+        q.dailyReset = Math.max(-1, QuestNPC.parseHhmm(s.getString("daily-reset", "")));
+        q.weekDay = Math.max(0, Math.min(7, s.getInt("week-day", 0)));
+        q.titled = s.getBoolean("titled", false);
+        q.titleCmds = new ArrayList<String>(s.getStringList("title-commands"));
+        q.titleRevoke = new ArrayList<String>(s.getStringList("title-revoke"));
+        q.timeLimit = Math.max(0L, s.getLong("time-limit", 0L));
+        q.acceptReply = s.getString("accept-reply", "");
+        q.declineReply = s.getString("decline-reply", "");
+        q.xp = s.getInt("rewards.xp", 0);
+        q.items = s.getStringList("rewards.items");
+        q.stacks = new ArrayList<>(s.getStringList("rewards.stacks"));
+        q.commands = s.getStringList("rewards.commands");
+        boolean valid = true;
+        int index = 0;
+        for (Map m : s.getMapList("stages")) {
+            ++index;
+            Stage sg = new Stage();
+            sg.type = QuestNPC.ms(m, "type", "").toLowerCase(Locale.ROOT);
+            sg.text = QuestNPC.ms(m, "text", "");
+            sg.text = QuestNPC.playerText(sg.type, sg.text);
+            sg.reply = QuestNPC.ms(m, "reply", "");
+            sg.replyFail = QuestNPC.ms(m, "reply-fail", "");
+            sg.chat = QuestNPC.ms(m, "chat", "");
+            sg.chatNpc = (int)QuestNPC.md(m, "chat-npc", -1.0);
+            switch (sg.type) {
+                case "reach": {
+                    sg.world = QuestNPC.ms(m, "world", "world");
+                    sg.x = QuestNPC.md(m, "x", 0.0);
+                    sg.y = QuestNPC.md(m, "y", 64.0);
+                    sg.z = QuestNPC.md(m, "z", 0.0);
+                    sg.radius = QuestNPC.md(m, "radius", 5.0);
+                    sg.height = QuestNPC.md(m, "height", -1.0);
+                    break;
+                }
+                case "kill": {
+                    try {
+                        sg.entity = EntityType.valueOf((String)QuestNPC.ms(m, "entity", "").toUpperCase(Locale.ROOT));
+                    }
+                    catch (IllegalArgumentException ex) {
+                        this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + ", \u0435\u0442\u0430\u043f " + index + ": \u043d\u0435\u0432\u0456\u0434\u043e\u043c\u0438\u0439 entity.");
+                        valid = false;
+                    }
+                    sg.amount = (int)QuestNPC.md(m, "amount", 1.0);
+                    break;
+                }
+                case "deliver": {
+                    sg.material = Material.matchMaterial((String)QuestNPC.ms(m, "material", ""));
+                    if (sg.material == null) {
+                        this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + ", \u0435\u0442\u0430\u043f " + index + ": \u043d\u0435\u0432\u0456\u0434\u043e\u043c\u0438\u0439 material.");
+                        valid = false;
+                    }
+                    sg.amount = (int)QuestNPC.md(m, "amount", 1.0);
+                    sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
+                    break;
+                }
+                case "killc":
+                case "inspect":
+                case "break":
+                case "harvest":
+                case "honey":
+                case "breed":
+                case "craft":
+                case "fish":
+                case "smelt":
+                case "eat":
+                case "enchant":
+                case "tame":
+                case "shear":
+                case "trade": {
+                    sg.targets = QuestNPC.ms(m, "targets", "");
+                    sg.amount = Math.max(1, (int)QuestNPC.md(m, "amount", 1.0));
+                    Object zoneVal = m.get("zone");
+                    sg.zone = zoneVal instanceof Boolean zb && zb;
+                    if (sg.zone) {
+                        sg.world = QuestNPC.ms(m, "world", "world");
+                        sg.x = QuestNPC.md(m, "x", 0.0);
+                        sg.y = QuestNPC.md(m, "y", 64.0);
+                        sg.z = QuestNPC.md(m, "z", 0.0);
+                        sg.radius = QuestNPC.md(m, "radius", 5.0);
+                        sg.height = QuestNPC.md(m, "height", -1.0);
+                    }
+                    break;
+                }
+                case "mob": {
+                    sg.world = QuestNPC.ms(m, "world", "world");
+                    sg.x = QuestNPC.md(m, "x", 0.0);
+                    sg.y = QuestNPC.md(m, "y", 64.0);
+                    sg.z = QuestNPC.md(m, "z", 0.0);
+                    sg.radius = QuestNPC.md(m, "radius", 5.0);
+                    sg.height = QuestNPC.md(m, "height", -1.0);
+                    sg.mobName = QuestNPC.ms(m, "mob-name", "");
+                    String metype = QuestNPC.ms(m, "entity", "");
+                    if (!metype.isEmpty()) {
+                        try {
+                            sg.entity = EntityType.valueOf(metype.toUpperCase(Locale.ROOT));
+                        } catch (IllegalArgumentException ex3) {
+                            this.getLogger().warning("Квест " + id + ", етап " + index + ": невідомий тип моба " + metype);
+                        }
+                    }
+                    if (sg.mobName.isBlank()) {
+                        this.getLogger().warning("Квест " + id + ", етап " + index + ": не вказано mob-name.");
+                        valid = false;
+                    }
+                    break;
+                }
+                case "pool": {
+                    sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
+                    Object poolObj = m.get("pool");
+                    if (poolObj instanceof List<?> poolRaw) {
+                        for (Object po : poolRaw) {
+                            if (!(po instanceof Map<?, ?> pm)) {
+                                continue;
+                            }
+                            PoolItem pit = new PoolItem();
+                            pit.exact = Boolean.TRUE.equals(pm.get("exact"));
+                            pit.amount = pm.get("amount") instanceof Number an ? Math.max(1L, an.longValue()) : 1L;
+                            if (pit.exact) {
+                                pit.stack = String.valueOf(pm.get("stack"));
+                                try {
+                                    pit.material = this.decode(pit.stack).getType();
+                                } catch (RuntimeException exd) {
+                                    this.getLogger().warning("Квест " + id + ", етап " + index + ": пошкоджений предмет у наборі.");
+                                    continue;
+                                }
+                            } else {
+                                pit.material = Material.matchMaterial(String.valueOf(pm.get("material")));
+                                if (pit.material == null) {
+                                    this.getLogger().warning("Квест " + id + ", етап " + index + ": невідомий матеріал у наборі: " + pm.get("material"));
+                                    continue;
+                                }
+                            }
+                            sg.pool.add(pit);
+                        }
+                    }
+                    break;
+                }
+                case "item": {
+                    sg.stack = QuestNPC.ms(m, "stack", "");
+                    sg.amount = (int)QuestNPC.md(m, "amount", 1.0);
+                    sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
+                    try {
+                        this.decode(sg.stack);
+                    } catch (RuntimeException ex2) {
+                        this.getLogger().warning("Квест " + id + ", етап " + index + ": пошкоджений предмет (stack).");
+                        valid = false;
+                    }
+                    break;
+                }
+                case "talk": {
+                    sg.npc = (int)QuestNPC.md(m, "npc", -1.0);
+                    break;
+                }
+                default: {
+                    this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + ", \u0435\u0442\u0430\u043f " + index + ": \u043d\u0435\u0432\u0456\u0434\u043e\u043c\u0438\u0439 type \"" + sg.type + "\".");
+                    valid = false;
+                }
+            }
+            q.stages.add(sg);
+        }
+        if (!valid || q.stages.isEmpty()) {
+            this.getLogger().warning("\u041a\u0432\u0435\u0441\u0442 " + id + " \u043f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043e \u0447\u0435\u0440\u0435\u0437 \u043f\u043e\u043c\u0438\u043b\u043a\u0438 \u0432 \u0435\u0442\u0430\u043f\u0430\u0445.");
+            return null;
+        }
+        return q;
     }
 
     private void loadProgress() {
@@ -2361,7 +2376,7 @@ TabExecutor {
         "# Умови кнопок: new:<id>, active:<id>, ready:<id>, done:<id>; перед умовою можна ставити !",
         "", "");
 
-    private void saveQuests() {
+    void saveQuests() {
         YamlConfiguration y = new YamlConfiguration();
         for (Quest q : this.quests.values()) {
             String b = "quests." + q.id + ".";
