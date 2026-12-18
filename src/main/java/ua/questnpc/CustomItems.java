@@ -83,6 +83,9 @@ final class CustomItems implements Listener {
         List<String> perks = new ArrayList<>();
         List<String> bonus = new ArrayList<>();
         boolean noEnchant;
+        /** v0.21.0: заряджена зброя: скільки шкоди треба завдати (0 = звичайна зброя) і унікальний удар «тип:шкода». */
+        int charge;
+        String strike = "shockwave:8";
     }
 
     static final class ArmorSet {
@@ -345,6 +348,8 @@ final class CustomItems implements Listener {
                 it.perks = new ArrayList<>(s.getStringList("perks"));
                 it.bonus = new ArrayList<>(s.getStringList("bonus"));
                 it.noEnchant = s.getBoolean("no-enchant", false);
+                it.charge = Math.max(0, s.getInt("charge", 0));
+                it.strike = s.getString("strike", "shockwave:8");
                 items.put(id, it);
             }
         }
@@ -418,6 +423,8 @@ final class CustomItems implements Listener {
             y.set(b + "perks", it.perks);
             y.set(b + "bonus", it.bonus);
             y.set(b + "no-enchant", it.noEnchant);
+            y.set(b + "charge", it.charge);
+            y.set(b + "strike", it.strike);
         }
         for (ArmorSet a : sets.values()) {
             String b = "sets." + a.id + ".";
@@ -460,6 +467,12 @@ final class CustomItems implements Listener {
         if (id.equals(BAG_ID)) {
             return makeBag();
         }
+        if (pl.glyphs != null && (id.startsWith("glyph_") || id.equals(Glyphs.TABLE_ID))) {
+            ItemStack g = pl.glyphs.make(id);
+            if (g != null) {
+                return g;
+            }
+        }
         if (id.equals(NpcLife.STICK_ID) && pl.life != null) {
             return pl.life.makeStick();
         }
@@ -488,6 +501,10 @@ final class CustomItems implements Listener {
         List<Component> lore = new ArrayList<>();
         for (String l : d.lore) {
             lore.add(pl.text(l));
+        }
+        if (d.charge > 0) {
+            lore.add(pl.text("&e⚡ Заряджена зброя: &7завдай " + d.charge + " шкоди, і відкриється"));
+            lore.add(pl.text("&7удар &6" + Glyphs.strikeName(d.strike) + "&7. Бий у стрибку."));
         }
         if (!lore.isEmpty()) {
             meta.lore(lore);
@@ -571,6 +588,9 @@ final class CustomItems implements Listener {
         List<String> out = new ArrayList<>(items.keySet());
         out.add(BAG_ID);
         out.add(NpcLife.STICK_ID);
+        if (pl.glyphs != null) {
+            out.addAll(pl.glyphs.ids());
+        }
         for (ArmorSet s : sets.values()) {
             for (String k : SLOT_KEYS) {
                 out.add(s.id + "_" + k);
@@ -654,7 +674,7 @@ final class CustomItems implements Listener {
         }
     }
 
-    private Item itemOf(ItemStack hand) {
+    Item itemOf(ItemStack hand) {
         if (hand == null || !hand.hasItemMeta()) {
             return null;
         }
@@ -825,9 +845,16 @@ final class CustomItems implements Listener {
             p.sendMessage(pl.text("&cБонус шкоди " + bb));
             return false;
         }
+        String strike = QuestNPC.clean(v.apply("istrike"), "shockwave:8").toLowerCase(Locale.ROOT);
+        if (!Glyphs.validStrike(strike)) {
+            p.sendMessage(pl.text("&cУдар має вигляд тип:шкода. Типи: " + String.join(", ", Glyphs.STRIKES.keySet()) + ". Напр. fire:8."));
+            return false;
+        }
         it.perks = iperks;
         it.bonus = ibonus;
         it.holdEffects = eff;
+        it.charge = Math.max(0, intOf(QuestNPC.clean(v.apply("icharge"), "0"), 0));
+        it.strike = strike;
         return true;
     }
 
@@ -841,6 +868,8 @@ final class CustomItems implements Listener {
         in.add(pl.block("ieff", "Ефекти, поки предмет у руці (ЕФЕКТ:рівень, по рядку)", String.join("\n", it.holdEffects), 200));
         in.add(pl.block("ibonus", "Бонус шкоди по цілях, по рядку: ЦІЛЬ|число (UNDEAD|3 = +3 проти нежиті). Цілі: " + TARGET_HELP, String.join("\n", it.bonus), 400));
         in.add(pl.block("iperks", "Здібності, поки предмет у руці: ТРИГЕР|дія|шанс%|перезарядка_с (див. бібліотеку)", String.join("\n", it.perks), 800));
+        in.add(pl.line("icharge", "Заряджена зброя: скільки шкоди треба завдати для заряду (0 = вимкнено)", String.valueOf(it.charge), 6));
+        in.add(pl.line("istrike", "Унікальний удар тип:шкода. Типи: " + String.join(", ", Glyphs.STRIKES.keySet()), it.strike, 40));
         List<ActionButton> b = new ArrayList<>();
         b.add(pl.btn("&aЗберегти", v -> pl.sync(() -> {
             if (applyItem(p, it, v)) {

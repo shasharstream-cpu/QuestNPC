@@ -1907,6 +1907,18 @@ final class Creatures implements Listener {
         return best;
     }
 
+    /** v0.21.0: ворог для вибухів гліфів і ударів зарядженої зброї: ванільні монстри й наші вороги без власника, не союзники. */
+    boolean isFoe(Entity e) {
+        if (!(e instanceof LivingEntity le) || e instanceof Player || e instanceof org.bukkit.entity.ArmorStand || le.isInvulnerable() || le.isDead()) {
+            return false;
+        }
+        String d = defIdOf(e);
+        if (d != null) {
+            return ownerOf(e) == null && !isAllyDef(d);
+        }
+        return e instanceof Enemy;
+    }
+
     private boolean isAllyDef(String id) {
         Def d = defs.get(id);
         return d != null && d.ally;

@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "questnpc:block/glyph_table"
+    }
+  }
+}

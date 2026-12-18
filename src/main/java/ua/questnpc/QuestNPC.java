@@ -165,6 +165,7 @@ TabExecutor {
     private static final int MAX_TRADES = 18;
     Creatures creatures;
     CustomItems customItems;
+    Glyphs glyphs;
     Hub hub;
     QuestObjects objects;
     Achievements achievements;
@@ -240,6 +241,8 @@ TabExecutor {
         }
         this.customItems = new CustomItems(this);
         this.customItems.start();
+        this.glyphs = new Glyphs(this);
+        this.glyphs.start();
         this.hub = new Hub(this);
         this.hub.start();
         this.loadSkinCache();
@@ -298,6 +301,9 @@ TabExecutor {
             if (this.places != null) {
                 this.places.stop();
             }
+        }
+        if (this.glyphs != null) {
+            this.glyphs.stop();
         }
         if (this.customItems != null) {
             this.customItems.stop();
