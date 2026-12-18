@@ -174,6 +174,7 @@ TabExecutor {
     private boolean npcsDirty;
     Places places;
     Party party;
+    Menhir menhir;
     private boolean partySync;
     private NamespacedKey wandKey;
     private NamespacedKey npcKey;
@@ -237,6 +238,8 @@ TabExecutor {
         this.places = new Places(this);
         this.places.start();
         this.party = new Party(this);
+        this.menhir = new Menhir(this);
+        this.menhir.start();
         PluginCommand pcmd = this.getCommand("party");
         if (pcmd != null) {
             pcmd.setExecutor((CommandExecutor)this);
@@ -305,6 +308,9 @@ TabExecutor {
             }
             if (this.places != null) {
                 this.places.stop();
+            }
+            if (this.menhir != null) {
+                this.menhir.stop();
             }
         }
         if (this.customItems != null) {
@@ -2193,6 +2199,9 @@ TabExecutor {
             }
             case "npcsay": {
                 return this.npcSay(s, a);
+            }
+            case "menhir": {
+                return this.menhir.admin(s, a);
             }
             case "give": {
                 final Player target = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : (s instanceof Player pl ? pl : null);
@@ -7326,11 +7335,14 @@ TabExecutor {
         if (a.length >= 2 && a[0].equalsIgnoreCase("party")) {
             return this.party.adminTab(a);
         }
+        if (a.length >= 2 && a[0].equalsIgnoreCase("menhir")) {
+            return this.menhir.tab(a);
+        }
         if (a.length == 2 && a[0].equalsIgnoreCase("npcsay")) {
             return this.npcs.keySet().stream().map(String::valueOf).filter(x -> x.startsWith(a[1])).toList();
         }
         if (a.length == 1) {
-            return List.of("party", "npcsay", "give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+            return List.of("party", "npcsay", "menhir", "give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("item")) {
             List<String> ids = new ArrayList<>(this.customItems.ids());
