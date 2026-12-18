@@ -9,6 +9,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.inventory.PrepareSmithingEvent;
@@ -213,6 +214,36 @@ final class Gear implements Listener {
                 am.addItemFlags(ItemFlag.HIDE_ARMOR_TRIM);
             }
         }
+    }
+
+    /** Броня, у яку гліф вставили, поки датапак обробок ще не діяв, отримує обробку при вході гравця. */
+    @EventHandler
+    public void onJoinTrims(PlayerJoinEvent e) {
+        if (!pl.getConfig().getBoolean("armor-trims.enabled", true)) {
+            return;
+        }
+        for (ItemStack it : e.getPlayer().getInventory().getContents()) {
+            if (it == null || !(it.getItemMeta() instanceof ArmorMeta am) || am.hasTrim()) {
+                continue;
+            }
+            Slot[] s = sockets(it);
+            boolean any = false;
+            for (Slot g : s) {
+                any |= g != null;
+            }
+            if (any && trimFor(s[0] != null ? s[0].flow() : firstFlow(s)) != null) {
+                writeSockets(it, s);
+            }
+        }
+    }
+
+    private static Flow firstFlow(Slot[] s) {
+        for (Slot g : s) {
+            if (g != null) {
+                return g.flow();
+            }
+        }
+        return null;
     }
 
     private ArmorTrim trimFor(Flow f) {
