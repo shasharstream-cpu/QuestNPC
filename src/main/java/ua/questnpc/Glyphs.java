@@ -125,9 +125,11 @@ final class Glyphs implements Listener {
 
     void start() {
         Bukkit.getPluginManager().registerEvents(this, pl);
+        registerTableRecipe();
     }
 
     void stop() {
+        Bukkit.removeRecipe(tableRecipeKey());
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (p.getOpenInventory().getTopInventory().getHolder() instanceof Table) {
                 p.closeInventory();
@@ -190,9 +192,16 @@ final class Glyphs implements Listener {
         return Math.max(1, Math.min(3, cfg().getInt(weapon ? "weapon-slots" : "armor-slots", weapon ? 2 : 1)));
     }
 
-    private Material tableBlock() {
-        Material m = Material.matchMaterial(cfg().getString("table-block", "FLETCHING_TABLE"));
-        return m == null || !m.isBlock() ? Material.FLETCHING_TABLE : m;
+    /** Необов'язково: ванільний блок, що теж відкриває Стіл гліфів (порожньо = жоден). */
+    private Material legacyTableBlock() {
+        String raw = cfg().getString("table-block", "");
+        Material m = raw == null || raw.isBlank() ? null : Material.matchMaterial(raw);
+        return m == null || !m.isBlock() ? null : m;
+    }
+
+    private Material tableBase() {
+        Material m = Material.matchMaterial(cfg().getString("table-base", "BARRIER"));
+        return m == null || !m.isBlock() || !m.isSolid() ? Material.BARRIER : m;
     }
 
     // ============================================================ гліфи як предмети
@@ -215,12 +224,7 @@ final class Glyphs implements Listener {
     /** glyph_<тип>_<рівень> або glyph_table. */
     ItemStack make(String id) {
         if (id.equals(TABLE_ID)) {
-            ItemStack st = new ItemStack(tableBlock());
-            ItemMeta m = st.getItemMeta();
-            m.displayName(pl.text("&dСтіл гліфів"));
-            m.lore(List.of(pl.text("&7Постав і натисни ПКМ, щоб вставити гліф"), pl.text("&7у зброю чи броню.")));
-            st.setItemMeta(m);
-            return st;
+            return makeTable();
         }
         if (!id.startsWith("glyph_")) {
             return null;
@@ -429,18 +433,155 @@ final class Glyphs implements Listener {
         }
     }
 
+    // ---- Стіл гліфів як окремий блок: модель (ItemDisplay) над твердою основою (за замовчуванням бар'єр)
+
+    private ItemStack makeTable() {
+        ItemStack st = new ItemStack(Material.PAPER);
+        ItemMeta m = st.getItemMeta();
+        m.displayName(pl.text("&dСтіл гліфів"));
+        m.lore(List.of(pl.text("&7Постав і натисни ПКМ, щоб вставити гліф"), pl.text("&7у зброю чи броню. ЛКМ - зламати.")));
+        m.setItemModel(tableModel());
+        m.getPersistentDataContainer().set(keyTable, PersistentDataType.BYTE, (byte) 2);
+        st.setItemMeta(m);
+        return st;
+    }
+
+    private NamespacedKey tableModel() {
+        NamespacedKey k = NamespacedKey.fromString(cfg().getString("table-model", "questnpc:glyph_table").toLowerCase(Locale.ROOT));
+        return k == null ? NamespacedKey.fromString("questnpc:glyph_table") : k;
+    }
+
+    private boolean isTableItem(ItemStack it) {
+        return it != null && it.hasItemMeta()
+                && it.getItemMeta().getPersistentDataContainer().getOrDefault(keyTable, PersistentDataType.BYTE, (byte) 0) == 2;
+    }
+
+    /** Модель столу на цьому блоці або null. */
+    private org.bukkit.entity.ItemDisplay displayAt(Block b) {
+        Location c = b.getLocation().add(0.5, 0.5, 0.5);
+        for (Entity en : b.getWorld().getNearbyEntities(c, 0.45, 0.45, 0.45)) {
+            if (en instanceof org.bukkit.entity.ItemDisplay d && d.getPersistentDataContainer().has(keyTable, PersistentDataType.BYTE)) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private boolean isTable(Block b) {
+        if (b == null) {
+            return false;
+        }
+        Material legacy = legacyTableBlock();
+        if (legacy != null && b.getType() == legacy) {
+            return true;
+        }
+        return b.getType() == tableBase() && displayAt(b) != null;
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onTableUse(PlayerInteractEvent e) {
-        if (e.getAction() != Action.RIGHT_CLICK_BLOCK || e.getHand() != EquipmentSlot.HAND || e.getClickedBlock() == null
-                || e.getClickedBlock().getType() != tableBlock() || !cfg().getBoolean("enabled", true)) {
+        if (e.getHand() != EquipmentSlot.HAND || e.getClickedBlock() == null || !cfg().getBoolean("enabled", true)) {
             return;
         }
         Player p = e.getPlayer();
-        if (p.isSneaking() && !p.getInventory().getItemInMainHand().getType().isAir()) {
+        Block b = e.getClickedBlock();
+        if (e.getAction() == Action.LEFT_CLICK_BLOCK) {
+            if (b.getType() == tableBase() && displayAt(b) != null) {
+                e.setCancelled(true);
+                breakTable(p, b);
+            }
             return;
         }
-        e.setCancelled(true);
-        openTable(p, e.getClickedBlock());
+        if (e.getAction() != Action.RIGHT_CLICK_BLOCK) {
+            return;
+        }
+        ItemStack hand = p.getInventory().getItemInMainHand();
+        if (isTable(b) && !(p.isSneaking() && !hand.getType().isAir())) {
+            e.setCancelled(true);
+            openTable(p, b);
+            return;
+        }
+        if (isTableItem(hand)) {
+            e.setCancelled(true);
+            placeTable(p, b, e.getBlockFace(), hand);
+        }
+    }
+
+    private void placeTable(Player p, Block clicked, org.bukkit.block.BlockFace face, ItemStack hand) {
+        Block target = clicked.isReplaceable() ? clicked : clicked.getRelative(face);
+        if (!target.isReplaceable() || target.getY() >= target.getWorld().getMaxHeight()) {
+            return;
+        }
+        Location c = target.getLocation().add(0.5, 0.5, 0.5);
+        if (!target.getWorld().getNearbyEntities(c, 0.5, 0.5, 0.5, en -> en instanceof LivingEntity).isEmpty()) {
+            return;
+        }
+        org.bukkit.block.BlockState before = target.getState();
+        target.setType(tableBase(), false);
+        org.bukkit.event.block.BlockPlaceEvent ev = new org.bukkit.event.block.BlockPlaceEvent(target, before, clicked, hand, p, true, EquipmentSlot.HAND);
+        Bukkit.getPluginManager().callEvent(ev);
+        if (ev.isCancelled()) {
+            before.update(true, false);
+            return;
+        }
+        float yaw = Math.round((p.getLocation().getYaw() + 180f) / 90f) * 90f;
+        target.getWorld().spawn(c, org.bukkit.entity.ItemDisplay.class, d -> {
+            ItemStack model = new ItemStack(Material.PAPER);
+            ItemMeta mm = model.getItemMeta();
+            mm.setItemModel(tableModel());
+            model.setItemMeta(mm);
+            d.setItemStack(model);
+            d.setItemDisplayTransform(org.bukkit.entity.ItemDisplay.ItemDisplayTransform.NONE);
+            d.setRotation(yaw, 0f);
+            d.setPersistent(true);
+            d.getPersistentDataContainer().set(keyTable, PersistentDataType.BYTE, (byte) 1);
+        });
+        if (p.getGameMode() != org.bukkit.GameMode.CREATIVE) {
+            hand.setAmount(hand.getAmount() - 1);
+        }
+        p.swingMainHand();
+        target.getWorld().playSound(c, Sound.BLOCK_WOOD_PLACE, 1f, 0.9f);
+        target.getWorld().playSound(c, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.8f, 1.2f);
+    }
+
+    private void breakTable(Player p, Block b) {
+        org.bukkit.event.block.BlockBreakEvent ev = new org.bukkit.event.block.BlockBreakEvent(b, p);
+        ev.setDropItems(false);
+        Bukkit.getPluginManager().callEvent(ev);
+        if (ev.isCancelled()) {
+            return;
+        }
+        org.bukkit.entity.ItemDisplay d = displayAt(b);
+        if (d != null) {
+            d.remove();
+        }
+        Location c = b.getLocation().add(0.5, 0.5, 0.5);
+        b.setType(Material.AIR);
+        c.getWorld().spawnParticle(Particle.BLOCK, c, 30, 0.3, 0.3, 0.3, 0, Material.DARK_OAK_PLANKS.createBlockData());
+        c.getWorld().spawnParticle(Particle.ENCHANT, c, 20, 0.3, 0.4, 0.3, 0.5);
+        c.getWorld().playSound(c, Sound.BLOCK_WOOD_BREAK, 1f, 0.9f);
+        if (p.getGameMode() != org.bukkit.GameMode.CREATIVE) {
+            c.getWorld().dropItemNaturally(c, makeTable());
+        }
+    }
+
+    /** Рецепт Столу гліфів: золото й аметист зверху, дошки темного дуба, глибинний сланець знизу. */
+    private NamespacedKey tableRecipeKey() {
+        return new NamespacedKey(pl, "glyph_table");
+    }
+
+    private void registerTableRecipe() {
+        Bukkit.removeRecipe(tableRecipeKey());
+        if (!cfg().getBoolean("table-recipe", true)) {
+            return;
+        }
+        org.bukkit.inventory.ShapedRecipe r = new org.bukkit.inventory.ShapedRecipe(tableRecipeKey(), makeTable());
+        r.shape("GAG", "PPP", " S ");
+        r.setIngredient('G', Material.GOLD_INGOT);
+        r.setIngredient('A', Material.AMETHYST_SHARD);
+        r.setIngredient('P', Material.DARK_OAK_PLANKS);
+        r.setIngredient('S', Material.POLISHED_DEEPSLATE);
+        Bukkit.addRecipe(r);
     }
 
     void openTable(Player p, Block b) {
@@ -670,7 +811,7 @@ final class Glyphs implements Listener {
     @EventHandler
     public void onCraft(PrepareItemCraftEvent e) {
         for (ItemStack it : e.getInventory().getMatrix()) {
-            if (glyphOf(it) != null) {
+            if (glyphOf(it) != null || isTableItem(it)) {
                 e.getInventory().setResult(null);
                 return;
             }
