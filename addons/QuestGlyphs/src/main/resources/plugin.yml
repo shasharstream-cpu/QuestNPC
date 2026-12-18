@@ -1,0 +1,15 @@
+name: QuestGlyphs
+version: 1.0.0
+main: ua.questglyphs.QuestGlyphs
+api-version: "26.3"
+description: "Аддон QuestNPC: гліфи-Потоки, заряджені аметисти, шкатулка, станції заряджання й заряджена зброя."
+softdepend: [QuestNPC]
+commands:
+  glyphs:
+    description: "Адмін-команди гліфів: give, reload, energy"
+    usage: "/glyphs <give|reload|energy|list>"
+    permission: questglyphs.admin
+permissions:
+  questglyphs.admin:
+    description: "Видавати гліфи й перезавантажувати налаштування"
+    default: op

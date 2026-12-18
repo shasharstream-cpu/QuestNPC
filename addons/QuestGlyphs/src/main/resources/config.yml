@@ -1,0 +1,98 @@
+# QuestGlyphs - аддон QuestNPC: гліфи-Потоки, заряджені аметисти, шкатулка, станції й заряджена зброя.
+# Списки чисел - значення для рівнів гліфа I, II, III.
+# Після змін: /glyphs reload (шаблони обробок броні з датапака - лише після перезапуску сервера).
+
+# ---- Гнізда за якістю предмета (зброя / кожна частина броні), 0-3
+sockets:
+  basic:   { weapon: 0, armor: 0 }   # дерево, камінь, шкіра, кольчуга, мідь
+  iron:    { weapon: 1, armor: 1 }   # залізо, золото, лук, арбалет
+  diamond: { weapon: 2, armor: 1 }   # діамант, незерит, булава, тризуб
+  dungeon: { weapon: 3, armor: 2 }   # кастомні предмети QuestNPC (з підземель)
+
+# ---- Енергія
+amethyst:
+  capacity: 100                # заряд повного аметиста
+  leak-per-hour: 3             # % від поточного заряду за годину (спершу швидко, далі повільніше)
+  radiant-leak-per-hour: 1     # Сяючий аметист
+energy:
+  creative-free: true          # у творчому режимі гліфи не беруть енергію
+
+# ---- Стіл гліфів
+table:
+  insert-cost: 25              # енергії за вставку гліфа (чверть аметиста)
+  confirm-seconds: 4           # час на повторний клік, коли новий гліф знищує старий
+
+# ---- Станції заряджання
+stations:
+  concentrator:
+    per-hour: 12               # +заряду кожному аметисту за годину (без палива)
+  infuser:
+    per-second: 2              # швидкість заряду кожного аметиста
+    cap-percent: 75            # вище цього Наповнювальна не заряджає
+    fuel:                      # скільки енергії дає одиниця палива
+      REDSTONE: 4
+      LAPIS_LAZULI: 6
+      REDSTONE_BLOCK: 36
+      LAPIS_BLOCK: 54
+  lightning_catcher:
+    per-strike: 1              # скільки аметистів стають Сяючими від однієї блискавки
+
+furniture:
+  base: BARRIER                # невидима тверда основа під моделлю (для Bedrock можна видимий блок)
+recipes:
+  enabled: true
+
+# ---- Вигляд
+icon-runes: true               # руна Потоку в кутку іконки зброї (custom_model_data, ресурс-пак)
+armor-trims:
+  enabled: true                # руна на броні як ковальська обробка
+  install-datapack: true       # покласти датапак обробок у світ (потрібен перезапуск сервера)
+visuals:
+  aura: true                   # частинки кольору Потоку навколо зброї й броні
+  holograms: true              # руна спалахує над ціллю, коли гліф спрацьовує
+
+# ---- PvP
+pvp:
+  enabled: true                # гліфи діють проти гравців
+  fight-seconds: 15            # вибухи й хвилі зачіпають гравця, лише якщо ви билися за останні N с
+
+# ---- Шкала «Жар» (Детонація, Імпульс, Луна)
+heat:
+  window: 5                    # рахує шкоду за останні N секунд
+  cooldown: 10                 # перезарядка кожного Потоку, с
+
+# ---- Скрині з лутом (поки єдине джерело гліфів)
+loot:
+  enabled: true
+  chance: 12                   # % що в скрині буде гліф
+  level-2-chance: 10           # % що він буде II рівня
+  level-3-chance: 10           # з них % що III рівня
+  amethyst-chance: 8           # % що поруч буде частково заряджений аметист
+  flows: []                    # обмежити Потоки (порожньо = усі)
+  tables:                      # свій шанс для окремих скринь
+    ancient_city: 30
+    end_city_treasure: 30
+    bastion_treasure: 30
+    trial_chambers/reward_ominous: 35
+    simple_dungeon: 15
+
+# ---- Потоки. values - головне число для I/II/III, cost - енергія за спрацювання
+#      (для Ковзання й Течії - за хвилину дії).
+flows:
+  entropy:     { values: [10, 20, 30], cost: 0.2 }                     # +% шкоди
+  progression: { values: [5, 10, 15], cost: 0.2 }                      # % завданої шкоди в здоров'я
+  gravity:     { values: [0.6, 0.8, 1.0], slow-seconds: [0, 2, 2], every: 5, radius: 3, cost: 0.4 }  # сила притягання
+  regression:  { values: [2, 3, 4], vulnerable: 10, cost: 0.3 }        # іссушення, с; III: +% шкоди по цілі
+  storm:       { values: [8, 12, 16], damage: [4, 5, 6], cost: 2 }     # % шанс блискавки
+  frost:       { values: [2, 2, 3], hits: 3, freeze-seconds: 1, cost: 0.3 }  # сповільнення, с
+  glide:       { values: [10, 20, 30], dash: 1.1, cost: 1 }            # +% швидкості атаки
+  journey:     { values: [8, 12, 16], crit: 1.5, cost: 2 }             # % шанс телепорту за спину
+  adhesion:    { values: [8, 15, 22], cap: 60, cost: 0.2 }             # -% отриманої шкоди
+  detonation:  { values: [4, 6, 8], radius: [3, 4, 5], threshold: 25, cost: 3 }   # шкода вогняного кільця
+  impulse:     { values: [0, 4, 6], radius: 4, threshold: 15, cost: 3 }          # шкода ударної хвилі
+  echo:        { values: [30, 45, 60], threshold: 12, sense-radius: 12, cost: 3 } # % повернутої шкоди
+  lightness:   { values: [30, 60, 100], jump: 0.75, cost: 0.5 }        # -% шкоди від падіння
+  current:     { values: [1, 2, 3], swim: 0.35, cost: 1 }              # сила плавання
+  light:       { values: [3, 5, 8], cost: 0.5 }                        # нападник світиться, с
+  shadow:      { values: [2, 3, 4], cost: 1 }                          # невидимість після вбивства, с
+  time:        { values: [10, 20, 30], cost: 0.1 }                     # +% швидкості заряду зброї

@@ -179,6 +179,7 @@ final class Creatures implements Listener {
     private final NamespacedKey keySpawner;
     private final NamespacedKey keyOwner;
     private final NamespacedKey keyProvoked;
+    private final NamespacedKey keyAlly;
     final Map<String, Def> defs = new LinkedHashMap<>();
     final Map<String, Spawner> spawners = new LinkedHashMap<>();
     private final Map<UUID, List<Contract>> contracts = new HashMap<>();
@@ -196,6 +197,7 @@ final class Creatures implements Listener {
         this.keySpawner = new NamespacedKey(plugin, "creature_spawner");
         this.keyOwner = new NamespacedKey(plugin, "creature_owner");
         this.keyProvoked = new NamespacedKey(plugin, "creature_provoked");
+        this.keyAlly = new NamespacedKey(plugin, "creature_ally");
         this.file = new File(plugin.getDataFolder(), "creatures.yml");
     }
 
@@ -618,6 +620,10 @@ final class Creatures implements Listener {
         }
         if (owner != null) {
             le.getPersistentDataContainer().set(keyOwner, PersistentDataType.STRING, owner.toString());
+        }
+        if (d.ally) {
+            // v0.21.0: мітка для аддонів (QuestGlyphs не б'є союзників вибухами й ударами)
+            le.getPersistentDataContainer().set(keyAlly, PersistentDataType.BYTE, (byte) 1);
         }
         if (d.boss && !d.ally) {
             BossBar bar = BossBar.bossBar(QuestNPC.colored(d.name), 1.0f, BossBar.Color.RED, BossBar.Overlay.PROGRESS);
@@ -1905,18 +1911,6 @@ final class Creatures implements Listener {
             }
         }
         return best;
-    }
-
-    /** v0.21.0: ворог для вибухів гліфів і ударів зарядженої зброї: ванільні монстри й наші вороги без власника, не союзники. */
-    boolean isFoe(Entity e) {
-        if (!(e instanceof LivingEntity le) || e instanceof Player || e instanceof org.bukkit.entity.ArmorStand || le.isInvulnerable() || le.isDead()) {
-            return false;
-        }
-        String d = defIdOf(e);
-        if (d != null) {
-            return ownerOf(e) == null && !isAllyDef(d);
-        }
-        return e instanceof Enemy;
     }
 
     private boolean isAllyDef(String id) {
