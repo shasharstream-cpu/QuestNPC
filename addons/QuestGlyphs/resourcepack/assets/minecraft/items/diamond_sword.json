@@ -1,0 +1,286 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/diamond_sword"
+      },
+      {
+        "type": "minecraft:select",
+        "property": "minecraft:display_context",
+        "cases": [
+          {
+            "when": "gui",
+            "model": {
+              "type": "minecraft:composite",
+              "models": [
+                {
+                  "type": "minecraft:select",
+                  "property": "minecraft:custom_model_data",
+                  "index": 0,
+                  "cases": [
+                    {
+                      "when": "entropy",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_entropy"
+                      }
+                    },
+                    {
+                      "when": "progression",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_progression"
+                      }
+                    },
+                    {
+                      "when": "gravity",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_gravity"
+                      }
+                    },
+                    {
+                      "when": "regression",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_regression"
+                      }
+                    },
+                    {
+                      "when": "storm",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_storm"
+                      }
+                    },
+                    {
+                      "when": "frost",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_frost"
+                      }
+                    },
+                    {
+                      "when": "glide",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_glide"
+                      }
+                    },
+                    {
+                      "when": "journey",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_journey"
+                      }
+                    },
+                    {
+                      "when": "adhesion",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_adhesion"
+                      }
+                    },
+                    {
+                      "when": "detonation",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_detonation"
+                      }
+                    },
+                    {
+                      "when": "impulse",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_impulse"
+                      }
+                    },
+                    {
+                      "when": "echo",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_echo"
+                      }
+                    },
+                    {
+                      "when": "lightness",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_lightness"
+                      }
+                    },
+                    {
+                      "when": "current",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_current"
+                      }
+                    },
+                    {
+                      "when": "light",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_light"
+                      }
+                    },
+                    {
+                      "when": "shadow",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_shadow"
+                      }
+                    },
+                    {
+                      "when": "time",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/tl_time"
+                      }
+                    }
+                  ],
+                  "fallback": {
+                    "type": "minecraft:empty"
+                  }
+                },
+                {
+                  "type": "minecraft:select",
+                  "property": "minecraft:custom_model_data",
+                  "index": 1,
+                  "cases": [
+                    {
+                      "when": "entropy",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_entropy"
+                      }
+                    },
+                    {
+                      "when": "progression",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_progression"
+                      }
+                    },
+                    {
+                      "when": "gravity",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_gravity"
+                      }
+                    },
+                    {
+                      "when": "regression",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_regression"
+                      }
+                    },
+                    {
+                      "when": "storm",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_storm"
+                      }
+                    },
+                    {
+                      "when": "frost",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_frost"
+                      }
+                    },
+                    {
+                      "when": "glide",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_glide"
+                      }
+                    },
+                    {
+                      "when": "journey",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_journey"
+                      }
+                    },
+                    {
+                      "when": "adhesion",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_adhesion"
+                      }
+                    },
+                    {
+                      "when": "detonation",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_detonation"
+                      }
+                    },
+                    {
+                      "when": "impulse",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_impulse"
+                      }
+                    },
+                    {
+                      "when": "echo",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_echo"
+                      }
+                    },
+                    {
+                      "when": "lightness",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_lightness"
+                      }
+                    },
+                    {
+                      "when": "current",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_current"
+                      }
+                    },
+                    {
+                      "when": "light",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_light"
+                      }
+                    },
+                    {
+                      "when": "shadow",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_shadow"
+                      }
+                    },
+                    {
+                      "when": "time",
+                      "model": {
+                        "type": "minecraft:model",
+                        "model": "questglyphs:item/rune/br_time"
+                      }
+                    }
+                  ],
+                  "fallback": {
+                    "type": "minecraft:empty"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "fallback": {
+          "type": "minecraft:empty"
+        }
+      }
+    ]
+  }
+}
