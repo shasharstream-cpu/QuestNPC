@@ -140,10 +140,10 @@ glyphs:
       threshold: 15
       damage: [4, 6, 8]
       radius: [3, 4, 5]
-  models:                        # item_model іконки гліфа (порожньо = кристал відлуння)
-    fury: "minecraft:blaze_powder"
-    vampire: "minecraft:redstone"
-    stoneskin: "minecraft:flint"
-    fire_heart: "minecraft:fire_charge"
-    wound_fire: "minecraft:magma_cream"
-    ash_shield: "minecraft:gunpowder"
+  models:                        # свій item_model для типу гліфа; порожньо = текстура з ресурс-пака
+    fury: ""                     # (questnpc:glyph_<тип>_<рівень>, рамка бронза/срібло/золото за рівнем)
+    vampire: ""
+    stoneskin: ""
+    fire_heart: ""
+    wound_fire: ""
+    ash_shield: ""

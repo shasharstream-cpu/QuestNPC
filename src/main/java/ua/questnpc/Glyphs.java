@@ -257,7 +257,10 @@ final class Glyphs implements Listener {
         lore.add(pl.text("&8Встав на Столі гліфів. Вийняти не можна:"));
         lore.add(pl.text("&8новий гліф знищить старий."));
         m.lore(lore);
-        String model = cfg().getString("models." + t.key(), t.model());
+        String model = cfg().getString("models." + t.key(), "");
+        if (model == null || model.isBlank()) {
+            model = "questnpc:glyph_" + t.key() + "_" + lvl;
+        }
         NamespacedKey mk = model == null || model.isBlank() ? null : NamespacedKey.fromString(model.toLowerCase(Locale.ROOT));
         if (mk != null) {
             m.setItemModel(mk);
