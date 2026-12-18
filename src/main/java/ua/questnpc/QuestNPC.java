@@ -173,6 +173,8 @@ TabExecutor {
     Boards boards;
     private boolean npcsDirty;
     Places places;
+    Party party;
+    private boolean partySync;
     private NamespacedKey wandKey;
     private NamespacedKey npcKey;
     private File dataFile;
@@ -234,6 +236,12 @@ TabExecutor {
         this.reputation.start();
         this.places = new Places(this);
         this.places.start();
+        this.party = new Party(this);
+        PluginCommand pcmd = this.getCommand("party");
+        if (pcmd != null) {
+            pcmd.setExecutor((CommandExecutor)this);
+            pcmd.setTabCompleter((TabCompleter)this);
+        }
         PluginCommand rcmd = this.getCommand("reputation");
         if (rcmd != null) {
             rcmd.setExecutor((CommandExecutor)this);
@@ -876,6 +884,13 @@ TabExecutor {
             if (negate) {
                 t = t.substring(1);
             }
+            if (t.equals("party") || t.equals("leader")) {
+                boolean in = this.party != null && (t.equals("party") ? this.party.inParty(p) : this.party.isLeader(p));
+                if (in == negate) {
+                    return false;
+                }
+                continue;
+            }
             if ((i = t.indexOf(58)) < 0 || (ok = this.questMatches(p, t.substring(0, i).trim(), t.substring(i + 1).trim())) != negate) continue;
             return false;
         }
@@ -1205,6 +1220,104 @@ TabExecutor {
             p.sendMessage(this.text("&6\u0415\u0442\u0430\u043f 1: &f" + q.stages.get((int)0).text));
         }
         p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.6f, 1.2f);
+        if (q.party && !this.partySync && this.party != null && this.party.inParty(p)) {
+            this.partySync = true;
+            try {
+                for (Player m : this.party.others(p)) {
+                    QState ms = this.stateOf(m, qid);
+                    if (ms == null || "DONE".equals(ms.status) && q.repeatable && this.cooldownLeft(q, ms) == 0L) {
+                        m.sendMessage(this.text("&d" + p.getName() + " &7узяв партійний квест для всієї партії."));
+                        this.startQuest(m, qid);
+                    }
+                }
+            } finally {
+                this.partySync = false;
+            }
+        }
+        return true;
+    }
+
+    /** Адмін видає квест гравцю партії (без поширення: адмін видає кожному сам). */
+    boolean partyStart(Player p, String qid) {
+        boolean was = this.partySync;
+        this.partySync = true;
+        try {
+            return this.startQuest(p, qid);
+        } finally {
+            this.partySync = was;
+        }
+    }
+
+    /** Адмін (у ролі NPC) зараховує гравцю поточний етап; квест, що чекає здачі, здає. */
+    boolean adminAdvance(Player p, String qid) {
+        Quest q = this.quests.get(qid);
+        QState st = this.stateOf(p, qid);
+        if (q == null || st == null) {
+            return false;
+        }
+        boolean was = this.partySync;
+        this.partySync = true;
+        try {
+            if ("ACTIVE".equals(st.status) && st.stage < q.stages.size()) {
+                this.advance0(p, q, st);
+                return true;
+            }
+            if ("READY".equals(st.status)) {
+                this.complete0(p, q, st);
+                return true;
+            }
+            return false;
+        } finally {
+            this.partySync = was;
+        }
+    }
+
+    /** /mizkoprav npcsay <№NPC> <радіус | p:<№ партії або нік>> <текст>: NPC говорить репліку (бульбашка + чат). */
+    private boolean npcSay(CommandSender s, String[] a) {
+        if (a.length < 4) {
+            s.sendMessage(this.text("&c/mizkoprav npcsay <№NPC> <радіус | p:<№ партії або нік>> <текст>"));
+            return true;
+        }
+        Npc n;
+        try {
+            n = this.npcs.get(Integer.parseInt(a[1]));
+        } catch (NumberFormatException ex) {
+            n = null;
+        }
+        if (n == null) {
+            s.sendMessage(this.text("&cNPC не знайдено: " + a[1]));
+            return true;
+        }
+        String msg = String.join(" ", java.util.Arrays.copyOfRange(a, 3, a.length));
+        List<Player> to = new ArrayList<Player>();
+        if (a[2].toLowerCase(Locale.ROOT).startsWith("p:")) {
+            Party.Group g = this.party.find(a[2].substring(2));
+            if (g == null) {
+                s.sendMessage(this.text("&cПартію не знайдено."));
+                return true;
+            }
+            to.addAll(this.party.online(g));
+        } else {
+            double r;
+            try {
+                r = Math.max(1.0, Double.parseDouble(a[2]));
+            } catch (NumberFormatException ex) {
+                s.sendMessage(this.text("&cРадіус має бути числом або p:<партія>."));
+                return true;
+            }
+            Location c = n.loc;
+            for (Player p : c.getWorld().getPlayers()) {
+                if (p.getLocation().distanceSquared(c) <= r * r) {
+                    to.add(p);
+                }
+            }
+        }
+        for (Player p : to) {
+            String line = msg.replace("{player}", p.getName());
+            this.showBubble(p, n, line);
+            p.sendMessage(this.text(n.name + "&7: &f" + line));
+        }
+        s.sendMessage(this.text("&7Почули: &f" + to.size()));
         return true;
     }
 
@@ -1227,6 +1340,25 @@ TabExecutor {
     }
 
     private void advance(Player p, Quest q, QState st) {
+        int from = st.stage;
+        this.advance0(p, q, st);
+        if (q.party && !this.partySync && this.party != null && this.party.inParty(p)) {
+            this.partySync = true;
+            try {
+                for (Player m : this.party.others(p)) {
+                    QState ms = this.stateOf(m, q.id);
+                    if (ms != null && "ACTIVE".equals(ms.status) && ms.stage == from) {
+                        m.sendMessage(this.text("&d" + p.getName() + " &7виконав етап за всю партію."));
+                        this.advance0(m, q, ms);
+                    }
+                }
+            } finally {
+                this.partySync = false;
+            }
+        }
+    }
+
+    private void advance0(Player p, Quest q, QState st) {
         if (st.stage < q.stages.size()) {
             this.sendStageChat(p, q, q.stages.get(st.stage));
         }
@@ -1251,6 +1383,23 @@ TabExecutor {
     }
 
     private void complete(Player p, Quest q, QState st) {
+        this.complete0(p, q, st);
+        if (q.party && !this.partySync && this.party != null && this.party.inParty(p)) {
+            this.partySync = true;
+            try {
+                for (Player m : this.party.others(p)) {
+                    QState ms = this.stateOf(m, q.id);
+                    if (ms != null && "READY".equals(ms.status)) {
+                        this.complete0(m, q, ms);
+                    }
+                }
+            } finally {
+                this.partySync = false;
+            }
+        }
+    }
+
+    private void complete0(Player p, Quest q, QState st) {
         if (this.boards != null) {
             this.boards.completed(q.id);
             if (q.titled) {
@@ -1679,6 +1828,7 @@ TabExecutor {
             q.description = s.getString("description", "");
             q.repeatable = s.getBoolean("repeatable", false);
             q.turnIn = s.getBoolean("turn-in", false);
+            q.party = s.getBoolean("party", false);
             q.cooldown = Math.max(0L, s.getLong("cooldown", 0L));
             for (String r : s.getStringList("requires")) {
                 q.requires.add(r.toLowerCase(Locale.ROOT));
@@ -2014,6 +2164,9 @@ TabExecutor {
         if (command.getName().equalsIgnoreCase("reputation")) {
             return this.reputation.command(s, a);
         }
+        if (command.getName().equalsIgnoreCase("party")) {
+            return this.party.command(s, a);
+        }
         if (command.getName().equalsIgnoreCase("mercs")) {
             if (s instanceof Player mp) {
                 this.creatures.openMercs(mp);
@@ -2035,6 +2188,12 @@ TabExecutor {
             return true;
         }
         switch (sub = a.length == 0 ? "give" : a[0].toLowerCase()) {
+            case "party": {
+                return this.party.admin(s, a);
+            }
+            case "npcsay": {
+                return this.npcSay(s, a);
+            }
             case "give": {
                 final Player target = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : (s instanceof Player pl ? pl : null);
                 if (target == null) {
@@ -2369,6 +2528,7 @@ TabExecutor {
             y.set(b + "description", q.description);
             y.set(b + "repeatable", q.repeatable);
             y.set(b + "turn-in", q.turnIn);
+            y.set(b + "party", q.party ? Boolean.TRUE : null);
             y.set(b + "cooldown", q.cooldown);
             if (!q.requires.isEmpty()) {
                 y.set(b + "requires", q.requires);
@@ -3015,6 +3175,12 @@ TabExecutor {
         buttons.add(this.btn("Здача NPC: " + (q.turnIn ? "&aтак" : "&cні (нагорода одразу)"), v -> this.sync(() -> {
             this.applyQuestAdvanced(p, q, v);
             q.turnIn = !q.turnIn;
+            this.saveQuests();
+            this.openQuestAdvanced(p, q);
+        })));
+        buttons.add(this.btn("Партійний квест: " + (q.party ? "&aтак" : "&cні"), v -> this.sync(() -> {
+            this.applyQuestAdvanced(p, q, v);
+            q.party = !q.party;
             this.saveQuests();
             this.openQuestAdvanced(p, q);
         })));
@@ -4758,6 +4924,7 @@ TabExecutor {
         c.description = q.description;
         c.repeatable = q.repeatable;
         c.turnIn = q.turnIn;
+        c.party = q.party;
         c.cooldown = q.cooldown;
         c.dailyReset = q.dailyReset;
         c.timeLimit = q.timeLimit;
@@ -7150,11 +7317,20 @@ TabExecutor {
     }
 
     public List<String> onTabComplete(CommandSender s, Command command, String alias, String[] a) {
+        if (command.getName().equalsIgnoreCase("party")) {
+            return this.party.tab(a);
+        }
         if (!command.getName().equalsIgnoreCase("mizkoprav")) {
             return List.of();
         }
+        if (a.length >= 2 && a[0].equalsIgnoreCase("party")) {
+            return this.party.adminTab(a);
+        }
+        if (a.length == 2 && a[0].equalsIgnoreCase("npcsay")) {
+            return this.npcs.keySet().stream().map(String::valueOf).filter(x -> x.startsWith(a[1])).toList();
+        }
         if (a.length == 1) {
-            return List.of("give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+            return List.of("party", "npcsay", "give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("item")) {
             List<String> ids = new ArrayList<>(this.customItems.ids());
@@ -7241,6 +7417,7 @@ TabExecutor {
         String description = "";
         boolean repeatable;
         boolean turnIn;
+        boolean party;
         long cooldown = 0L;
         List<String> requires = new ArrayList<String>();
         List<String> excludes = new ArrayList<String>();
