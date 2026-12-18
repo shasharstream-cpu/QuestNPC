@@ -128,7 +128,14 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
             return;
         }
         World w = Bukkit.getWorlds().get(0);
-        File dir = new File(w.getWorldFolder(), "datapacks/questglyphs");
+        File root = levelRoot(w.getWorldFolder());
+        File dir = new File(root, "datapacks/questglyphs");
+        File misplaced = new File(w.getWorldFolder(), "datapacks/questglyphs");
+        if (!misplaced.getAbsoluteFile().equals(dir.getAbsoluteFile()) && misplaced.isDirectory()) {
+            // 1.0.0 на Minecraft 26.x клав датапак у теку виміру (world/dimensions/minecraft/overworld), де сервер його не бачить.
+            deleteTree(misplaced);
+            getLogger().info("Прибрано датапак обробок з неправильної теки: " + misplaced.getPath());
+        }
         String ver = getPluginMeta().getVersion();
         File stamp = new File(dir, ".version");
         try {
@@ -156,6 +163,28 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
         } catch (IOException ex) {
             getLogger().warning("Не вдалось встановити датапак обробок: " + ex.getMessage());
         }
+    }
+
+    /** Тека рівня (де level.dat і datapacks). У 26.x getWorldFolder() вказує на теку виміру всередині неї. */
+    static File levelRoot(File worldFolder) {
+        File f = worldFolder.getAbsoluteFile();
+        while (f != null) {
+            if (new File(f, "level.dat").isFile()) {
+                return f;
+            }
+            f = f.getParentFile();
+        }
+        return worldFolder;
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) {
+            for (File k : kids) {
+                deleteTree(k);
+            }
+        }
+        f.delete();
     }
 
     // ============================================================ команда /glyphs
