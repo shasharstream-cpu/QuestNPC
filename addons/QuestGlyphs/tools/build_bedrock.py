@@ -1,0 +1,152 @@
+"""Bedrock (Geyser): ресурс-пак QuestGlyphs-Bedrock.mcpack і мапінги Geyser для меблів і предметів аддона.
+Запуск: python3 tools/build_bedrock.py <тека-виходу>  (з теки addons/QuestGlyphs).
+
+Меблі на Java - ItemDisplay над бар'єром; у Bedrock дисплеїв немає, тому аддон надсилає Bedrock-гравцям
+на місці бар'єра підставний стан jigsaw (його в survival-світі не буває), а цей мапінг малює його моделлю."""
+import json, os, shutil, sys, uuid, zipfile
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from render import render, load_tex
+from gen_assets import FLOWS
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NS = os.path.join(ROOT, "resourcepack", "assets", "questglyphs")
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/qg-bedrock"
+RP = os.path.join(OUT, "QuestGlyphs-Bedrock")
+
+# Стан jigsaw для кожної меблі (так само в коді аддона, Bedrock.FAKE)
+FURNITURE = [
+    ("glyph_table", "block/glyph_table", "Стіл гліфів", "down_east", 3),
+    ("casket", "item/amethyst_casket_empty", "Шкатулка аметистів", "down_north", 0),
+    ("casket_charged", "item/amethyst_casket_charged", "Шкатулка аметистів", "down_south", 3),
+    ("casket_radiant", "item/amethyst_casket_radiant", "Шкатулка аметистів", "down_west", 6),
+    ("concentrator", "block/concentrator", "Концентраційна станція", "up_east", 5),
+    ("infuser", "block/infuser", "Наповнювальна станція", "up_north", 4),
+    ("lightning_catcher", "block/lightning_catcher", "Ловець Блискавок", "up_south", 3),
+]
+
+
+def conv_cube(el, mat_of):
+    f, t = el["from"], el["to"]
+    size = [round(t[i] - f[i], 4) for i in range(3)]
+    cube = {"origin": [round(-(t[0] - 8), 4), round(f[1], 4), round(f[2] - 8, 4)], "size": size, "uv": {}}
+    for face, fc in el["faces"].items():
+        u0, v0, u1, v1 = fc["uv"]
+        uv = ({"uv": [u1, v1], "uv_size": [round(u0 - u1, 4), round(v0 - v1, 4)]} if face in ("up", "down")
+              else {"uv": [u0, v0], "uv_size": [round(u1 - u0, 4), round(v1 - v0, 4)]})
+        uv["material_instance"] = mat_of(fc["texture"])
+        cube["uv"][face] = uv
+    if "rotation" in el:
+        r = el["rotation"]
+        o = r["origin"]
+        a = r["angle"]
+        cube["pivot"] = [round(-(o[0] - 8), 4), round(o[1], 4), round(o[2] - 8, 4)]
+        cube["rotation"] = {"x": [-a, 0, 0], "y": [0, -a, 0], "z": [0, 0, a]}[r["axis"]]
+    return cube
+
+
+def tex_path(ref):
+    ns, path = ref.split(":")
+    return os.path.join(ROOT, "resourcepack", "assets", ns, "textures", path + ".png")
+
+
+def icon(model, out, size=64):
+    texs = {k: np.asarray(Image.open(tex_path(v)).convert("RGBA")).astype(np.float32)
+            for k, v in model["textures"].items() if not v.startswith("#")}
+    big = render(model, None, size=size * 4, yaw=40, pitch=26, scale=size * 4 / 30, center_y=8, texs=texs, bg=(255, 0, 255))
+    arr = np.asarray(big).copy()
+    mask = ~((arr[..., 0] > 150) & (arr[..., 2] > 150) & (arr[..., 1] < 60))
+    arr[~mask] = 0
+    Image.fromarray(np.dstack([arr, (mask * 255).astype(np.uint8)]), "RGBA").resize((size, size), Image.LANCZOS).save(out)
+
+
+def main():
+    shutil.rmtree(OUT, ignore_errors=True)
+    for d in ("models/blocks", "textures/blocks", "textures/items"):
+        os.makedirs(os.path.join(RP, d))
+    terrain, items_tex = {}, {}
+    blocks_overrides = {}
+
+    def mi(tex, lit=False):
+        return {"texture": tex, "render_method": "alpha_test", "face_dimming": not lit, "ambient_occlusion": not lit}
+
+    for fid, mpath, title, state, light in FURNITURE:
+        m = json.load(open(os.path.join(NS, "models", mpath + ".json")))
+        mats = {}
+        for key, ref in m["textures"].items():
+            if key == "particle":
+                continue
+            tname = ref.split("/")[-1]
+            dst = os.path.join(RP, "textures", "blocks", tname + ".png")
+            if not os.path.exists(dst):
+                shutil.copy(tex_path(ref), dst)
+            terrain["questglyphs." + tname] = {"textures": "textures/blocks/" + tname}
+            mats[key] = "questglyphs." + tname
+        cubes = [conv_cube(e, lambda t: t.lstrip("#")) for e in m["elements"]]
+        geo = {"format_version": "1.16.0", "minecraft:geometry": [{
+            "description": {"identifier": "geometry.questglyphs." + fid, "texture_width": 16, "texture_height": 16,
+                            "visible_bounds_width": 2, "visible_bounds_height": 2.5, "visible_bounds_offset": [0, 1, 0]},
+            "bones": [{"name": "root", "pivot": [0, 0, 0], "cubes": cubes}]}]}
+        json.dump(geo, open(os.path.join(RP, "models", "blocks", fid + ".geo.json"), "w"), indent=1)
+        inst = {"*": mi(next(iter(mats.values())))}
+        for key, tex in mats.items():
+            inst[key] = mi(tex, key in ("crystal", "rune") and light > 0)
+        blocks_overrides["orientation=" + state] = {
+            "display_name": title, "geometry": "geometry.questglyphs." + fid,
+            "material_instances": inst, "light_emission": light, "light_dampening": 0}
+        icon(m, os.path.join(RP, "textures", "items", fid + ".png"))
+        items_tex["questglyphs." + fid] = {"textures": ["textures/items/" + fid]}
+
+    # іконки гліфів і аметистів - ті самі текстури, що на Java
+    for fid, _, _ in FLOWS:
+        for lvl in (1, 2, 3):
+            n = f"glyph_{fid}_{lvl}"
+            shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
+            items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
+    for n in ("charged_amethyst", "radiant_amethyst"):
+        shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
+        items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
+
+    json.dump({"resource_pack_name": "questglyphs", "texture_name": "atlas.terrain", "padding": 8, "num_mip_levels": 4,
+               "texture_data": terrain}, open(os.path.join(RP, "textures", "terrain_texture.json"), "w"), indent=2)
+    json.dump({"resource_pack_name": "questglyphs", "texture_name": "atlas.items", "texture_data": items_tex},
+              open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
+    ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
+    json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 1], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 1]}]},
+              open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
+    Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
+    with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:
+        for base, _, files in os.walk(RP):
+            for f in files:
+                p = os.path.join(base, f)
+                z.write(p, os.path.relpath(p, RP))
+
+    # ---- мапінги Geyser
+    first = FURNITURE[0]
+    blocks = {"minecraft:jigsaw": {
+        "name": "questglyphs_furniture", "display_name": "Меблі QuestGlyphs",
+        "only_override_states": True, "included_in_creative_inventory": False,
+        **{k: v for k, v in blocks_overrides["orientation=" + first[3]].items() if k != "display_name"},
+        "state_overrides": blocks_overrides}}
+    os.makedirs(os.path.join(OUT, "custom_mappings"), exist_ok=True)
+    json.dump({"format_version": 1, "blocks": blocks}, open(os.path.join(OUT, "custom_mappings", "questglyphs_blocks.json"), "w"),
+              indent=2, ensure_ascii=False)
+
+    def d(model, name, icon_name, **opts):
+        return {"type": "definition", "model": "questglyphs:" + model, "bedrock_identifier": "questglyphs:" + model,
+                "display_name": name, "bedrock_options": {"icon": "questglyphs." + icon_name, "allow_offhand": True, **opts}}
+    paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE]
+    roman = {1: "I", 2: "II", 3: "III"}
+    echo = [d(f"glyph_{fid}_{l}", f"Гліф: {title} {roman[l]}", f"glyph_{fid}_{l}") for fid, title, _ in FLOWS for l in (1, 2, 3)]
+    shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"), d("radiant_amethyst", "Сяючий аметист", "radiant_amethyst")]
+    json.dump({"format_version": 2, "items": {"minecraft:paper": paper, "minecraft:echo_shard": echo, "minecraft:amethyst_shard": shard}},
+              open(os.path.join(OUT, "custom_mappings", "questglyphs_items.json"), "w"), indent=2, ensure_ascii=False)
+    print("built", OUT)
+
+
+if __name__ == "__main__":
+    main()

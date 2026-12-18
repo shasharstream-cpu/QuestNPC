@@ -46,6 +46,7 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
     Visuals visuals;
     Loot loot;
     AdminMenu menu;
+    Bedrock bedrock;
 
     static QuestGlyphs get() {
         return instance;
@@ -67,13 +68,15 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
         visuals = new Visuals(this);
         loot = new Loot(this);
         menu = new AdminMenu(this);
-        for (Object o : new Object[]{gear, energy, furniture, casket, stations, table, combat, charged, visuals, loot, menu}) {
+        bedrock = new Bedrock(this);
+        for (Object o : new Object[]{gear, energy, furniture, casket, stations, table, combat, charged, visuals, loot, menu, bedrock}) {
             Bukkit.getPluginManager().registerEvents((org.bukkit.event.Listener) o, this);
         }
         energy.start();
         stations.start();
         combat.start();
         visuals.start();
+        bedrock.start();
         Recipes.register(this);
         installDatapack();
         if (getCommand("glyphs") != null) {

@@ -154,6 +154,9 @@ final class Furniture implements Listener {
         m.setItemModel(model(name));
         it.setItemMeta(m);
         d.setItemStack(it);
+        if (pl.bedrock != null) {
+            pl.bedrock.update(d);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -255,6 +258,7 @@ final class Furniture implements Listener {
                 drops.add(makeItem(kind));
             }
         }
+        pl.bedrock.untrack(d);
         d.remove();
         b.setType(Material.AIR);
         c.getWorld().spawnParticle(Particle.BLOCK, c, 30, 0.3, 0.3, 0.3, 0, kind.breakParticle.createBlockData());

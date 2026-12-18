@@ -96,3 +96,10 @@ flows:
   light:       { values: [3, 5, 8], cost: 0.5 }                        # нападник світиться, с
   shadow:      { values: [2, 3, 4], cost: 1 }                          # невидимість після вбивства, с
   time:        { values: [10, 20, 30], cost: 0.1 }                     # +% швидкості заряду зброї
+
+# ---- Bedrock (Geyser/Floodgate)
+# Bedrock не бачить моделей-дисплеїв, тому гравцям Bedrock на місці меблів надсилається підставний jigsaw,
+# який мапінг Geyser (custom_mappings/questglyphs_blocks.json) малює моделлю.
+bedrock:
+  enabled: true
+  name-prefix: "."             # префікс ніків Bedrock у Floodgate (UUID 00000000-... визначається й так)
