@@ -6,8 +6,8 @@ description: "Аддон QuestNPC: гліфи-Потоки, заряджені �
 softdepend: [QuestNPC]
 commands:
   glyphs:
-    description: "Адмін-команди гліфів: give, reload, energy"
-    usage: "/glyphs <give|reload|energy|list>"
+    description: "Адмін-команди гліфів: menu, give, list, energy, reload"
+    usage: "/glyphs <menu|give|list|energy|reload>"
     permission: questglyphs.admin
 permissions:
   questglyphs.admin:

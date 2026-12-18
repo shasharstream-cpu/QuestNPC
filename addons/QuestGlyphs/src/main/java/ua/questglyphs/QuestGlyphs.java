@@ -45,6 +45,7 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
     Charged charged;
     Visuals visuals;
     Loot loot;
+    AdminMenu menu;
 
     static QuestGlyphs get() {
         return instance;
@@ -65,7 +66,8 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
         charged = new Charged(this);
         visuals = new Visuals(this);
         loot = new Loot(this);
-        for (Object o : new Object[]{gear, energy, furniture, casket, stations, table, combat, charged, visuals, loot}) {
+        menu = new AdminMenu(this);
+        for (Object o : new Object[]{gear, energy, furniture, casket, stations, table, combat, charged, visuals, loot, menu}) {
             Bukkit.getPluginManager().registerEvents((org.bukkit.event.Listener) o, this);
         }
         energy.start();
@@ -211,6 +213,7 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
     @Override
     public boolean onCommand(CommandSender s, Command cmd, String label, String[] a) {
         if (a.length == 0) {
+            s.sendMessage(text("&d/glyphs menu &7- меню з усіма предметами аддона (взяти на тест)"));
             s.sendMessage(text("&d/glyphs give <гравець> <id> [кількість|заряд] &7- видати гліф, аметист, шкатулку чи станцію"));
             s.sendMessage(text("&d/glyphs list &7- усі id;  &d/glyphs energy [гравець] &7- скільки енергії"));
             s.sendMessage(text("&d/glyphs reload &7- перечитати config.yml"));
@@ -221,6 +224,13 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
                 reloadConfig();
                 Recipes.register(this);
                 s.sendMessage(text("&aQuestGlyphs: налаштування перечитано."));
+            }
+            case "menu" -> {
+                if (!(s instanceof Player p)) {
+                    s.sendMessage(text("&cМеню відкривається лише гравцю."));
+                    return true;
+                }
+                menu.open(p, 0);
             }
             case "list" -> s.sendMessage(text("&7" + String.join(", ", giveIds())));
             case "energy" -> {
@@ -259,7 +269,7 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
                 }
                 s.sendMessage(text("&aВидано " + p.getName() + ": " + a[2] + " ×" + n));
             }
-            default -> s.sendMessage(text("&c/glyphs give|list|energy|reload"));
+            default -> s.sendMessage(text("&c/glyphs menu|give|list|energy|reload"));
         }
         return true;
     }
@@ -268,7 +278,7 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
     public List<String> onTabComplete(CommandSender s, Command cmd, String label, String[] a) {
         List<String> opts = new ArrayList<>();
         if (a.length == 1) {
-            opts.addAll(List.of("give", "list", "energy", "reload"));
+            opts.addAll(List.of("menu", "give", "list", "energy", "reload"));
         } else if (a.length == 2 && (a[0].equalsIgnoreCase("give") || a[0].equalsIgnoreCase("energy"))) {
             Bukkit.getOnlinePlayers().forEach(p -> opts.add(p.getName()));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
