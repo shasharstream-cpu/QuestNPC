@@ -8,3 +8,8 @@ NPC зі скінами, діалогами, торгівлею, квестам�
 - Що нового: [CHANGELOG.md](CHANGELOG.md)
 
 Збірка (потрібні JDK 25 і Maven): `mvn package`, готовий jar буде в `target/`.
+
+## Аддони
+
+- [QuestGlyphs](addons/QuestGlyphs/README.md): гліфи-Потоки для зброї й броні, заряджені аметисти, шкатулка,
+  станції заряджання й заряджена зброя. Збірка: `mvn -f addons/QuestGlyphs/pom.xml package`.

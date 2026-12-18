@@ -1,7 +1,13 @@
 {
   "pack": {
-    "min_format": [84, 0],
-    "max_format": [120, 0],
-    "description": "QuestNPC: Стіл гліфів"
+    "min_format": [
+      84,
+      0
+    ],
+    "max_format": [
+      120,
+      0
+    ],
+    "description": "QuestGlyphs: гліфи, аметисти, станції, руни"
   }
 }

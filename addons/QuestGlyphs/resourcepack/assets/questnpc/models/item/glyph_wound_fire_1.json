@@ -1,6 +1,0 @@
-{
-  "parent": "minecraft:item/generated",
-  "textures": {
-    "layer0": "questnpc:item/glyph_wound_fire_1"
-  }
-}

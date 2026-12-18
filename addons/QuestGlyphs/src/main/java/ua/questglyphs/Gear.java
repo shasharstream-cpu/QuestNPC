@@ -303,9 +303,21 @@ final class Gear implements Listener {
 
     @EventHandler
     public void onAnvil(PrepareAnvilEvent e) {
+        ItemStack first = e.getInventory().getFirstItem();
         ItemStack second = e.getInventory().getSecondItem();
-        if (glyphOf(second) != null || pl.energy.isAmethyst(second)) {
+        if (glyphOf(second) != null || pl.energy.isAmethyst(second) || pl.energy.isAmethyst(first)) {
             e.setResult(null);
+        }
+    }
+
+    /** Точило не «ремонтує» аметисти (у них смужка заряду, а не міцності). */
+    @EventHandler
+    public void onGrind(org.bukkit.event.inventory.PrepareGrindstoneEvent e) {
+        for (ItemStack it : new ItemStack[]{e.getInventory().getUpperItem(), e.getInventory().getLowerItem()}) {
+            if (pl.energy.isAmethyst(it) || glyphOf(it) != null) {
+                e.setResult(null);
+                return;
+            }
         }
     }
 

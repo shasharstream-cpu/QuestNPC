@@ -1,0 +1,191 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/entropy",
+        "questglyphs:trims/entity/humanoid_leggings/entropy"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_entropy": "questglyphs:trims/color_palettes/entropy"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/progression",
+        "questglyphs:trims/entity/humanoid_leggings/progression"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_progression": "questglyphs:trims/color_palettes/progression"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/gravity",
+        "questglyphs:trims/entity/humanoid_leggings/gravity"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_gravity": "questglyphs:trims/color_palettes/gravity"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/regression",
+        "questglyphs:trims/entity/humanoid_leggings/regression"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_regression": "questglyphs:trims/color_palettes/regression"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/storm",
+        "questglyphs:trims/entity/humanoid_leggings/storm"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_storm": "questglyphs:trims/color_palettes/storm"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/frost",
+        "questglyphs:trims/entity/humanoid_leggings/frost"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_frost": "questglyphs:trims/color_palettes/frost"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/glide",
+        "questglyphs:trims/entity/humanoid_leggings/glide"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_glide": "questglyphs:trims/color_palettes/glide"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/journey",
+        "questglyphs:trims/entity/humanoid_leggings/journey"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_journey": "questglyphs:trims/color_palettes/journey"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/adhesion",
+        "questglyphs:trims/entity/humanoid_leggings/adhesion"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_adhesion": "questglyphs:trims/color_palettes/adhesion"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/detonation",
+        "questglyphs:trims/entity/humanoid_leggings/detonation"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_detonation": "questglyphs:trims/color_palettes/detonation"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/impulse",
+        "questglyphs:trims/entity/humanoid_leggings/impulse"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_impulse": "questglyphs:trims/color_palettes/impulse"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/echo",
+        "questglyphs:trims/entity/humanoid_leggings/echo"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_echo": "questglyphs:trims/color_palettes/echo"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/lightness",
+        "questglyphs:trims/entity/humanoid_leggings/lightness"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_lightness": "questglyphs:trims/color_palettes/lightness"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/current",
+        "questglyphs:trims/entity/humanoid_leggings/current"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_current": "questglyphs:trims/color_palettes/current"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/light",
+        "questglyphs:trims/entity/humanoid_leggings/light"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_light": "questglyphs:trims/color_palettes/light"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/shadow",
+        "questglyphs:trims/entity/humanoid_leggings/shadow"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_shadow": "questglyphs:trims/color_palettes/shadow"
+      }
+    },
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": [
+        "questglyphs:trims/entity/humanoid/time",
+        "questglyphs:trims/entity/humanoid_leggings/time"
+      ],
+      "palette_key": "questglyphs:trims/color_palettes/key",
+      "permutations": {
+        "qg_time": "questglyphs:trims/color_palettes/time"
+      }
+    }
+  ]
+}
