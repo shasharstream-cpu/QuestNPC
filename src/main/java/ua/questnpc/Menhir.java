@@ -76,6 +76,39 @@ final class Menhir implements Listener {
         load();
         Bukkit.getPluginManager().registerEvents(this, pl);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickAll, 40L, 20L);
+        hookGraves();
+    }
+
+    /**
+     * AxGraves за замовчуванням забирає речі в могилу навіть при keepInventory (override-keep-inventory).
+     * Тому для гравця, якого тримає менгір, скасовуємо його GravePreSpawnEvent: речі лишаються в інвентарі.
+     * Підключення через рефлексію, без залежності при компіляції.
+     */
+    @SuppressWarnings("unchecked")
+    private void hookGraves() {
+        if (Bukkit.getPluginManager().getPlugin("AxGraves") == null) {
+            return;
+        }
+        try {
+            Class<?> c = Class.forName("com.artillexstudios.axgraves.api.events.GravePreSpawnEvent", true,
+                Bukkit.getPluginManager().getPlugin("AxGraves").getClass().getClassLoader());
+            java.lang.reflect.Method getPlayer = c.getMethod("getPlayer");
+            Bukkit.getPluginManager().registerEvent((Class<? extends org.bukkit.event.Event>) c, this, EventPriority.HIGHEST, (l, ev) -> {
+                if (!c.isInstance(ev) || !(ev instanceof org.bukkit.event.Cancellable cancel)) {
+                    return;
+                }
+                try {
+                    Object o = getPlayer.invoke(ev);
+                    if (o instanceof Player p && pending.containsKey(p.getUniqueId())) {
+                        cancel.setCancelled(true);
+                    }
+                } catch (ReflectiveOperationException ignored) {
+                }
+            }, pl, false);
+            pl.getLogger().info("Менгір: AxGraves знайдено, могила не створюється, поки гравця тримає менгір.");
+        } catch (ReflectiveOperationException | ClassCastException ex) {
+            pl.getLogger().warning("Менгір: не вдалося підключитися до AxGraves (" + ex.getMessage() + "). Речі можуть потрапити в могилу.");
+        }
     }
 
     void stop() {
