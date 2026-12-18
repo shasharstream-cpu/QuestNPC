@@ -8,7 +8,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 
 /**
- * Публічне API QuestNPC для аддонів (з 0.20.0).
+ * Публічне API QuestNPC для аддонів (з 0.22.0).
  *
  * <p>Отримати: {@code Bukkit.getServicesManager().load(QuestNpcApi.class)}.
  * Усі методи викликаються лише з основного потоку сервера.

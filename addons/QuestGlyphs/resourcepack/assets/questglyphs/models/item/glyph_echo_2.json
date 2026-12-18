@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "questglyphs:item/glyph_echo_2"
+  }
+}

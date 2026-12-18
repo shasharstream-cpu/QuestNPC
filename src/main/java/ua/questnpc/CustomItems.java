@@ -83,6 +83,9 @@ final class CustomItems implements Listener {
         List<String> perks = new ArrayList<>();
         List<String> bonus = new ArrayList<>();
         boolean noEnchant;
+        /** v0.21.0: заряджена зброя: скільки шкоди треба завдати (0 = звичайна зброя) і унікальний удар «тип:шкода». */
+        int charge;
+        String strike = "shockwave:8";
     }
 
     static final class ArmorSet {
@@ -127,6 +130,39 @@ final class CustomItems implements Listener {
     private final NamespacedKey keyBagData;
     private final NamespacedKey keyBagIds;
     private final NamespacedKey keySet;
+    private final NamespacedKey keyChargeMax;
+    private final NamespacedKey keyStrike;
+
+    /** v0.21.0: унікальні удари зарядженої зброї (виконує аддон QuestGlyphs). */
+    static final Map<String, String> STRIKES = new java.util.LinkedHashMap<>();
+
+    static {
+        STRIKES.put("shockwave", "Ударна хвиля");
+        STRIKES.put("fire", "Вогняний розтин");
+        STRIKES.put("chain", "Ланцюг блискавок");
+        STRIKES.put("blood", "Кривавий випад");
+        STRIKES.put("dash", "Ривок-проріз");
+    }
+
+    static String strikeName(String strike) {
+        String k = strike == null ? "" : strike.split(":")[0].trim().toLowerCase(Locale.ROOT);
+        return STRIKES.getOrDefault(k, k);
+    }
+
+    static boolean validStrike(String strike) {
+        String[] a = strike.split(":");
+        if (!STRIKES.containsKey(a[0].trim())) {
+            return false;
+        }
+        if (a.length > 1) {
+            try {
+                return Double.parseDouble(a[1].trim()) > 0;
+            } catch (NumberFormatException ex) {
+                return false;
+            }
+        }
+        return true;
+    }
     final Map<String, Item> items = new LinkedHashMap<>();
     final Map<String, ArmorSet> sets = new LinkedHashMap<>();
     final Map<String, Rec> recipes = new LinkedHashMap<>();
@@ -139,6 +175,8 @@ final class CustomItems implements Listener {
         this.keyBagData = new NamespacedKey(plugin, "amulet_bag_data");
         this.keyBagIds = new NamespacedKey(plugin, "amulet_bag_ids");
         this.keySet = new NamespacedKey(plugin, "armor_set");
+        this.keyChargeMax = new NamespacedKey(plugin, "charge_max");
+        this.keyStrike = new NamespacedKey(plugin, "strike");
         this.file = new File(plugin.getDataFolder(), "items.yml");
     }
 
@@ -345,6 +383,8 @@ final class CustomItems implements Listener {
                 it.perks = new ArrayList<>(s.getStringList("perks"));
                 it.bonus = new ArrayList<>(s.getStringList("bonus"));
                 it.noEnchant = s.getBoolean("no-enchant", false);
+                it.charge = Math.max(0, s.getInt("charge", 0));
+                it.strike = s.getString("strike", "shockwave:8");
                 items.put(id, it);
             }
         }
@@ -418,6 +458,8 @@ final class CustomItems implements Listener {
             y.set(b + "perks", it.perks);
             y.set(b + "bonus", it.bonus);
             y.set(b + "no-enchant", it.noEnchant);
+            y.set(b + "charge", it.charge);
+            y.set(b + "strike", it.strike);
         }
         for (ArmorSet a : sets.values()) {
             String b = "sets." + a.id + ".";
@@ -489,6 +531,10 @@ final class CustomItems implements Listener {
         for (String l : d.lore) {
             lore.add(pl.text(l));
         }
+        if (d.charge > 0) {
+            lore.add(pl.text("&e⚡ Заряджена зброя: &7завдай " + d.charge + " шкоди, і відкриється"));
+            lore.add(pl.text("&7удар &6" + strikeName(d.strike) + "&7. Бий у стрибку."));
+        }
         if (!lore.isEmpty()) {
             meta.lore(lore);
         }
@@ -505,6 +551,11 @@ final class CustomItems implements Listener {
             meta.setEnchantmentGlintOverride(true);
         }
         meta.getPersistentDataContainer().set(keyItem, PersistentDataType.STRING, d.id);
+        if (d.charge > 0) {
+            // v0.21.0: дані для аддона QuestGlyphs, що веде заряд і унікальний удар
+            meta.getPersistentDataContainer().set(keyChargeMax, PersistentDataType.INTEGER, d.charge);
+            meta.getPersistentDataContainer().set(keyStrike, PersistentDataType.STRING, d.strike);
+        }
         st.setItemMeta(meta);
         return st;
     }
@@ -825,9 +876,16 @@ final class CustomItems implements Listener {
             p.sendMessage(pl.text("&cБонус шкоди " + bb));
             return false;
         }
+        String strike = QuestNPC.clean(v.apply("istrike"), "shockwave:8").toLowerCase(Locale.ROOT);
+        if (!validStrike(strike)) {
+            p.sendMessage(pl.text("&cУдар має вигляд тип:шкода. Типи: " + String.join(", ", STRIKES.keySet()) + ". Напр. fire:8."));
+            return false;
+        }
         it.perks = iperks;
         it.bonus = ibonus;
         it.holdEffects = eff;
+        it.charge = Math.max(0, intOf(QuestNPC.clean(v.apply("icharge"), "0"), 0));
+        it.strike = strike;
         return true;
     }
 
@@ -841,6 +899,8 @@ final class CustomItems implements Listener {
         in.add(pl.block("ieff", "Ефекти, поки предмет у руці (ЕФЕКТ:рівень, по рядку)", String.join("\n", it.holdEffects), 200));
         in.add(pl.block("ibonus", "Бонус шкоди по цілях, по рядку: ЦІЛЬ|число (UNDEAD|3 = +3 проти нежиті). Цілі: " + TARGET_HELP, String.join("\n", it.bonus), 400));
         in.add(pl.block("iperks", "Здібності, поки предмет у руці: ТРИГЕР|дія|шанс%|перезарядка_с (див. бібліотеку)", String.join("\n", it.perks), 800));
+        in.add(pl.line("icharge", "Заряджена зброя (потрібен аддон QuestGlyphs): скільки шкоди треба завдати для заряду (0 = вимкнено)", String.valueOf(it.charge), 6));
+        in.add(pl.line("istrike", "Унікальний удар тип:шкода. Типи: " + String.join(", ", STRIKES.keySet()), it.strike, 40));
         List<ActionButton> b = new ArrayList<>();
         b.add(pl.btn("&aЗберегти", v -> pl.sync(() -> {
             if (applyItem(p, it, v)) {
