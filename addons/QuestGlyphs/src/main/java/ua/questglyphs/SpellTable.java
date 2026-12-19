@@ -290,7 +290,7 @@ final class SpellTable {
         }
         ItemStack parch = parchment(d);
         if (parch != null) {
-            spawnVis(b.getLocation().add(0.5, 0.83, 0.5), parch, Display.Billboard.FIXED,
+            spawnVis(b.getLocation().add(0.5, 0.80, 0.5), parch, Display.Billboard.FIXED,
                     new AxisAngle4f((float) Math.toRadians(-90), 1, 0, 0), 0.45f);
         }
     }
