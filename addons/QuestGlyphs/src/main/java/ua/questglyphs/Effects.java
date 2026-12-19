@@ -52,10 +52,14 @@ final class Effects implements Listener {
     private final Map<UUID, double[]> barriers = new HashMap<>();
     private final Set<UUID> frostBarrier = new HashSet<>();
     private final Map<UUID, BukkitRunnable> lights = new HashMap<>();
+    /** Хагалаз на бафі: до коли нападники отримують відкидання й шкоду. */
+    private final Map<UUID, Long> thorns = new HashMap<>();
+    private NamespacedKey rendKey;
 
     Effects(Magic pl) {
         this.pl = pl;
         this.summonKey = new NamespacedKey(pl.plugin, "magic_summon");
+        this.rendKey = new NamespacedKey(pl.plugin, "magic_rend");
     }
 
     void stop() {
@@ -97,7 +101,7 @@ final class Effects implements Listener {
             return;
         }
         if (inc.summon()) {
-            summon(p, inc.element(), inc.has(Sigil.URUZ), inc.has(Sigil.BERKANO) ? 2 : 1, inc.has(Sigil.WUNJO));
+            summon(p, inc.element(), inc.form(), inc.has(Sigil.URUZ), inc.has(Sigil.BERKANO) ? 2 : 1, inc.has(Sigil.WUNJO), inc.has(Sigil.HAGALAZ));
             return;
         }
         generic(p, inc.element(), inc.form(), inc.powers(), focus, 1.0);
@@ -189,7 +193,11 @@ final class Effects implements Listener {
 
     private void bolt(Player p, org.bukkit.Color col, Vector direction, double speed, double range, Particle trail,
                       Consumer<Location> onBlock, Consumer<LivingEntity> onHit) {
-        Location start = p.getEyeLocation().add(direction.clone().normalize().multiply(0.4));
+        bolt(p, p.getEyeLocation().add(direction.clone().normalize().multiply(0.4)), col, direction, speed, range, trail, onBlock, onHit);
+    }
+
+    private void bolt(Player p, Location start, org.bukkit.Color col, Vector direction, double speed, double range, Particle trail,
+                      Consumer<Location> onBlock, Consumer<LivingEntity> onHit) {
         Vector dir = direction.clone().normalize();
         Particle.DustOptions dd = dust(col, 1.2f);
         new BukkitRunnable() {
@@ -783,7 +791,7 @@ final class Effects implements Listener {
             }
             case INGWAZ -> wall(p, el, multi ? 11 : 7, (int) (160 * dur), 2 * mul, 1.0, rend);
             case EHWAZ -> dash(p, el, 4 * mul, dur, rend);
-            case MANNAZ -> buff(p, p, el, dur, mul > 1.3);
+            case MANNAZ -> buff(p, p, el, dur, mul > 1.3, rend);
             case GEBO -> {
                 List<Player> targets = new ArrayList<>();
                 if (multi) {
@@ -798,7 +806,7 @@ final class Effects implements Listener {
                     targets.add(r != null && r.getHitEntity() instanceof Player o ? o : p);
                 }
                 for (Player t : targets) {
-                    buff(p, t, el, dur, mul > 1.3);
+                    buff(p, t, el, dur, mul > 1.3, rend);
                     if (!t.equals(p)) {
                         line(p.getEyeLocation(), t.getLocation().add(0, 1, 0), dust(col, 0.8f));
                     }
@@ -873,7 +881,11 @@ final class Effects implements Listener {
     }
 
     /** Благословення стихії на гравця (Манназ - на себе, Гебо - на союзника). */
-    private void buff(Player caster, Player t, Sigil el, double dur, boolean strong) {
+    private void buff(Player caster, Player t, Sigil el, double dur, boolean strong, boolean rend) {
+        if (rend) {
+            thorns.put(t.getUniqueId(), System.currentTimeMillis() + (long) (10_000 * dur));
+            t.getWorld().spawnParticle(Particle.CRIT, t.getLocation().add(0, 1, 0), 20, 0.4, 0.6, 0.4, 0.2);
+        }
         int amp = strong ? 1 : 0;
         java.util.function.BiConsumer<PotionEffectType, int[]> add = (type, v) ->
                 t.addPotionEffect(new PotionEffect(type, (int) (v[0] * 20 * dur), v[1], false, true));
@@ -1111,9 +1123,28 @@ final class Effects implements Listener {
         };
     }
 
-    private void summon(Player p, Sigil el, boolean strong, int durMul, boolean multi) {
-        String name = summonName(el, strong);
-        Location at = p.getLocation().add(Caster.flat(p.getLocation().getDirection()).multiply(2)).add(0, 0.2, 0);
+    private void summon(Player p, Sigil el, Sigil form, boolean strong, int durMul, boolean multi, boolean rend) {
+        String name = summonName(el, strong) + (form != null ? " · " + summonRole(form) : "");
+        Location at = form == Sigil.JERA ? lookPoint(p, 24)
+                : p.getLocation().add(Caster.flat(p.getLocation().getDirection()).multiply(2)).add(0, 0.2, 0);
+        Player ward = p;
+        if (form == Sigil.GEBO) {
+            RayTraceResult rr = p.getWorld().rayTraceEntities(p.getEyeLocation(), p.getLocation().getDirection(), 24, 0.6,
+                    e -> e instanceof Player && !e.equals(p));
+            if (rr != null && rr.getHitEntity() instanceof Player o) {
+                ward = o;
+                at = o.getLocation().add(1, 0.2, 0);
+                line(p.getEyeLocation(), o.getLocation().add(0, 1, 0), dust(el.color(), 0.9f));
+            }
+        }
+        LivingEntity prey = null;
+        if (form == Sigil.TIWAZ) {
+            RayTraceResult rr = p.getWorld().rayTraceEntities(p.getEyeLocation(), p.getLocation().getDirection(), 30, 0.8, e -> hostile(p, e));
+            if (rr != null && rr.getHitEntity() instanceof LivingEntity le) {
+                prey = le;
+                le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 200, 0, false, false));
+            }
+        }
         int count = (el == Sigil.RAIDHO ? 3 : 1) + (multi ? 1 : 0);
         Class<? extends LivingEntity> type = switch (el) {
             case KENAZ -> org.bukkit.entity.Blaze.class;
@@ -1145,6 +1176,30 @@ final class Effects implements Listener {
                     }
                 }
                 m.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, life, 0, false, false));
+                if (rend) {
+                    m.getPersistentDataContainer().set(rendKey, PersistentDataType.BYTE, (byte) 1);
+                }
+                if (form == Sigil.EHWAZ) {
+                    for (var at2 : new org.bukkit.attribute.Attribute[]{org.bukkit.attribute.Attribute.MOVEMENT_SPEED, org.bukkit.attribute.Attribute.FLYING_SPEED}) {
+                        var ai = m.getAttribute(at2);
+                        if (ai != null) {
+                            ai.setBaseValue(ai.getBaseValue() * 1.8);
+                        }
+                    }
+                }
+                if (form == Sigil.TIWAZ) {
+                    var ad = m.getAttribute(org.bukkit.attribute.Attribute.ATTACK_DAMAGE);
+                    if (ad != null) {
+                        ad.setBaseValue(ad.getBaseValue() * 1.5);
+                    }
+                }
+                if (form == Sigil.INGWAZ || form == Sigil.JERA) {
+                    m.setAI(false);
+                }
+                if (form == Sigil.JERA) {
+                    m.setInvisible(true);
+                    m.setCustomNameVisible(false);
+                }
                 if (m instanceof IronGolem g) {
                     g.setPlayerCreated(true);
                 }
@@ -1167,20 +1222,41 @@ final class Effects implements Listener {
             });
             p.getWorld().spawnParticle(Particle.DUST, l.clone().add(0, 1, 0), 40, 0.5, 0.8, 0.5, 0, dust(el.color(), 1.5f));
             p.getWorld().spawnParticle(trail(el), l.clone().add(0, 1, 0), 20, 0.4, 0.6, 0.4, 0.05);
-            control(p, mob, el, life);
+            control(p, mob, el, life, form, ward, prey, rend);
         }
         p.getWorld().playSound(at, Sound.ENTITY_EVOKER_CAST_SPELL, 1f, 0.8f);
         p.getWorld().playSound(at, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 0.8f, 1.2f);
     }
 
-    /** Поведінка призваного духа: б'є ворогів поруч, тримається власника, зникає за часом. */
-    private void control(Player p, LivingEntity mob, Sigil el, int life) {
+    static String summonRole(Sigil form) {
+        return switch (form) {
+            case ANSUZ -> "стрілець";
+            case EIHWAZ -> "вартовий кола";
+            case INGWAZ -> "вежа";
+            case EHWAZ -> "швидкий";
+            case MANNAZ -> "охоронець";
+            case GEBO -> "дар союзнику";
+            case TIWAZ -> "мисливець";
+            case JERA -> "засідка";
+            default -> "";
+        };
+    }
+
+    /**
+     * Поведінка призваного духа: б'є ворогів поруч, тримається підопічного, зникає за часом.
+     * Форма міняє роль: стрілець і вежа стріляють стихією, вартовий кола кружляє довкола й б'є аурою,
+     * охоронець не відходить від власника, мисливець переслідує позначену ціль, засідка чекає невидимою.
+     */
+    private void control(Player p, LivingEntity mob, Sigil el, int life, Sigil form, Player ward, LivingEntity prey, boolean rend) {
         new BukkitRunnable() {
             int t;
+            double orbit;
+            boolean sleeping = form == Sigil.JERA;
 
             @Override
             public void run() {
                 t += 10;
+                Player keeper = ward.isOnline() ? ward : p;
                 if (!mob.isValid() || t >= life || !p.isOnline()) {
                     if (mob.isValid()) {
                         mob.getWorld().spawnParticle(Particle.DUST, mob.getLocation().add(0, 1, 0), 30, 0.5, 0.8, 0.5, 0, dust(el.color(), 1.3f));
@@ -1189,31 +1265,74 @@ final class Effects implements Listener {
                     cancel();
                     return;
                 }
+                if (sleeping) {
+                    mob.getWorld().spawnParticle(Particle.DUST, mob.getLocation().add(0, 0.1, 0), 2, 0.4, 0, 0.4, 0, dust(el.color(), 0.7f));
+                    if (around(p, mob.getLocation(), 4).isEmpty()) {
+                        return;
+                    }
+                    sleeping = false;
+                    mob.setInvisible(false);
+                    mob.setCustomNameVisible(true);
+                    mob.setAI(true);
+                    mob.getWorld().spawnParticle(Particle.EXPLOSION, mob.getLocation().add(0, 1, 0), 1);
+                    mob.getWorld().spawnParticle(trail(el), mob.getLocation().add(0, 1, 0), 30, 0.6, 0.8, 0.6, 0.08);
+                    mob.getWorld().playSound(mob.getLocation(), Sound.ENTITY_EVOKER_FANGS_ATTACK, 1f, 0.8f);
+                }
+                Location home = keeper.getLocation();
+                double reach = form == Sigil.MANNAZ || form == Sigil.GEBO ? 6 : 16;
                 LivingEntity best = null;
                 double bd = 16 * 16;
-                for (Entity e : mob.getNearbyEntities(16, 8, 16)) {
-                    if (e instanceof org.bukkit.entity.Enemy && hostile(p, e) && e.getLocation().distanceSquared(mob.getLocation()) < bd) {
-                        bd = e.getLocation().distanceSquared(mob.getLocation());
-                        best = (LivingEntity) e;
-                    }
-                }
-                if (mob instanceof org.bukkit.entity.Mob m) {
-                    if (best != null && (m.getTarget() == null || m.getTarget().isDead())) {
-                        m.setTarget(best);
-                    } else if (best == null && p.getWorld().equals(m.getWorld())) {
-                        double d = p.getLocation().distanceSquared(m.getLocation());
-                        if (d > 24 * 24) {
-                            m.teleport(p.getLocation());
-                        } else if (d > 36) {
-                            m.getPathfinder().moveTo(p.getLocation());
+                if (prey != null && prey.isValid() && !prey.isDead() && prey.getWorld().equals(mob.getWorld())) {
+                    best = prey;
+                    bd = prey.getLocation().distanceSquared(mob.getLocation());
+                } else {
+                    Location c = form == Sigil.MANNAZ || form == Sigil.GEBO ? home : mob.getLocation();
+                    for (Entity e : c.getWorld().getNearbyEntities(c, reach, 8, reach)) {
+                        double d = e.getLocation().distanceSquared(mob.getLocation());
+                        if (e instanceof org.bukkit.entity.Enemy && hostile(p, e) && d < bd) {
+                            bd = d;
+                            best = (LivingEntity) e;
                         }
                     }
                 }
+                boolean sameWorld = keeper.getWorld().equals(mob.getWorld());
+                if (form == Sigil.EIHWAZ && sameWorld) {
+                    orbit += 0.6;
+                    Location o = home.clone().add(Math.cos(orbit) * 3, 0.3, Math.sin(orbit) * 3);
+                    o.setDirection(home.toVector().subtract(o.toVector()));
+                    mob.teleport(o);
+                    if (t % 40 == 0) {
+                        for (LivingEntity le : around(p, mob.getLocation(), 3)) {
+                            hit(p, el, le, 3, 1, rend);
+                        }
+                        mob.getWorld().spawnParticle(trail(el), mob.getLocation().add(0, 0.8, 0), 15, 1.2, 0.4, 1.2, 0.02);
+                    }
+                } else if (mob instanceof org.bukkit.entity.Mob m && m.hasAI()) {
+                    if (best != null && (m.getTarget() == null || m.getTarget().isDead() || best == prey)) {
+                        m.setTarget(best);
+                    } else if (best == null && sameWorld) {
+                        double d = home.distanceSquared(m.getLocation());
+                        double leash = form == Sigil.MANNAZ || form == Sigil.GEBO ? 16 : 36;
+                        if (d > 24 * 24) {
+                            m.teleport(home);
+                        } else if (d > leash) {
+                            m.getPathfinder().moveTo(home);
+                        }
+                    }
+                }
+                // стрілець і вежа: снаряди стихії з духа
+                if ((form == Sigil.ANSUZ && t % 30 == 0 || form == Sigil.INGWAZ && t % 20 == 0) && best != null && bd < 16 * 16) {
+                    Location from = mob.getEyeLocation();
+                    Vector dir = best.getLocation().add(0, best.getHeight() / 2, 0).toVector().subtract(from.toVector());
+                    bolt(p, from.clone().add(dir.clone().normalize().multiply(0.6)), el.color(), dir, 1.2, 20, trail(el),
+                            loc -> loc.getWorld().spawnParticle(trail(el), loc, 5, 0.1, 0.1, 0.1, 0.02),
+                            le -> hit(p, el, le, 3, 1, rend));
+                }
                 // духи без власної атаки
                 if (t % 30 == 0) {
-                    if (el == Sigil.LAGUZ && p.getWorld().equals(mob.getWorld()) && p.getLocation().distanceSquared(mob.getLocation()) < 144) {
+                    if (el == Sigil.LAGUZ && keeper.getWorld().equals(mob.getWorld()) && home.distanceSquared(mob.getLocation()) < 144) {
                         healPlayers(p, mob.getLocation(), 6, 3);
-                        line(mob.getLocation().add(0, 0.5, 0), p.getLocation().add(0, 1, 0), dust(el.color(), 0.9f));
+                        line(mob.getLocation().add(0, 0.5, 0), keeper.getLocation().add(0, 1, 0), dust(el.color(), 0.9f));
                     } else if ((el == Sigil.SOWILO || el == Sigil.THURISAZ) && best != null && bd < 100) {
                         line(mob.getLocation().add(0, 0.6, 0), best.getLocation().add(0, 1, 0), dust(el.color(), 1.1f));
                         if (el == Sigil.THURISAZ) {
@@ -1227,6 +1346,37 @@ final class Effects implements Listener {
                 }
             }
         }.runTaskTimer(pl.plugin, 10L, 10L);
+    }
+
+    /** Шипи (Хагалаз на бафі) і розривні удари духів (Хагалаз у призові). */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onRend(EntityDamageByEntityEvent e) {
+        Entity damager = e.getDamager();
+        if (damager instanceof org.bukkit.entity.Projectile pr && pr.getShooter() instanceof Entity sh) {
+            damager = sh;
+        }
+        if (e.getEntity() instanceof Player t && damager instanceof LivingEntity att && !att.equals(t)) {
+            Long until = thorns.get(t.getUniqueId());
+            if (until != null) {
+                if (until < System.currentTimeMillis()) {
+                    thorns.remove(t.getUniqueId());
+                } else {
+                    Vector away = att.getLocation().toVector().subtract(t.getLocation().toVector()).setY(0);
+                    if (away.lengthSquared() > 0.01) {
+                        att.setVelocity(away.normalize().multiply(1.2).setY(0.45));
+                    }
+                    att.damage(2, t);
+                    att.getWorld().spawnParticle(Particle.CRIT, att.getLocation().add(0, 1, 0), 12, 0.3, 0.5, 0.3, 0.3);
+                }
+            }
+        }
+        if (damager.getPersistentDataContainer().has(rendKey, PersistentDataType.BYTE) && e.getEntity() instanceof LivingEntity victim) {
+            Vector away = victim.getLocation().toVector().subtract(damager.getLocation().toVector()).setY(0);
+            if (away.lengthSquared() > 0.01) {
+                victim.setVelocity(victim.getVelocity().add(away.normalize().multiply(0.9).setY(0.4)));
+            }
+            victim.getWorld().spawnParticle(Particle.CRIT, victim.getLocation().add(0, 1, 0), 10, 0.3, 0.5, 0.3, 0.3);
+        }
     }
 
     // ================================================================== нові іменні заклинання

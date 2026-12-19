@@ -82,9 +82,16 @@ record Incant(List<Sigil> sigils, Spell named, Sigil element, Sigil form, Set<Si
             cd = 3;
             title = "Дика магія";
         } else if (element != null && powers.contains(Sigil.OTHALA)) {
-            comps.put(element.comp, 1);
+            if (!powers.contains(Sigil.FEHU)) {
+                comps.put(element.comp, 1);
+            }
             cd = powers.contains(Sigil.URUZ) ? 120 : 60;
-            title = Effects.summonName(element, powers.contains(Sigil.URUZ));
+            title = Effects.summonName(element, powers.contains(Sigil.URUZ)) + (form != null ? " · " + Effects.summonRole(form) : "");
+            for (Sigil p : powers) {
+                if (p != Sigil.OTHALA && p != Sigil.URUZ) {
+                    title += " · " + p.word;
+                }
+            }
         } else {
             if (level >= 2 && !powers.contains(Sigil.FEHU)) {
                 comps.merge(Comp.AMETHYST_DUST, 1, Integer::sum);
