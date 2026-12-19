@@ -25,7 +25,7 @@ import org.joml.Vector3f;
 /**
  * Стіл Заклинача без меню: усе кладеться прямо на стіл.
  * ПКМ сигілом - покласти сигіл (до трьох), ПКМ пергаментом - покласти пергамент,
- * ПКМ зарядженим аметистом - ритуал: енергія з аметиста в руці, сувій вилітає гравцю, сигіли лишаються на столі.
+ * ПКМ зарядженим аметистом - ритуал: енергія з аметиста в руці, сигіли згоряють, сувій вилітає гравцю.
  * ПКМ порожньою рукою - що вийде; Шифт+ПКМ порожньою рукою - забрати все назад.
  * Вміст зберігається в PDC моделі столу, предмети на столі - окремі ItemDisplay з міткою spell_vis.
  */
@@ -208,6 +208,7 @@ final class SpellTable {
         }
         m.items.writeParchment(parch, list);
         setParchment(d, null);
+        setSigils(d, List.of());
         refresh(b, d);
         Incant inc = Incant.of(list, null);
         // промені від сигілів до центру
@@ -215,6 +216,7 @@ final class SpellTable {
         Particle.DustOptions dust = new Particle.DustOptions(inc.color(), 1.0f);
         for (int i = 0; i < list.size(); i++) {
             Location from = sigilSpot(b, i, list.size());
+            b.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME, from, 8, 0.08, 0.12, 0.08, 0.01);
             Vector v = top.toVector().subtract(from.toVector());
             for (double t = 0; t <= 1; t += 0.1) {
                 b.getWorld().spawnParticle(Particle.DUST, from.clone().add(v.clone().multiply(t)), 1, 0, 0, 0, 0,
