@@ -1,5 +1,5 @@
 """Менгір відродження: текстури, Java-модель (questnpc:block/menhir) і прев'ю.
-Запуск: python3 tools/menhir/gen_menhir.py <тека-виходу>"""
+Запуск: python3 tools/menhir/gen_menhir.py resourcepack  (з кореня репозиторію), потім перенести menhir_bedrock_model.json у tools/menhir/"""
 import json, os, random, sys
 from PIL import Image
 

@@ -51,7 +51,13 @@ final class Menhir implements Listener {
         int minutes = 5;
         Material cost = Material.DIAMOND;
         int amount = 1;
+        /** Менгір з моделлю: два бар'єри (loc і loc+1) і ItemDisplay з моделлю questnpc:menhir. */
+        boolean model;
+        UUID display;
     }
+
+    /** Стан jigsaw, який Bedrock-гравцям малюється моделлю менгіра (мапінг Geyser з пака QuestGlyphs). */
+    private static final String BEDROCK_FAKE = "minecraft:jigsaw[orientation=up_west]";
 
     private record Bind(String stone, long until) {
     }
@@ -139,6 +145,12 @@ final class Menhir implements Listener {
                 Material m = Material.matchMaterial(s.getString("cost", "DIAMOND"));
                 st.cost = m == null || !m.isItem() ? Material.DIAMOND : m;
                 st.amount = Math.max(1, s.getInt("amount", 1));
+                st.model = s.getBoolean("model", false);
+                try {
+                    String du = s.getString("display");
+                    st.display = du == null ? null : UUID.fromString(du);
+                } catch (IllegalArgumentException ignored) {
+                }
                 stones.put(id, st);
             }
         }
@@ -166,6 +178,10 @@ final class Menhir implements Listener {
             y.set(b + "minutes", st.minutes);
             y.set(b + "cost", st.cost.name());
             y.set(b + "amount", st.amount);
+            if (st.model) {
+                y.set(b + "model", true);
+                y.set(b + "display", st.display == null ? null : st.display.toString());
+            }
         }
         long now = System.currentTimeMillis();
         for (Map.Entry<UUID, Bind> e : binds.entrySet()) {
@@ -195,7 +211,7 @@ final class Menhir implements Listener {
         }
         Location l = b.getLocation();
         for (Stone st : stones.values()) {
-            if (same(st.loc, l)) {
+            if (same(st.loc, l) || (st.model && same(st.loc.clone().add(0, 1, 0), l))) {
                 return st;
             }
         }
@@ -244,8 +260,11 @@ final class Menhir implements Listener {
     private static Location spawnSpot(Stone st) {
         Block base = st.loc.getBlock();
         int[][] offs = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}};
-        for (int dy = 1; dy <= 3; dy++) {
+        for (int dy = st.model ? 0 : 1; dy <= 3; dy++) {
             for (int[] o : offs) {
+                if (st.model && o[0] == 0 && o[1] == 0) {
+                    continue;
+                }
                 Block feet = base.getRelative(o[0], dy, o[1]);
                 Block head = feet.getRelative(0, 1, 0);
                 Block floor = feet.getRelative(0, -1, 0);
@@ -270,6 +289,14 @@ final class Menhir implements Listener {
         }
         e.setCancelled(true);
         Player p = e.getPlayer();
+        if (st.model && isBedrock(p)) {
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                try {
+                    p.sendBlockChange(st.loc, Bukkit.createBlockData(BEDROCK_FAKE));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }, 2L);
+        }
         ItemStack hand = p.getInventory().getItemInMainHand();
         Bind cur = active(p);
         if (hand.getType() != st.cost || hand.getAmount() < st.amount) {
@@ -295,7 +322,7 @@ final class Menhir implements Listener {
         binds.put(p.getUniqueId(), new Bind(st.id, until));
         warned.remove(p.getUniqueId());
         dirty = true;
-        Location c = st.loc.clone().add(0.5, 1.2, 0.5);
+        Location c = st.loc.clone().add(0.5, st.model ? 1.9 : 1.2, 0.5);
         p.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, c, 40, 0.3, 0.6, 0.3, 0.2);
         p.getWorld().spawnParticle(Particle.ENCHANT, c, 60, 0.5, 0.8, 0.5, 0.6);
         p.playSound(st.loc, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 1f, 1f);
@@ -379,7 +406,7 @@ final class Menhir implements Listener {
             if (w == null || !w.isChunkLoaded(st.loc.getBlockX() >> 4, st.loc.getBlockZ() >> 4)) {
                 continue;
             }
-            Location c = st.loc.clone().add(0.5, 1.3, 0.5);
+            Location c = st.loc.clone().add(0.5, st.model ? 2.0 : 1.3, 0.5);
             boolean seen = false;
             for (Player p : w.getPlayers()) {
                 if (p.getLocation().distanceSquared(c) < 32 * 32) {
@@ -395,8 +422,92 @@ final class Menhir implements Listener {
                 w.spawnParticle(Particle.END_ROD, c.clone().add(0, 0.4, 0), 2, 0.2, 0.3, 0.2, 0.01);
             }
         }
+        if (tick % 2 == 0) {
+            sendFakes();
+        }
         if (dirty && tick % 10 == 0) {
             save();
+        }
+    }
+
+    // ============================================================ модель і Bedrock
+
+    static boolean isBedrock(Player p) {
+        return p.getUniqueId().getMostSignificantBits() == 0L || p.getName().startsWith(".");
+    }
+
+    private void sendFakes() {
+        org.bukkit.block.data.BlockData fake;
+        try {
+            fake = Bukkit.createBlockData(BEDROCK_FAKE);
+        } catch (IllegalArgumentException ex) {
+            return;
+        }
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (!isBedrock(p)) {
+                continue;
+            }
+            for (Stone st : stones.values()) {
+                if (st.model && st.loc.getWorld().equals(p.getWorld()) && st.loc.distanceSquared(p.getLocation()) < 64 * 64
+                    && st.loc.getBlock().getType() == Material.BARRIER) {
+                    p.sendBlockChange(st.loc, fake);
+                }
+            }
+        }
+    }
+
+    private org.bukkit.entity.ItemDisplay findDisplay(Stone st) {
+        if (st.display != null && Bukkit.getEntity(st.display) instanceof org.bukkit.entity.ItemDisplay d && d.isValid()) {
+            return d;
+        }
+        Location c = st.loc.clone().add(0.5, 0.5, 0.5);
+        for (org.bukkit.entity.Entity en : c.getWorld().getNearbyEntities(c, 0.6, 0.6, 0.6)) {
+            if (en instanceof org.bukkit.entity.ItemDisplay d && d.getPersistentDataContainer().has(displayKey(), org.bukkit.persistence.PersistentDataType.STRING)) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private org.bukkit.NamespacedKey displayKey() {
+        return new org.bukkit.NamespacedKey(pl, "menhir");
+    }
+
+    /** Ставить модель: бар'єри в loc і loc+1 та ItemDisplay з моделлю questnpc:menhir. */
+    private void build(Stone st, float yaw) {
+        Block base = st.loc.getBlock();
+        base.setType(Material.BARRIER, false);
+        base.getRelative(0, 1, 0).setType(Material.BARRIER, false);
+        org.bukkit.entity.ItemDisplay old = findDisplay(st);
+        if (old != null) {
+            old.remove();
+        }
+        ItemStack it = new ItemStack(Material.PAPER);
+        org.bukkit.inventory.meta.ItemMeta m = it.getItemMeta();
+        m.setItemModel(new org.bukkit.NamespacedKey("questnpc", "menhir"));
+        it.setItemMeta(m);
+        Location c = st.loc.clone().add(0.5, 0.5, 0.5);
+        org.bukkit.entity.ItemDisplay d = c.getWorld().spawn(c, org.bukkit.entity.ItemDisplay.class, x -> {
+            x.setItemStack(it);
+            x.setItemDisplayTransform(org.bukkit.entity.ItemDisplay.ItemDisplayTransform.NONE);
+            x.setRotation(yaw, 0f);
+            x.setPersistent(true);
+            x.setViewRange(2.0f);
+            x.getPersistentDataContainer().set(displayKey(), org.bukkit.persistence.PersistentDataType.STRING, st.id);
+        });
+        st.display = d.getUniqueId();
+    }
+
+    private void unbuild(Stone st) {
+        org.bukkit.entity.ItemDisplay d = findDisplay(st);
+        if (d != null) {
+            d.remove();
+        }
+        for (int dy = 0; dy <= 1; dy++) {
+            Block b = st.loc.getBlock().getRelative(0, dy, 0);
+            if (b.getType() == Material.BARRIER) {
+                b.setType(Material.AIR, false);
+            }
         }
     }
 
@@ -425,7 +536,8 @@ final class Menhir implements Listener {
 
     // ============================================================ команди адміна
 
-    private static final String USAGE = "&d/mizkoprav menhir set [хвилини] [предмет] [кількість] &7- блок, на який дивишся, стає менгіром"
+    private static final String USAGE = "&d/mizkoprav menhir place [хвилини] [предмет] [кількість] &7- поставити менгір з моделлю на блок, на який дивишся"
+        + "\n&d/mizkoprav menhir set [хвилини] [предмет] [кількість] &7- блок, на який дивишся, стає менгіром"
         + "\n&d/mizkoprav menhir remove &7- прибрати менгір, на який дивишся"
         + "\n&d/mizkoprav menhir list &7| &dtp <id> &7| &dclear <нік> &7- зняти прив'язку гравця";
 
@@ -478,6 +590,59 @@ final class Menhir implements Listener {
                 s.sendMessage(pl.text((fresh ? "&aМенгір створено: &f" : "&aМенгір оновлено: &f") + st.id + " &7(" + b.getType().name()
                     + "), плата &f" + costName(st) + "&7, час &f" + st.minutes + " хв"));
             }
+            case "place" -> {
+                if (!(s instanceof Player p)) {
+                    s.sendMessage("Лише з гри.");
+                    return true;
+                }
+                Block t = p.getTargetBlockExact(6);
+                if (t == null || t.getType().isAir()) {
+                    s.sendMessage(pl.text("&cПодивись на землю (до 6 блоків), на яку стане менгір."));
+                    return true;
+                }
+                Block base = t.isReplaceable() ? t : t.getRelative(0, 1, 0);
+                Block top = base.getRelative(0, 1, 0);
+                if (!base.isReplaceable() || !top.isReplaceable() || at(base) != null) {
+                    s.sendMessage(pl.text("&cНад цим блоком потрібно 2 вільні блоки."));
+                    return true;
+                }
+                Stone st = new Stone();
+                int n = 1;
+                while (stones.containsKey("m" + n)) {
+                    n++;
+                }
+                st.id = "m" + n;
+                st.loc = base.getLocation();
+                st.model = true;
+                try {
+                    if (a.length > 2) {
+                        st.minutes = Math.max(1, Math.min(240, Integer.parseInt(a[2])));
+                    }
+                    if (a.length > 3) {
+                        Material m = Material.matchMaterial(a[3]);
+                        if (m == null || !m.isItem() || m.isAir()) {
+                            s.sendMessage(pl.text("&cНевідомий предмет: " + a[3] + " (напр. DIAMOND, EMERALD, GOLD_INGOT)"));
+                            return true;
+                        }
+                        st.cost = m;
+                    }
+                    if (a.length > 4) {
+                        st.amount = Math.max(1, Math.min(64, Integer.parseInt(a[4])));
+                    }
+                } catch (NumberFormatException ex) {
+                    s.sendMessage(pl.text("&cХвилини й кількість мають бути числами."));
+                    return true;
+                }
+                float yaw = Math.round((p.getLocation().getYaw() + 180f) / 90f) * 90f;
+                build(st, yaw);
+                stones.put(st.id, st);
+                save();
+                Location c = base.getLocation().add(0.5, 1.2, 0.5);
+                base.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, c, 50, 0.4, 0.8, 0.4, 0.25);
+                base.getWorld().playSound(c, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 1f, 0.8f);
+                s.sendMessage(pl.text("&aМенгір поставлено: &f" + st.id + "&7, плата &f" + costName(st) + "&7, час &f" + st.minutes
+                    + " хв&7. Змінити: дивлячись на нього, &f/mizkoprav menhir set <хв> [предмет] [к-сть]"));
+            }
             case "remove", "del" -> {
                 Stone st = null;
                 if (a.length > 2) {
@@ -493,10 +658,13 @@ final class Menhir implements Listener {
                     return true;
                 }
                 stones.remove(st.id);
+                if (st.model) {
+                    unbuild(st);
+                }
                 String gone = st.id;
                 binds.values().removeIf(x -> x.stone().equals(gone));
                 save();
-                s.sendMessage(pl.text("&aМенгір &f" + st.id + "&a прибрано (сам блок лишився)."));
+                s.sendMessage(pl.text("&aМенгір &f" + st.id + "&a прибрано" + (st.model ? "." : " (сам блок лишився).")));
             }
             case "list" -> {
                 if (stones.isEmpty()) {
@@ -544,16 +712,16 @@ final class Menhir implements Listener {
 
     List<String> tab(String[] a) {
         if (a.length == 2) {
-            return filter(List.of("set", "remove", "list", "tp", "clear"), a[1]);
+            return filter(List.of("place", "set", "remove", "list", "tp", "clear"), a[1]);
         }
         String sub = a[1].toLowerCase(Locale.ROOT);
         if (a.length == 3 && (sub.equals("tp") || sub.equals("remove"))) {
             return filter(new ArrayList<>(stones.keySet()), a[2]);
         }
-        if (a.length == 3 && sub.equals("set")) {
+        if (a.length == 3 && (sub.equals("set") || sub.equals("place"))) {
             return filter(List.of("5", "10", "15"), a[2]);
         }
-        if (a.length == 4 && sub.equals("set")) {
+        if (a.length == 4 && (sub.equals("set") || sub.equals("place"))) {
             return filter(List.of("DIAMOND", "EMERALD", "GOLD_INGOT", "AMETHYST_SHARD"), a[3]);
         }
         if (a.length == 3 && sub.equals("clear")) {
