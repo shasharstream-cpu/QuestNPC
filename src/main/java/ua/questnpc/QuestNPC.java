@@ -238,6 +238,7 @@ TabExecutor {
         this.places = new Places(this);
         this.places.start();
         this.party = new Party(this);
+        new RecipeBook(this).start();
         this.menhir = new Menhir(this);
         this.menhir.start();
         PluginCommand pcmd = this.getCommand("party");
