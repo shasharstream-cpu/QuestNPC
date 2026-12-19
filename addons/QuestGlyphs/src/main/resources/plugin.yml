@@ -1,5 +1,5 @@
 name: QuestGlyphs
-version: 1.0.1
+version: 1.0.2
 main: ua.questglyphs.QuestGlyphs
 api-version: "26.3"
 description: "Аддон QuestNPC: гліфи-Потоки, заряджені аметисти, шкатулка, станції заряджання й заряджена зброя."

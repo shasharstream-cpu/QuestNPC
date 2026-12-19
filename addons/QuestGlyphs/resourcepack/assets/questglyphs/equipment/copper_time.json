@@ -1,0 +1,20 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "minecraft:copper"
+      },
+      {
+        "texture": "questglyphs:rune_time"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "minecraft:copper"
+      },
+      {
+        "texture": "questglyphs:rune_time"
+      }
+    ]
+  }
+}

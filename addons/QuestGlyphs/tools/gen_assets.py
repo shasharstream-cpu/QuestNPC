@@ -378,6 +378,34 @@ def gen_trims():
          DP, "pack.mcmeta")
 
 
+# ============================================================ v1.0.2: руна як шар броні (поверх неї - обробка гравця)
+
+LAYER_MATERIALS = ["iron", "gold", "diamond", "netherite", "chainmail", "copper"]
+
+
+def gen_layers():
+    """Кольорові шари рун: та сама руна, що була обробкою, розфарбована палітрою Потоку."""
+    trims = os.path.join(NS, "textures", "trims")
+    key = [tuple(c) for c in Image.open(os.path.join(trims, "color_palettes", "key.png")).convert("RGBA").getdata()]
+    for fid, _, cols in FLOWS:
+        pal = [tuple(c) for c in Image.open(os.path.join(trims, "color_palettes", fid + ".png")).convert("RGBA").getdata()]
+        lut = {key[i][:3]: pal[i] for i in range(len(key))}
+        for layer in ("humanoid", "humanoid_leggings"):
+            src = Image.open(os.path.join(trims, "entity", layer, fid + ".png")).convert("RGBA")
+            out = Image.new("RGBA", src.size, (0, 0, 0, 0))
+            for y in range(src.size[1]):
+                for x in range(src.size[0]):
+                    c = src.getpixel((x, y))
+                    if c[3] > 0:
+                        out.putpixel((x, y), lut.get(c[:3], c))
+            save(out, NS, "textures", "entity", "equipment", layer, "rune_" + fid + ".png")
+        for mat in LAYER_MATERIALS:
+            dump({"layers": {
+                "humanoid": [{"texture": "minecraft:" + mat}, {"texture": "questglyphs:rune_" + fid}],
+                "humanoid_leggings": [{"texture": "minecraft:" + mat}, {"texture": "questglyphs:rune_" + fid}]}},
+                NS, "equipment", mat + "_" + fid + ".json")
+
+
 def gen_furniture_items():
     item_def("glyph_table", "questglyphs:block/glyph_table")
     item_def("casket", "questglyphs:item/amethyst_casket_empty")
@@ -392,4 +420,5 @@ if __name__ == "__main__":
     gen_icon_runes()
     gen_trims()
     gen_furniture_items()
+    gen_layers()
     print("done")

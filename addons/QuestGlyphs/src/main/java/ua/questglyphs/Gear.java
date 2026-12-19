@@ -1,7 +1,5 @@
 package ua.questglyphs;
 
-import io.papermc.paper.registry.RegistryAccess;
-import io.papermc.paper.registry.RegistryKey;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -19,8 +17,6 @@ import org.bukkit.inventory.meta.ArmorMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
 import org.bukkit.inventory.meta.trim.ArmorTrim;
-import org.bukkit.inventory.meta.trim.TrimMaterial;
-import org.bukkit.inventory.meta.trim.TrimPattern;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -192,6 +188,7 @@ final class Gear implements Listener {
         m.lore(lore);
         applyLook(m, it.getType(), s);
         it.setItemMeta(m);
+        applyLayer(it, s);
     }
 
     /** Руни на іконці зброї (custom_model_data, ресурс-пак) і обробка броні (датапак). */
@@ -207,33 +204,66 @@ final class Gear implements Listener {
             c.setStrings(runes);
             m.setCustomModelDataComponent(c);
         }
-        if (m instanceof ArmorMeta am && !runes.isEmpty() && pl.getConfig().getBoolean("armor-trims.enabled", true)) {
-            ArmorTrim t = trimFor(Flow.of(runes.get(0)));
-            if (t != null) {
-                am.setTrim(t);
-                am.addItemFlags(ItemFlag.HIDE_ARMOR_TRIM);
-            }
+        // v1.0.2: руна більше не обробка. Свою стару обробку-руну знімаємо, обробку гравця не чіпаємо.
+        if (m instanceof ArmorMeta am && am.hasTrim() && isGlyphTrim(am.getTrim())) {
+            am.setTrim(null);
+            am.removeItemFlags(ItemFlag.HIDE_ARMOR_TRIM);
         }
     }
 
-    /** Броня, у яку гліф вставили, поки датапак обробок ще не діяв, отримує обробку при вході гравця. */
-    @EventHandler
-    public void onJoinTrims(PlayerJoinEvent e) {
-        if (!pl.getConfig().getBoolean("armor-trims.enabled", true)) {
+    /** Матеріали броні, для яких у ресурс-паку є шари рун (equipment/<матеріал>_<потік>.json). */
+    static final java.util.Set<String> LAYER_MATERIALS = java.util.Set.of("iron", "gold", "diamond", "netherite", "chainmail", "copper");
+
+    static boolean isGlyphTrim(ArmorTrim t) {
+        try {
+            if (t == null) {
+                return false;
+            }
+            NamespacedKey key = io.papermc.paper.registry.RegistryAccess.registryAccess()
+                    .getRegistry(io.papermc.paper.registry.RegistryKey.TRIM_PATTERN).getKey(t.getPattern());
+            return key != null && "questglyphs".equals(key.getNamespace());
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * v1.0.2: руна Потоку - окремий шар текстури броні (компонент equippable з asset_id questglyphs:<матеріал>_<потік>).
+     * Шар малюється поверх звичайної броні, а ковальська обробка гравця - поверх нього, тож видно обидві.
+     */
+    void applyLayer(ItemStack it, Slot[] s) {
+        if (it == null || !(it.getItemMeta() instanceof ArmorMeta)) {
             return;
         }
+        io.papermc.paper.datacomponent.item.Equippable cur = it.getData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE);
+        io.papermc.paper.datacomponent.item.Equippable proto = it.getType().getDefaultData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE);
+        if (cur == null || proto == null || proto.assetId() == null) {
+            return;
+        }
+        Flow f = firstFlow(s);
+        String base = proto.assetId().value();
+        boolean ours = cur.assetId() != null && "questglyphs".equals(cur.assetId().namespace());
+        if (f != null && pl.getConfig().getBoolean("armor-trims.enabled", true) && LAYER_MATERIALS.contains(base)) {
+            net.kyori.adventure.key.Key want = net.kyori.adventure.key.Key.key("questglyphs", base + "_" + f.id);
+            if (!want.equals(cur.assetId())) {
+                it.setData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE, cur.toBuilder().assetId(want).build());
+            }
+        } else if (ours) {
+            it.setData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE, cur.toBuilder().assetId(proto.assetId()).build());
+        }
+    }
+
+    /** Броня з гліфами: при вході гравця переводимо стару обробку-руну в шар (і доганяємо шар, якщо його ще немає). */
+    @EventHandler
+    public void onJoinTrims(PlayerJoinEvent e) {
         for (ItemStack it : e.getPlayer().getInventory().getContents()) {
-            if (it == null || !(it.getItemMeta() instanceof ArmorMeta am) || am.hasTrim()) {
+            if (it == null || !(it.getItemMeta() instanceof ArmorMeta am)) {
                 continue;
             }
-            Slot[] s = sockets(it);
-            boolean any = false;
-            for (Slot g : s) {
-                any |= g != null;
+            if (!am.getPersistentDataContainer().has(k.sockets, PersistentDataType.STRING) && !(am.hasTrim() && isGlyphTrim(am.getTrim()))) {
+                continue;
             }
-            if (any && trimFor(s[0] != null ? s[0].flow() : firstFlow(s)) != null) {
-                writeSockets(it, s);
-            }
+            writeSockets(it, sockets(it));
         }
     }
 
@@ -244,20 +274,6 @@ final class Gear implements Listener {
             }
         }
         return null;
-    }
-
-    private ArmorTrim trimFor(Flow f) {
-        if (f == null) {
-            return null;
-        }
-        try {
-            NamespacedKey key = new NamespacedKey("questglyphs", f.id);
-            TrimMaterial mat = RegistryAccess.registryAccess().getRegistry(RegistryKey.TRIM_MATERIAL).get(key);
-            TrimPattern pat = RegistryAccess.registryAccess().getRegistry(RegistryKey.TRIM_PATTERN).get(key);
-            return mat == null || pat == null ? null : new ArmorTrim(mat, pat);
-        } catch (RuntimeException ex) {
-            return null;
-        }
     }
 
     // ============================================================ що на гравці
@@ -321,14 +337,15 @@ final class Gear implements Listener {
         }
     }
 
-    /** Ковадло й ковальський стіл не стирають гнізда, але не дають перебити обробку-руну. */
+    /** Ковальський стіл: обробки гравця дозволені, шар руни підлаштовується під новий матеріал. */
     @EventHandler
     public void onSmith(PrepareSmithingEvent e) {
-        ItemStack base = e.getInventory().getInputEquipment();
-        if (base != null && base.hasItemMeta() && base.getItemMeta().getPersistentDataContainer().has(k.sockets, PersistentDataType.STRING)
-                && e.getInventory().getInputTemplate() != null
-                && e.getInventory().getInputTemplate().getType().name().endsWith("_ARMOR_TRIM_SMITHING_TEMPLATE")) {
-            e.setResult(null);
+        // v1.0.2: обробки дозволені (руна - окремий шар). Після покращення до незериту шар має стати незеритовим.
+        ItemStack res = e.getResult();
+        if (res != null && res.hasItemMeta() && res.getItemMeta().getPersistentDataContainer().has(k.sockets, PersistentDataType.STRING)) {
+            ItemStack copy = res.clone();
+            applyLayer(copy, sockets(copy));
+            e.setResult(copy);
         }
     }
 

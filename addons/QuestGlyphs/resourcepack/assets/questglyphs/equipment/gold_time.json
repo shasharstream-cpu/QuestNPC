@@ -1,0 +1,20 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "minecraft:gold"
+      },
+      {
+        "texture": "questglyphs:rune_time"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "minecraft:gold"
+      },
+      {
+        "texture": "questglyphs:rune_time"
+      }
+    ]
+  }
+}

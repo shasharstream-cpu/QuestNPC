@@ -1,0 +1,20 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "minecraft:netherite"
+      },
+      {
+        "texture": "questglyphs:rune_regression"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "minecraft:netherite"
+      },
+      {
+        "texture": "questglyphs:rune_regression"
+      }
+    ]
+  }
+}

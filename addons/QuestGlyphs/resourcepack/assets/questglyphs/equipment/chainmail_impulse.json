@@ -1,0 +1,20 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "minecraft:chainmail"
+      },
+      {
+        "texture": "questglyphs:rune_impulse"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "minecraft:chainmail"
+      },
+      {
+        "texture": "questglyphs:rune_impulse"
+      }
+    ]
+  }
+}
