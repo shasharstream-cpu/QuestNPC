@@ -32,8 +32,12 @@ final class Items {
         this.glyphs = new NamespacedKey(pl, "glyphs");
     }
 
+    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.builder()
+            .character('&').hexColors().build();
+
+    /** Текст з кодами &a, &l тощо і hex-кольорами &#rrggbb. */
     static Component text(String s) {
-        return LegacyComponentSerializer.legacyAmpersand().deserialize(s).decoration(TextDecoration.ITALIC, false);
+        return LEGACY.deserialize(s).decoration(TextDecoration.ITALIC, false);
     }
 
     private ItemStack base(Material m, String kind, String key, String model, String name, List<String> lore, int stack) {

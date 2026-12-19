@@ -46,7 +46,7 @@ enum Spell {
     }
 
     String tag() {
-        return "<" + hex + ">";
+        return "&" + hex;
     }
 
     String rim() {
