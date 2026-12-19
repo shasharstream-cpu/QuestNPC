@@ -211,7 +211,7 @@ final class SpellTable {
         refresh(b, d);
         Incant inc = Incant.of(list, null);
         // промені від сигілів до центру
-        Location top = b.getLocation().add(0.5, 1.1, 0.5);
+        Location top = b.getLocation().add(0.5, 0.9, 0.5);
         Particle.DustOptions dust = new Particle.DustOptions(inc.color(), 1.0f);
         for (int i = 0; i < list.size(); i++) {
             Location from = sigilSpot(b, i, list.size());
@@ -269,7 +269,7 @@ final class SpellTable {
 
     private Location sigilSpot(Block b, int i, int n) {
         double x = n == 1 ? 0 : (i - (n - 1) / 2.0) * 0.3;
-        return b.getLocation().add(0.5 + x, 1.3, 0.5);
+        return b.getLocation().add(0.5 + x, 1.08, 0.5);
     }
 
     private void clearVisuals(Block b) {
@@ -290,7 +290,7 @@ final class SpellTable {
         }
         ItemStack parch = parchment(d);
         if (parch != null) {
-            spawnVis(b.getLocation().add(0.5, 1.02, 0.5), parch, Display.Billboard.FIXED,
+            spawnVis(b.getLocation().add(0.5, 0.83, 0.5), parch, Display.Billboard.FIXED,
                     new AxisAngle4f((float) Math.toRadians(-90), 1, 0, 0), 0.45f);
         }
     }

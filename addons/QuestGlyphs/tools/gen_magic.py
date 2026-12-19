@@ -293,7 +293,7 @@ def spell_table():
 
 
 if __name__ == "__main__":
-    spell_table()
+    # Стіл Заклинача тепер окремий вівтар: tools/gen_altar.py
     for k in SIGILS:
         save(sigil_icon(k), "textures", "item", "sigil_" + k + ".png")
         item("sigil_" + k)
