@@ -368,14 +368,14 @@ def gen_trims():
                         "textures": [f"questglyphs:trims/entity/humanoid/{fid}", f"questglyphs:trims/entity/humanoid_leggings/{fid}"],
                         "palette_key": "questglyphs:trims/color_palettes/key",
                         "permutations": {f"qg_{fid}": f"questglyphs:trims/color_palettes/{fid}"}})
-        # датапак: шаблон і матеріал обробки
-        dump({"asset_id": f"questglyphs:{fid}", "description": {"text": f"Руна: {title}", "color": cols[2]}, "decal": False},
+        # v1.0.2: датапак обробок не генеруємо (руна - шар броні, див. gen_layers)
+        if False:
+            dump({"asset_id": f"questglyphs:{fid}", "description": {"text": f"Руна: {title}", "color": cols[2]}, "decal": False},
              DP, "data", "questglyphs", "trim_pattern", fid + ".json")
-        dump({"asset_name": f"qg_{fid}", "description": {"text": title, "color": cols[2]}},
+            dump({"asset_name": f"qg_{fid}", "description": {"text": title, "color": cols[2]}},
              DP, "data", "questglyphs", "trim_material", fid + ".json")
     dump({"sources": sources}, RP, "minecraft", "atlases", "armor_trims.json")
-    dump({"pack": {"description": "QuestGlyphs: руни Потоків на броні", "min_format": [88, 0], "max_format": [999, 0]}},
-         DP, "pack.mcmeta")
+
 
 
 # ============================================================ v1.0.2: руна як шар броні (поверх неї - обробка гравця)

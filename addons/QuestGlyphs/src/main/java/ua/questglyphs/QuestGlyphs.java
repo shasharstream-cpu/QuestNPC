@@ -14,15 +14,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 
 /**
  * QuestGlyphs - аддон QuestNPC: гліфи-Потоки, заряджені аметисти, шкатулка, три станції заряджання,
@@ -123,45 +117,21 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
      * Обробки броні (руна Потоку на броні) живуть у датапаку: шаблони й матеріали обробок
      * не можна додати з плагіна. Кладемо датапак у світ; він підхопиться після перезапуску сервера.
      */
+    /**
+     * v1.0.2: датапак обробок-рун більше не потрібен (руна - шар броні з ресурс-пака), а його формат trim_material
+     * не підходить для 26.3 (немає palette_id), і сервер з ним не стартує. Тому прибираємо старі копії.
+     */
     private void installDatapack() {
-        if (!getConfig().getBoolean("armor-trims.install-datapack", true) || Bukkit.getWorlds().isEmpty()) {
+        if (Bukkit.getWorlds().isEmpty()) {
             return;
         }
         World w = Bukkit.getWorlds().get(0);
         File root = levelRoot(w.getWorldFolder());
-        File dir = new File(root, "datapacks/questglyphs");
-        File misplaced = new File(w.getWorldFolder(), "datapacks/questglyphs");
-        if (!misplaced.getAbsoluteFile().equals(dir.getAbsoluteFile()) && misplaced.isDirectory()) {
-            // 1.0.0 на Minecraft 26.x клав датапак у теку виміру (world/dimensions/minecraft/overworld), де сервер його не бачить.
-            deleteTree(misplaced);
-            getLogger().info("Прибрано датапак обробок з неправильної теки: " + misplaced.getPath());
-        }
-        String ver = getPluginMeta().getVersion();
-        File stamp = new File(dir, ".version");
-        try {
-            if (stamp.isFile() && Files.readString(stamp.toPath()).trim().equals(ver)) {
-                return;
+        for (File dir : new File[]{new File(root, "datapacks/questglyphs"), new File(w.getWorldFolder(), "datapacks/questglyphs")}) {
+            if (dir.isDirectory()) {
+                deleteTree(dir);
+                getLogger().info("Прибрано старий датапак обробок-рун: " + dir.getPath());
             }
-            boolean fresh = !dir.isDirectory();
-            try (JarFile jar = new JarFile(getFile())) {
-                Enumeration<JarEntry> en = jar.entries();
-                while (en.hasMoreElements()) {
-                    JarEntry e = en.nextElement();
-                    if (e.isDirectory() || !e.getName().startsWith("datapack/")) {
-                        continue;
-                    }
-                    File out = new File(dir, e.getName().substring("datapack/".length()));
-                    out.getParentFile().mkdirs();
-                    try (InputStream in = jar.getInputStream(e)) {
-                        Files.copy(in, out.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    }
-                }
-            }
-            Files.writeString(stamp.toPath(), ver);
-            getLogger().warning("Датапак обробок броні " + (fresh ? "встановлено" : "оновлено") + " у " + dir.getPath()
-                    + ". Перезапустіть сервер, щоб руни з'явились на броні.");
-        } catch (IOException ex) {
-            getLogger().warning("Не вдалось встановити датапак обробок: " + ex.getMessage());
         }
     }
 
