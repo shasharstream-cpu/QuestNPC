@@ -189,11 +189,15 @@ final class Furniture implements Listener {
         if (e.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
+        if (kind == Kind.SPELL_TABLE) {
+            e.setCancelled(true);
+            pl.magic.table.use(p, b, d);
+            return;
+        }
         if (kind != null && !(p.isSneaking() && !hand.getType().isAir())) {
             e.setCancelled(true);
             switch (kind) {
                 case GLYPH_TABLE -> pl.table.open(p, b);
-                case SPELL_TABLE -> pl.magic.table.open(p, b);
                 case CASKET -> pl.casket.openPlaced(p, d);
                 default -> pl.stations.open(p, d, kind);
             }
@@ -255,7 +259,11 @@ final class Furniture implements Listener {
         List<ItemStack> drops = new ArrayList<>();
         switch (kind) {
             case CASKET -> drops.add(pl.casket.onBroken(d));
-            case GLYPH_TABLE, SPELL_TABLE -> drops.add(makeItem(kind));
+            case GLYPH_TABLE -> drops.add(makeItem(kind));
+            case SPELL_TABLE -> {
+                drops.addAll(pl.magic.table.onBroken(d));
+                drops.add(makeItem(kind));
+            }
             default -> {
                 drops.addAll(pl.stations.onBroken(d));
                 drops.add(makeItem(kind));

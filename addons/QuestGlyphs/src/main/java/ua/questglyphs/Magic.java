@@ -44,7 +44,6 @@ final class Magic implements org.bukkit.command.TabExecutor {
         table = new SpellTable(this);
         Bukkit.getPluginManager().registerEvents(caster, plugin);
         Bukkit.getPluginManager().registerEvents(effects, plugin);
-        Bukkit.getPluginManager().registerEvents(table, plugin);
         Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
         caster.start();
         registerRecipes();
