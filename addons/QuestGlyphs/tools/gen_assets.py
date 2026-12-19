@@ -533,5 +533,5 @@ if __name__ == "__main__":
     gen_icon_runes()
     gen_trims()
     gen_furniture_items()
-    gen_layers()
+    # gen_layers()  # візерунки на броні вимкнено (рішення після тесту 1.0.2)
     print("done")

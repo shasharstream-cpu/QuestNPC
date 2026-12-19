@@ -191,7 +191,7 @@ final class Gear implements Listener {
         applyLayer(it, s);
     }
 
-    /** Руни на іконці зброї (custom_model_data, ресурс-пак) і обробка броні (датапак). */
+    /** Руни на іконці зброї (custom_model_data, ресурс-пак). На броні візерунків немає. */
     private void applyLook(ItemMeta m, Material type, Slot[] s) {
         List<String> runes = new ArrayList<>();
         for (Slot g : s) {
@@ -211,9 +211,6 @@ final class Gear implements Listener {
         }
     }
 
-    /** Матеріали броні, для яких у ресурс-паку є шари рун (equipment/<матеріал>_<потік>.json). */
-    static final java.util.Set<String> LAYER_MATERIALS = java.util.Set.of("iron", "gold", "diamond", "netherite", "chainmail", "copper");
-
     static boolean isGlyphTrim(ArmorTrim t) {
         try {
             if (t == null) {
@@ -228,8 +225,8 @@ final class Gear implements Listener {
     }
 
     /**
-     * v1.0.2: руна Потоку - окремий шар текстури броні (компонент equippable з asset_id questglyphs:<матеріал>_<потік>).
-     * Шар малюється поверх звичайної броні, а ковальська обробка гравця - поверх нього, тож видно обидві.
+     * v1.0.2: візерунків рун на броні немає. Броня з гліфами виглядає як звичайна, ковальські обробки гравця працюють.
+     * Тут лише прибираємо слід тестової версії (asset_id questglyphs:...), щоб броня не стала невидимою.
      */
     void applyLayer(ItemStack it, Slot[] s) {
         if (it == null || !(it.getItemMeta() instanceof ArmorMeta)) {
@@ -237,23 +234,13 @@ final class Gear implements Listener {
         }
         io.papermc.paper.datacomponent.item.Equippable cur = it.getData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE);
         io.papermc.paper.datacomponent.item.Equippable proto = it.getType().getDefaultData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE);
-        if (cur == null || proto == null || proto.assetId() == null) {
+        if (cur == null || proto == null || cur.assetId() == null || !"questglyphs".equals(cur.assetId().namespace())) {
             return;
         }
-        Flow f = firstFlow(s);
-        String base = proto.assetId().value();
-        boolean ours = cur.assetId() != null && "questglyphs".equals(cur.assetId().namespace());
-        if (f != null && pl.getConfig().getBoolean("armor-trims.enabled", true) && LAYER_MATERIALS.contains(base)) {
-            net.kyori.adventure.key.Key want = net.kyori.adventure.key.Key.key("questglyphs", base + "_" + f.id);
-            if (!want.equals(cur.assetId())) {
-                it.setData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE, cur.toBuilder().assetId(want).build());
-            }
-        } else if (ours) {
-            it.setData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE, cur.toBuilder().assetId(proto.assetId()).build());
-        }
+        it.setData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE, cur.toBuilder().assetId(proto.assetId()).build());
     }
 
-    /** Броня з гліфами: при вході гравця переводимо стару обробку-руну в шар (і доганяємо шар, якщо його ще немає). */
+    /** Броня з гліфами: при вході гравця знімаємо стару обробку-руну 1.0.1 і тестовий шар. */
     @EventHandler
     public void onJoinTrims(PlayerJoinEvent e) {
         for (ItemStack it : e.getPlayer().getInventory().getContents()) {
@@ -267,14 +254,6 @@ final class Gear implements Listener {
         }
     }
 
-    private static Flow firstFlow(Slot[] s) {
-        for (Slot g : s) {
-            if (g != null) {
-                return g.flow();
-            }
-        }
-        return null;
-    }
 
     // ============================================================ що на гравці
 
@@ -337,10 +316,9 @@ final class Gear implements Listener {
         }
     }
 
-    /** Ковальський стіл: обробки гравця дозволені, шар руни підлаштовується під новий матеріал. */
+    /** Ковальський стіл: обробки гравця дозволені на броні з гліфами. */
     @EventHandler
     public void onSmith(PrepareSmithingEvent e) {
-        // v1.0.2: обробки дозволені (руна - окремий шар). Після покращення до незериту шар має стати незеритовим.
         ItemStack res = e.getResult();
         if (res != null && res.hasItemMeta() && res.getItemMeta().getPersistentDataContainer().has(k.sockets, PersistentDataType.STRING)) {
             ItemStack copy = res.clone();
