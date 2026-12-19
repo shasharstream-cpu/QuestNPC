@@ -179,6 +179,20 @@ final class MagicItems {
                 lore.add(text("&8◇ порожньо"));
             }
         }
+        String name = "&fПергамент заклинання";
+        if (!list.isEmpty()) {
+            Incant inc = Incant.of(list, null);
+            if (inc.problem() != null) {
+                name = "&7Незавершений сувій";
+            } else if (inc.named() != null) {
+                name = "&d✦ Сувій: " + inc.tag() + "&l" + inc.title();
+            } else if (inc.wild()) {
+                name = "&cСувій дикої магії";
+            } else {
+                name = "&fСувій: " + inc.tag() + inc.title();
+            }
+        }
+        meta.displayName(text(name));
         if (!list.isEmpty()) {
             lore.add(text(""));
             for (String l : Incant.of(list, null).lore()) {
