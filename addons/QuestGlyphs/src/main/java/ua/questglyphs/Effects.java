@@ -44,7 +44,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 
-/** Ефекти 16 заклинань і 4 комбінацій. Чорнові числа - тут. */
+/** Ефекти заклинань: граматика сигілів, іменні заклинання й призови. Чорнові числа - тут. */
 final class Effects implements Listener {
     private final Magic pl;
     private final NamespacedKey summonKey;
@@ -64,7 +64,7 @@ final class Effects implements Listener {
         }
         lights.clear();
         for (World w : Bukkit.getWorlds()) {
-            for (IronGolem g : w.getEntitiesByClass(IronGolem.class)) {
+            for (LivingEntity g : w.getEntitiesByClass(LivingEntity.class)) {
                 if (g.getPersistentDataContainer().has(summonKey, PersistentDataType.STRING)) {
                     g.remove();
                 }
@@ -72,38 +72,58 @@ final class Effects implements Listener {
         }
     }
 
-    /** Кастує всі гліфи пергаменту по черзі, з паузою в пів секунди між ними. */
-    void cast(Player p, Caster.Plan plan, Focus focus) {
-        List<Spell> order = plan.order();
-        castOne(p, order.get(0), plan.combo(), focus);
-        for (int i = 1; i < order.size(); i++) {
-            Spell s = order.get(i);
-            Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
-                if (p.isOnline() && !p.isDead()) {
-                    castOne(p, s, null, focus);
-                }
-            }, 10L * i);
+    /** Каст заклинання, складеного з сигілів пергаменту. */
+    void cast(Player p, Incant inc, Focus focus) {
+        if (inc.named() != null) {
+            castOne(p, inc.named(), focus);
+            return;
         }
+        if (focus != Focus.SILENCE) {
+            p.getWorld().playSound(p.getLocation(), Sound.ENTITY_ILLUSIONER_CAST_SPELL, 0.7f, 1.2f);
+        }
+        if (inc.wild()) {
+            int i = 0;
+            for (Sigil g : inc.sigils()) {
+                if (g.role != Sigil.Role.ELEMENT) {
+                    continue;
+                }
+                Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
+                    if (p.isOnline() && !p.isDead()) {
+                        generic(p, g, null, java.util.EnumSet.noneOf(Sigil.class), focus, 0.6);
+                    }
+                }, 8L * i++);
+            }
+            p.getWorld().spawnParticle(Particle.WITCH, p.getLocation().add(0, 1.2, 0), 20, 0.5, 0.5, 0.5, 0.1);
+            return;
+        }
+        if (inc.summon()) {
+            summon(p, inc.element(), inc.has(Sigil.URUZ), inc.has(Sigil.BERKANO) ? 2 : 1, inc.has(Sigil.WUNJO));
+            return;
+        }
+        generic(p, inc.element(), inc.form(), inc.powers(), focus, 1.0);
     }
 
-    private void castOne(Player p, Spell s, Combo combo, Focus focus) {
+    private void castOne(Player p, Spell s, Focus focus) {
         if (focus != Focus.SILENCE) {
             p.getWorld().playSound(p.getLocation(), Sound.ENTITY_ILLUSIONER_CAST_SPELL, 0.7f, 1.2f);
         }
         switch (s) {
-            case SPARK -> spark(p, focus);
-            case SHADOW_STEP -> shadowStep(p, combo == Combo.SPARK_STEP);
+            case SHADOW_STEP -> shadowStep(p, false);
             case LIGHT -> light(p);
-            case MEND -> mend(p, combo == Combo.MEND_LIGHT);
-            case WIND -> wind(p);
+            case MEND -> mend(p, false);
             case WEB -> web(p);
             case ECHO -> echo(p);
             case FROST_GRIP -> frostGrip(p, focus == Focus.FROST ? 1.5 : 1.0);
-            case BARRIER -> barrier(p, combo == Combo.BARRIER_FROST);
+            case BARRIER -> barrier(p, false);
+            case FIRE_WALL -> wall(p, Sigil.KENAZ, 9, 200, 3 * (focus == Focus.ASH ? 1.25 : 1.0), 1.5, false);
             case STONE_SKIN -> stoneSkin(p);
             case CHAIN_LIGHTNING -> chainLightning(p, focus == Focus.COPPER ? 1.2 : 1.0);
-            case FIREBALL -> fireball(p, focus == Focus.ASH ? 1.25 : 1.0, combo == Combo.FIRE_STORM);
+            case FIREBALL -> fireball(p, focus == Focus.ASH ? 1.25 : 1.0, false);
             case STORM_CALL -> stormCall(p, focus == Focus.COPPER ? 1.2 : 1.0);
+            case STARFALL -> starfall(p);
+            case SPEAR_RAIN -> spearRain(p, focus == Focus.FROST ? 1.5 : 1.0);
+            case SLAM -> slam(p);
+            case REPULSE -> repulse(p);
             case TIME_RIFT -> timeRift(p);
             case GUARDIAN -> guardian(p);
             case STEP_GATE -> stepGate(p);
@@ -147,6 +167,10 @@ final class Effects implements Listener {
         return new Particle.DustOptions(s.color(), size);
     }
 
+    private static Particle.DustOptions dust(org.bukkit.Color c, float size) {
+        return new Particle.DustOptions(c, size);
+    }
+
     private void line(Location a, Location b, Particle.DustOptions d) {
         Vector v = b.toVector().subtract(a.toVector());
         double len = v.length();
@@ -160,8 +184,14 @@ final class Effects implements Listener {
 
     /** Снаряд з частинок: летить, поки не влучить у ворога чи блок. */
     private void bolt(Player p, Spell s, double speed, double range, Particle trail, Consumer<Location> onBlock, Consumer<LivingEntity> onHit) {
-        Location start = p.getEyeLocation().add(p.getLocation().getDirection().multiply(0.4));
-        Vector dir = p.getLocation().getDirection().normalize();
+        bolt(p, s.color(), p.getLocation().getDirection(), speed, range, trail, onBlock, onHit);
+    }
+
+    private void bolt(Player p, org.bukkit.Color col, Vector direction, double speed, double range, Particle trail,
+                      Consumer<Location> onBlock, Consumer<LivingEntity> onHit) {
+        Location start = p.getEyeLocation().add(direction.clone().normalize().multiply(0.4));
+        Vector dir = direction.clone().normalize();
+        Particle.DustOptions dd = dust(col, 1.2f);
         new BukkitRunnable() {
             final Location pos = start.clone();
             double flown;
@@ -181,7 +211,7 @@ final class Effects implements Listener {
                 }
                 pos.add(dir.clone().multiply(speed));
                 flown += speed;
-                w.spawnParticle(Particle.DUST, pos, 3, 0.05, 0.05, 0.05, 0, dust(s, 1.2f));
+                w.spawnParticle(Particle.DUST, pos, 3, 0.05, 0.05, 0.05, 0, dd);
                 if (trail != null) {
                     w.spawnParticle(trail, pos, 1, 0.02, 0.02, 0.02, 0.01);
                 }
@@ -194,18 +224,6 @@ final class Effects implements Listener {
     }
 
     // ================================================================== рівень 1
-
-    private void spark(Player p, Focus f) {
-        double dmg = 4 * (f == Focus.ASH ? 1.25 : 1.0);
-        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 0.6f, 1.4f);
-        bolt(p, Spell.SPARK, 1.4, 20, Particle.FLAME,
-                loc -> loc.getWorld().spawnParticle(Particle.SMOKE, loc, 6, 0.1, 0.1, 0.1, 0.02),
-                le -> {
-                    le.damage(dmg, p);
-                    le.setFireTicks(Math.max(le.getFireTicks(), 60));
-                    le.getWorld().spawnParticle(Particle.FLAME, le.getLocation().add(0, 1, 0), 15, 0.3, 0.4, 0.3, 0.03);
-                });
-    }
 
     private void shadowStep(Player p, boolean trap) {
         Location from = p.getLocation();
@@ -250,7 +268,7 @@ final class Effects implements Listener {
             @Override
             public void run() {
                 t += 5;
-                at.getWorld().spawnParticle(Particle.DUST, at.clone().add(0, 0.2, 0), 4, 0.3, 0.05, 0.3, 0, dust(Spell.SPARK, 1.0f));
+                at.getWorld().spawnParticle(Particle.DUST, at.clone().add(0, 0.2, 0), 4, 0.3, 0.05, 0.3, 0, dust(org.bukkit.Color.fromRGB(0xff7a2a), 1.0f));
                 List<LivingEntity> near = around(p, at, 2.0);
                 if (!near.isEmpty() || t >= 160) {
                     at.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, at, 1);
@@ -350,25 +368,6 @@ final class Effects implements Listener {
             }
         }
         p.getWorld().playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 0.8f, 1.8f);
-    }
-
-    private void wind(Player p) {
-        Vector dir = p.getLocation().getDirection().normalize();
-        Location eye = p.getEyeLocation();
-        for (Entity e : p.getNearbyEntities(6, 4, 6)) {
-            if (!hostile(p, e)) {
-                continue;
-            }
-            Vector to = e.getLocation().add(0, 1, 0).toVector().subtract(eye.toVector());
-            if (to.length() > 6 || to.clone().normalize().dot(dir) < 0.5) {
-                continue;
-            }
-            e.setVelocity(Caster.flat(to).multiply(1.6).setY(0.45));
-        }
-        for (int i = 1; i <= 5; i++) {
-            p.getWorld().spawnParticle(Particle.GUST, eye.clone().add(dir.clone().multiply(i * 1.1)), 1, 0.2 * i, 0.2 * i, 0.2 * i, 0);
-        }
-        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BREEZE_WIND_BURST, 0.8f, 1.0f);
     }
 
     private void web(Player p) {
@@ -606,7 +605,7 @@ final class Effects implements Listener {
         Location at = p.getLocation().add(p.getLocation().getDirection().setY(0).normalize().multiply(2));
         IronGolem g = p.getWorld().spawn(at, IronGolem.class, golem -> {
             golem.setPlayerCreated(true);
-            golem.customName(MagicItems.text("&7Дух-страж &f" + p.getName()));
+            golem.customName(MagicItems.text("&7Залізний Вартовий &f" + p.getName()));
             golem.setCustomNameVisible(true);
             golem.setPersistent(false);
             golem.getPersistentDataContainer().set(summonKey, PersistentDataType.STRING, p.getUniqueId().toString());
@@ -649,7 +648,8 @@ final class Effects implements Listener {
 
     @EventHandler
     public void onSummonTarget(EntityTargetLivingEntityEvent e) {
-        if (e.getEntity().getPersistentDataContainer().has(summonKey, PersistentDataType.STRING) && e.getTarget() instanceof Player) {
+        if (e.getEntity().getPersistentDataContainer().has(summonKey, PersistentDataType.STRING)
+                && (e.getTarget() instanceof Player || (e.getTarget() != null && e.getTarget().getPersistentDataContainer().has(summonKey, PersistentDataType.STRING)))) {
             e.setCancelled(true);
         }
     }
@@ -713,5 +713,680 @@ final class Effects implements Listener {
 
     boolean isSummon(Entity e) {
         return e.getPersistentDataContainer().has(summonKey, PersistentDataType.STRING);
+    }
+
+    // ================================================================== граматика сигілів
+
+    private static Particle trail(Sigil el) {
+        return switch (el) {
+            case KENAZ -> Particle.FLAME;
+            case ISA -> Particle.SNOWFLAKE;
+            case THURISAZ -> Particle.ELECTRIC_SPARK;
+            case LAGUZ -> Particle.BUBBLE_POP;
+            case SOWILO -> Particle.END_ROD;
+            case PERTHRO -> Particle.SQUID_INK;
+            case ALGIZ -> Particle.CRIT;
+            default -> Particle.CLOUD;
+        };
+    }
+
+    /** Заклинання за граматикою: Стихія + (Форма) + (Сили). scale - множник сили (дика магія слабша). */
+    private void generic(Player p, Sigil el, Sigil form, Set<Sigil> pw, Focus focus, double scale) {
+        double mul = scale * (pw.contains(Sigil.URUZ) ? 1.6 : 1.0)
+                * (el == Sigil.KENAZ && focus == Focus.ASH ? 1.25 : 1.0)
+                * (el == Sigil.THURISAZ && focus == Focus.COPPER ? 1.2 : 1.0);
+        double dur = (pw.contains(Sigil.BERKANO) ? 2.0 : 1.0) * (el == Sigil.ISA && focus == Focus.FROST ? 1.5 : 1.0);
+        boolean multi = pw.contains(Sigil.WUNJO);
+        boolean rend = pw.contains(Sigil.HAGALAZ);
+        org.bukkit.Color col = el.color();
+        if (form == null) {
+            p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 0.5f, 1.6f);
+            bolt(p, col, p.getLocation().getDirection(), 1.3, 14, trail(el),
+                    loc -> loc.getWorld().spawnParticle(trail(el), loc, 6, 0.15, 0.15, 0.15, 0.02),
+                    le -> hit(p, el, le, 3 * mul, dur, rend));
+            return;
+        }
+        switch (form) {
+            case ANSUZ -> {
+                p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 0.6f, 1.2f);
+                int n = multi ? 3 : 1;
+                for (int i = 0; i < n; i++) {
+                    Vector d = p.getLocation().getDirection().rotateAroundY(Math.toRadians((i - (n - 1) / 2.0) * 12));
+                    bolt(p, col, d, 1.4, 24, trail(el),
+                            loc -> loc.getWorld().spawnParticle(trail(el), loc, 10, 0.2, 0.2, 0.2, 0.03),
+                            le -> hit(p, el, le, 5 * mul, dur, rend));
+                }
+            }
+            case EIHWAZ -> {
+                double r = multi ? 7.5 : 5;
+                Location c = p.getLocation();
+                for (int k = 1; k <= 4; k++) {
+                    final double rr = r * k / 4;
+                    Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
+                        for (int a = 0; a < 36; a++) {
+                            double ang = a * Math.PI / 18;
+                            Location at = c.clone().add(Math.cos(ang) * rr, 0.3, Math.sin(ang) * rr);
+                            c.getWorld().spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, dust(col, 1.3f));
+                            if (a % 3 == 0) {
+                                c.getWorld().spawnParticle(trail(el), at, 1, 0, 0.1, 0, 0.01);
+                            }
+                        }
+                    }, k * 2L);
+                }
+                for (LivingEntity le : around(p, c, r)) {
+                    hit(p, el, le, 4 * mul, dur, rend);
+                }
+                if (el == Sigil.LAGUZ) {
+                    healPlayers(p, c, r, 4 * mul);
+                }
+                p.getWorld().playSound(c, Sound.ENTITY_EVOKER_CAST_SPELL, 0.8f, 1.0f);
+            }
+            case INGWAZ -> wall(p, el, multi ? 11 : 7, (int) (160 * dur), 2 * mul, 1.0, rend);
+            case EHWAZ -> dash(p, el, 4 * mul, dur, rend);
+            case MANNAZ -> buff(p, p, el, dur, mul > 1.3);
+            case GEBO -> {
+                List<Player> targets = new ArrayList<>();
+                if (multi) {
+                    for (Player o : p.getWorld().getPlayers()) {
+                        if (o.getLocation().distanceSquared(p.getLocation()) <= 64) {
+                            targets.add(o);
+                        }
+                    }
+                } else {
+                    RayTraceResult r = p.getWorld().rayTraceEntities(p.getEyeLocation(), p.getLocation().getDirection(), 24, 0.6,
+                            e -> e instanceof Player && !e.equals(p));
+                    targets.add(r != null && r.getHitEntity() instanceof Player o ? o : p);
+                }
+                for (Player t : targets) {
+                    buff(p, t, el, dur, mul > 1.3);
+                    if (!t.equals(p)) {
+                        line(p.getEyeLocation(), t.getLocation().add(0, 1, 0), dust(col, 0.8f));
+                    }
+                }
+            }
+            case TIWAZ -> beam(p, el, 5 * mul, dur, rend, multi);
+            case JERA -> trapOf(p, el, 6 * mul, dur, rend, multi);
+            default -> { }
+        }
+    }
+
+    /** Удар стихії по ворогу. */
+    private void hit(Player p, Sigil el, LivingEntity le, double dmg, double dur, boolean rend) {
+        Vector away = le.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
+        away = away.lengthSquared() < 0.01 ? new Vector(0, 0, 0) : away.normalize();
+        Location at = le.getLocation().add(0, 1, 0);
+        switch (el) {
+            case KENAZ -> {
+                le.damage(dmg, p);
+                le.setFireTicks(Math.max(le.getFireTicks(), (int) (60 * dur)));
+            }
+            case ISA -> {
+                le.damage(dmg * 0.8, p);
+                le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, (int) (60 * dur), 1, false, true));
+                le.setFreezeTicks(Math.max(le.getFreezeTicks(), 140));
+            }
+            case THURISAZ -> {
+                le.damage(dmg * 1.2, p);
+                le.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, at, 25, 0.3, 0.6, 0.3, 0.2);
+                le.getWorld().playSound(at, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.4f, 1.6f);
+            }
+            case LAGUZ -> {
+                le.damage(dmg * 0.6, p);
+                le.setVelocity(le.getVelocity().add(away.clone().multiply(0.8).setY(0.3)));
+                le.getWorld().spawnParticle(Particle.SPLASH, at, 30, 0.4, 0.5, 0.4, 0.1);
+            }
+            case SOWILO -> {
+                le.damage(undead(le) ? dmg * 2 : dmg, p);
+                le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, (int) (100 * dur), 0, false, false));
+            }
+            case PERTHRO -> {
+                le.damage(dmg, p);
+                le.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, (int) (40 * dur), 0, false, true));
+                le.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, (int) (80 * dur), 0, false, true));
+            }
+            case ALGIZ -> {
+                le.damage(dmg, p);
+                le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, (int) (30 * dur), 3, false, true));
+                le.setVelocity(le.getVelocity().setY(0.35));
+            }
+            default -> {
+                le.damage(dmg * 0.5, p);
+                le.setVelocity(away.clone().multiply(1.4).setY(0.45));
+            }
+        }
+        le.getWorld().spawnParticle(Particle.DUST, at, 12, 0.3, 0.5, 0.3, 0, dust(el.color(), 1.2f));
+        if (rend) {
+            le.damage(2, p);
+            le.setVelocity(le.getVelocity().add(away.clone().multiply(1.0).setY(0.5)));
+            le.getWorld().spawnParticle(Particle.CRIT, at, 15, 0.3, 0.5, 0.3, 0.3);
+        }
+    }
+
+    private void healPlayers(Player p, Location c, double r, double amount) {
+        for (Player o : c.getWorld().getPlayers()) {
+            if (o.getLocation().distanceSquared(c) <= r * r) {
+                double max = o.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+                o.setHealth(Math.min(max, o.getHealth() + amount));
+                o.getWorld().spawnParticle(Particle.HEART, o.getLocation().add(0, 2, 0), 3, 0.3, 0.2, 0.3, 0);
+            }
+        }
+    }
+
+    /** Благословення стихії на гравця (Манназ - на себе, Гебо - на союзника). */
+    private void buff(Player caster, Player t, Sigil el, double dur, boolean strong) {
+        int amp = strong ? 1 : 0;
+        java.util.function.BiConsumer<PotionEffectType, int[]> add = (type, v) ->
+                t.addPotionEffect(new PotionEffect(type, (int) (v[0] * 20 * dur), v[1], false, true));
+        switch (el) {
+            case KENAZ -> {
+                add.accept(PotionEffectType.FIRE_RESISTANCE, new int[]{30, 0});
+                add.accept(PotionEffectType.STRENGTH, new int[]{10, amp});
+            }
+            case ISA -> {
+                add.accept(PotionEffectType.RESISTANCE, new int[]{15, amp});
+                t.setFireTicks(0);
+            }
+            case THURISAZ -> {
+                add.accept(PotionEffectType.SPEED, new int[]{15, amp + 1});
+                add.accept(PotionEffectType.HASTE, new int[]{15, amp});
+            }
+            case LAGUZ -> {
+                double max = t.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+                t.setHealth(Math.min(max, t.getHealth() + (strong ? 10 : 6)));
+                add.accept(PotionEffectType.REGENERATION, new int[]{8, amp});
+                add.accept(PotionEffectType.WATER_BREATHING, new int[]{60, 0});
+                t.getWorld().spawnParticle(Particle.HEART, t.getLocation().add(0, 2, 0), 5, 0.4, 0.3, 0.4, 0);
+            }
+            case SOWILO -> {
+                add.accept(PotionEffectType.NIGHT_VISION, new int[]{60, 0});
+                add.accept(PotionEffectType.ABSORPTION, new int[]{20, amp});
+            }
+            case PERTHRO -> add.accept(PotionEffectType.INVISIBILITY, new int[]{10, 0});
+            case ALGIZ -> add.accept(PotionEffectType.RESISTANCE, new int[]{10, amp + 1});
+            default -> {
+                add.accept(PotionEffectType.JUMP_BOOST, new int[]{20, amp + 1});
+                add.accept(PotionEffectType.SLOW_FALLING, new int[]{20, 0});
+                add.accept(PotionEffectType.SPEED, new int[]{20, amp});
+            }
+        }
+        t.getWorld().spawnParticle(Particle.DUST, t.getLocation().add(0, 1, 0), 30, 0.4, 0.7, 0.4, 0, dust(el.color(), 1.3f));
+        t.getWorld().spawnParticle(trail(el), t.getLocation().add(0, 1, 0), 10, 0.4, 0.6, 0.4, 0.02);
+        t.getWorld().playSound(t.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 0.8f, 1.5f);
+    }
+
+    /** Стіна (Інгваз): з частинок; для Альгізу й Іси - справжні тимчасові блоки. */
+    private void wall(Player p, Sigil el, int length, int ticks, double dmg, double dur, boolean rend) {
+        Vector dir = Caster.flat(p.getLocation().getDirection());
+        Vector side = new Vector(-dir.getZ(), 0, dir.getX());
+        Location c = p.getLocation().add(dir.clone().multiply(3));
+        List<Location> cols = new ArrayList<>();
+        for (int i = -length / 2; i <= length / 2; i++) {
+            Location l = c.clone().add(side.clone().multiply(i));
+            Block ground = l.getBlock();
+            for (int dy = 0; dy < 3 && ground.isPassable() && ground.getY() > l.getWorld().getMinHeight(); dy++) {
+                ground = ground.getRelative(0, -1, 0);
+            }
+            cols.add(ground.getRelative(0, 1, 0).getLocation().add(0.5, 0, 0.5));
+        }
+        List<Block> placed = new ArrayList<>();
+        Material solid = el == Sigil.ALGIZ ? Material.COBBLED_DEEPSLATE : el == Sigil.ISA ? Material.PACKED_ICE : null;
+        if (solid != null) {
+            for (Location l : cols) {
+                for (int h = 0; h < 3; h++) {
+                    Block b = l.getBlock().getRelative(0, h, 0);
+                    if (b.getType().isAir()) {
+                        b.setType(solid, false);
+                        placed.add(b);
+                    }
+                }
+            }
+            p.getWorld().playSound(c, el == Sigil.ISA ? Sound.BLOCK_GLASS_PLACE : Sound.BLOCK_DEEPSLATE_PLACE, 1f, 0.7f);
+        }
+        p.getWorld().playSound(c, Sound.ENTITY_EVOKER_PREPARE_WOLOLO, 0.6f, 1.4f);
+        Particle.DustOptions d = dust(el.color(), 1.4f);
+        new BukkitRunnable() {
+            int t;
+
+            @Override
+            public void run() {
+                t += 5;
+                if (t > ticks) {
+                    for (Block b : placed) {
+                        if (b.getType() == solid) {
+                            b.setType(Material.AIR, false);
+                            b.getWorld().spawnParticle(Particle.DUST, b.getLocation().add(0.5, 0.5, 0.5), 3, 0.3, 0.3, 0.3, 0, d);
+                        }
+                    }
+                    cancel();
+                    return;
+                }
+                if (solid != null) {
+                    return;
+                }
+                for (Location l : cols) {
+                    l.getWorld().spawnParticle(Particle.DUST, l.clone().add(0, 1.2, 0), 2, 0.25, 0.9, 0.25, 0, d);
+                    l.getWorld().spawnParticle(trail(el), l.clone().add(0, 0.8, 0), 2, 0.2, 0.7, 0.2, 0.01);
+                }
+                if (t % 10 == 0) {
+                    for (LivingEntity le : around(p, c, length / 2.0 + 1)) {
+                        Vector rel = le.getLocation().toVector().subtract(c.toVector());
+                        if (Math.abs(rel.dot(dir)) < 1.2 && Math.abs(rel.dot(side)) <= length / 2.0 + 0.5) {
+                            hit(p, el, le, dmg, dur, rend);
+                        }
+                    }
+                }
+            }
+        }.runTaskTimer(pl.plugin, 0L, 5L);
+    }
+
+    /** Ривок (Ехваз): кидає вперед, зачіпає всіх на шляху. */
+    private void dash(Player p, Sigil el, double dmg, double dur, boolean rend) {
+        Vector v = p.getLocation().getDirection().normalize().multiply(1.8);
+        v.setY(Math.max(0.25, Math.min(0.6, v.getY())));
+        p.setVelocity(v);
+        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BREEZE_JUMP, 0.8f, 1.2f);
+        Set<UUID> done = new HashSet<>();
+        new BukkitRunnable() {
+            int t;
+
+            @Override
+            public void run() {
+                if (++t > 14 || !p.isOnline()) {
+                    cancel();
+                    return;
+                }
+                p.setFallDistance(0);
+                p.getWorld().spawnParticle(Particle.DUST, p.getLocation().add(0, 1, 0), 6, 0.3, 0.5, 0.3, 0, dust(el.color(), 1.3f));
+                p.getWorld().spawnParticle(trail(el), p.getLocation().add(0, 1, 0), 3, 0.2, 0.4, 0.2, 0.02);
+                for (LivingEntity le : around(p, p.getLocation(), 1.8)) {
+                    if (done.add(le.getUniqueId())) {
+                        hit(p, el, le, dmg, dur, rend);
+                    }
+                }
+            }
+        }.runTaskTimer(pl.plugin, 1L, 1L);
+    }
+
+    /** Промінь (Тейваз): миттєво крізь усіх на лінії; з Вуньо перескакує ще на двох. */
+    private void beam(Player p, Sigil el, double dmg, double dur, boolean rend, boolean multi) {
+        Location eye = p.getEyeLocation();
+        Vector dir = eye.getDirection().normalize();
+        RayTraceResult rb = p.getWorld().rayTraceBlocks(eye, dir, 30, org.bukkit.FluidCollisionMode.NEVER, true);
+        double len = rb == null ? 30 : rb.getHitPosition().distance(eye.toVector());
+        Location end = eye.clone().add(dir.clone().multiply(len));
+        line(eye, end, dust(el.color(), 1.5f));
+        for (double t = 0; t < len; t += 1.2) {
+            p.getWorld().spawnParticle(trail(el), eye.clone().add(dir.clone().multiply(t)), 1, 0.05, 0.05, 0.05, 0.01);
+        }
+        List<LivingEntity> hitList = new ArrayList<>();
+        for (Entity e : p.getNearbyEntities(len, len, len)) {
+            if (!hostile(p, e)) {
+                continue;
+            }
+            Vector rel = e.getLocation().add(0, e.getHeight() / 2, 0).toVector().subtract(eye.toVector());
+            double along = rel.dot(dir);
+            if (along < 0 || along > len) {
+                continue;
+            }
+            if (rel.clone().subtract(dir.clone().multiply(along)).length() < 1.0) {
+                hitList.add((LivingEntity) e);
+            }
+        }
+        for (LivingEntity le : hitList) {
+            hit(p, el, le, dmg, dur, rend);
+        }
+        if (multi && !hitList.isEmpty()) {
+            LivingEntity from = hitList.get(0);
+            Set<UUID> done = new HashSet<>();
+            hitList.forEach(x -> done.add(x.getUniqueId()));
+            for (int jump = 0; jump < 2; jump++) {
+                LivingEntity next = null;
+                double best = 36;
+                for (LivingEntity le : around(p, from.getLocation(), 6)) {
+                    double d = le.getLocation().distanceSquared(from.getLocation());
+                    if (!done.contains(le.getUniqueId()) && d < best) {
+                        best = d;
+                        next = le;
+                    }
+                }
+                if (next == null) {
+                    break;
+                }
+                line(from.getLocation().add(0, 1, 0), next.getLocation().add(0, 1, 0), dust(el.color(), 1.0f));
+                hit(p, el, next, dmg * 0.6, dur, rend);
+                done.add(next.getUniqueId());
+                from = next;
+            }
+        }
+        p.getWorld().playSound(eye, Sound.ENTITY_GUARDIAN_ATTACK, 0.6f, 1.6f);
+    }
+
+    /** Пастка (Йера): на точці погляду, вибухає стихією, коли поруч ворог. */
+    private void trapOf(Player p, Sigil el, double dmg, double dur, boolean rend, boolean multi) {
+        RayTraceResult r = p.getWorld().rayTraceBlocks(p.getEyeLocation(), p.getLocation().getDirection(), 24, org.bukkit.FluidCollisionMode.NEVER, true);
+        Location at = r == null ? p.getLocation().add(Caster.flat(p.getLocation().getDirection()).multiply(4))
+                : r.getHitPosition().toLocation(p.getWorld()).add(0, 0.1, 0);
+        double radius = multi ? 4.5 : 3;
+        int life = (int) (600 * dur);
+        Particle.DustOptions d = dust(el.color(), 1.0f);
+        p.getWorld().playSound(at, Sound.BLOCK_TRIPWIRE_ATTACH, 0.8f, 0.8f);
+        new BukkitRunnable() {
+            int t;
+
+            @Override
+            public void run() {
+                t += 5;
+                for (int a = 0; a < 10; a++) {
+                    double ang = a * Math.PI / 5 + t * 0.05;
+                    at.getWorld().spawnParticle(Particle.DUST, at.clone().add(Math.cos(ang) * 1.2, 0.1, Math.sin(ang) * 1.2), 1, 0, 0, 0, 0, d);
+                }
+                if (!around(p, at, 1.6).isEmpty() || t >= life) {
+                    at.getWorld().spawnParticle(Particle.EXPLOSION, at, 3, 0.5, 0.3, 0.5, 0);
+                    at.getWorld().spawnParticle(trail(el), at, 40, radius / 2, 0.5, radius / 2, 0.05);
+                    at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1.4f);
+                    for (LivingEntity le : around(p, at, radius)) {
+                        hit(p, el, le, dmg, dur, rend);
+                    }
+                    if (el == Sigil.LAGUZ) {
+                        healPlayers(p, at, radius, 6);
+                    }
+                    cancel();
+                }
+            }
+        }.runTaskTimer(pl.plugin, 10L, 5L);
+    }
+
+    // ================================================================== призов (Отала)
+
+    static String summonName(Sigil el, boolean strong) {
+        return switch (el) {
+            case KENAZ -> strong ? "Вогняний Владика" : "Вогняний дух";
+            case ISA -> strong ? "Крижаний Вартовий" : "Крижаний дух";
+            case THURISAZ -> strong ? "Володар Грому" : "Грозовий дух";
+            case LAGUZ -> strong ? "Дух Джерела" : "Водяний дух";
+            case SOWILO -> strong ? "Сонячний Вартовий" : "Сяйливий дух";
+            case PERTHRO -> strong ? "Тіньовий Мисливець" : "Тіньовий лучник";
+            case ALGIZ -> strong ? "Залізний Вартовий" : "Камʼяний голем";
+            default -> strong ? "Вовча зграя" : "Вітряні духи";
+        };
+    }
+
+    private void summon(Player p, Sigil el, boolean strong, int durMul, boolean multi) {
+        String name = summonName(el, strong);
+        Location at = p.getLocation().add(Caster.flat(p.getLocation().getDirection()).multiply(2)).add(0, 0.2, 0);
+        int count = (el == Sigil.RAIDHO ? 3 : 1) + (multi ? 1 : 0);
+        Class<? extends LivingEntity> type = switch (el) {
+            case KENAZ -> org.bukkit.entity.Blaze.class;
+            case ISA -> org.bukkit.entity.Snowman.class;
+            case THURISAZ -> org.bukkit.entity.Breeze.class;
+            case LAGUZ, SOWILO -> org.bukkit.entity.Allay.class;
+            case PERTHRO -> org.bukkit.entity.Skeleton.class;
+            case ALGIZ -> IronGolem.class;
+            default -> strong ? org.bukkit.entity.Wolf.class : org.bukkit.entity.Vex.class;
+        };
+        int life = 600 * durMul;
+        for (int i = 0; i < count; i++) {
+            Location l = at.clone().add((i % 2) * 1.2 - 0.6, 0, (i / 2) * 1.2);
+            LivingEntity mob = p.getWorld().spawn(l, type, m -> {
+                m.customName(MagicItems.text(el.tag() + name + " &f" + p.getName()));
+                m.setCustomNameVisible(true);
+                m.setPersistent(false);
+                m.getPersistentDataContainer().set(summonKey, PersistentDataType.STRING, p.getUniqueId().toString());
+                double scale = strong ? 1.5 : (el == Sigil.ALGIZ ? 0.7 : 1.0);
+                var sa = m.getAttribute(org.bukkit.attribute.Attribute.SCALE);
+                if (sa != null) {
+                    sa.setBaseValue(scale);
+                }
+                if (strong) {
+                    var mh = m.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                    if (mh != null) {
+                        mh.setBaseValue(mh.getBaseValue() * 2);
+                        m.setHealth(mh.getBaseValue());
+                    }
+                }
+                m.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, life, 0, false, false));
+                if (m instanceof IronGolem g) {
+                    g.setPlayerCreated(true);
+                }
+                if (m instanceof org.bukkit.entity.Wolf w) {
+                    w.setOwner(p);
+                }
+                if (m instanceof org.bukkit.entity.Vex v) {
+                    v.setLimitedLifetimeTicks(life);
+                }
+                if (m instanceof org.bukkit.entity.Skeleton sk) {
+                    org.bukkit.inventory.ItemStack helm = new org.bukkit.inventory.ItemStack(Material.LEATHER_HELMET);
+                    org.bukkit.inventory.meta.LeatherArmorMeta lm = (org.bukkit.inventory.meta.LeatherArmorMeta) helm.getItemMeta();
+                    lm.setColor(org.bukkit.Color.fromRGB(0x2a1040));
+                    helm.setItemMeta(lm);
+                    sk.getEquipment().setHelmet(helm);
+                    sk.getEquipment().setHelmetDropChance(0);
+                    sk.getEquipment().setItemInMainHand(new org.bukkit.inventory.ItemStack(Material.BOW));
+                    sk.getEquipment().setItemInMainHandDropChance(0);
+                }
+            });
+            p.getWorld().spawnParticle(Particle.DUST, l.clone().add(0, 1, 0), 40, 0.5, 0.8, 0.5, 0, dust(el.color(), 1.5f));
+            p.getWorld().spawnParticle(trail(el), l.clone().add(0, 1, 0), 20, 0.4, 0.6, 0.4, 0.05);
+            control(p, mob, el, life);
+        }
+        p.getWorld().playSound(at, Sound.ENTITY_EVOKER_CAST_SPELL, 1f, 0.8f);
+        p.getWorld().playSound(at, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 0.8f, 1.2f);
+    }
+
+    /** Поведінка призваного духа: б'є ворогів поруч, тримається власника, зникає за часом. */
+    private void control(Player p, LivingEntity mob, Sigil el, int life) {
+        new BukkitRunnable() {
+            int t;
+
+            @Override
+            public void run() {
+                t += 10;
+                if (!mob.isValid() || t >= life || !p.isOnline()) {
+                    if (mob.isValid()) {
+                        mob.getWorld().spawnParticle(Particle.DUST, mob.getLocation().add(0, 1, 0), 30, 0.5, 0.8, 0.5, 0, dust(el.color(), 1.3f));
+                        mob.remove();
+                    }
+                    cancel();
+                    return;
+                }
+                LivingEntity best = null;
+                double bd = 16 * 16;
+                for (Entity e : mob.getNearbyEntities(16, 8, 16)) {
+                    if (e instanceof org.bukkit.entity.Enemy && hostile(p, e) && e.getLocation().distanceSquared(mob.getLocation()) < bd) {
+                        bd = e.getLocation().distanceSquared(mob.getLocation());
+                        best = (LivingEntity) e;
+                    }
+                }
+                if (mob instanceof org.bukkit.entity.Mob m) {
+                    if (best != null && (m.getTarget() == null || m.getTarget().isDead())) {
+                        m.setTarget(best);
+                    } else if (best == null && p.getWorld().equals(m.getWorld())) {
+                        double d = p.getLocation().distanceSquared(m.getLocation());
+                        if (d > 24 * 24) {
+                            m.teleport(p.getLocation());
+                        } else if (d > 36) {
+                            m.getPathfinder().moveTo(p.getLocation());
+                        }
+                    }
+                }
+                // духи без власної атаки
+                if (t % 30 == 0) {
+                    if (el == Sigil.LAGUZ && p.getWorld().equals(mob.getWorld()) && p.getLocation().distanceSquared(mob.getLocation()) < 144) {
+                        healPlayers(p, mob.getLocation(), 6, 3);
+                        line(mob.getLocation().add(0, 0.5, 0), p.getLocation().add(0, 1, 0), dust(el.color(), 0.9f));
+                    } else if ((el == Sigil.SOWILO || el == Sigil.THURISAZ) && best != null && bd < 100) {
+                        line(mob.getLocation().add(0, 0.6, 0), best.getLocation().add(0, 1, 0), dust(el.color(), 1.1f));
+                        if (el == Sigil.THURISAZ) {
+                            best.getWorld().strikeLightningEffect(best.getLocation());
+                            best.damage(5, p);
+                        } else {
+                            best.damage(undead(best) ? 8 : 4, p);
+                            best.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0, false, false));
+                        }
+                    }
+                }
+            }
+        }.runTaskTimer(pl.plugin, 10L, 10L);
+    }
+
+    // ================================================================== нові іменні заклинання
+
+    private Location lookPoint(Player p, double range) {
+        RayTraceResult r = p.getWorld().rayTraceBlocks(p.getEyeLocation(), p.getLocation().getDirection(), range, org.bukkit.FluidCollisionMode.NEVER, true);
+        if (r != null) {
+            return r.getHitPosition().toLocation(p.getWorld());
+        }
+        Location l = p.getLocation().add(Caster.flat(p.getLocation().getDirection()).multiply(10));
+        Block b = l.getBlock();
+        for (int i = 0; i < 20 && b.isPassable() && b.getY() > l.getWorld().getMinHeight(); i++) {
+            b = b.getRelative(0, -1, 0);
+        }
+        return b.getLocation().add(0.5, 1, 0.5);
+    }
+
+    private void starfall(Player p) {
+        Location c = lookPoint(p, 30);
+        Particle.DustOptions gold = dust(org.bukkit.Color.fromRGB(0xfff0a0), 1.6f);
+        p.getWorld().playSound(c, Sound.BLOCK_BEACON_POWER_SELECT, 1f, 1.6f);
+        java.util.Random rnd = new java.util.Random();
+        for (int i = 0; i < 15; i++) {
+            Location target = c.clone().add(rnd.nextGaussian() * 3, 0, rnd.nextGaussian() * 3);
+            Bukkit.getScheduler().runTaskLater(pl.plugin, () -> new BukkitRunnable() {
+                final Location pos = target.clone().add(rnd.nextDouble() * 4 - 2, 18, rnd.nextDouble() * 4 - 2);
+                final Vector step = target.toVector().subtract(pos.toVector()).multiply(1 / 12.0);
+                int t;
+
+                @Override
+                public void run() {
+                    pos.add(step);
+                    pos.getWorld().spawnParticle(Particle.DUST, pos, 4, 0.1, 0.1, 0.1, 0, gold);
+                    pos.getWorld().spawnParticle(Particle.END_ROD, pos, 2, 0.05, 0.05, 0.05, 0.01);
+                    if (++t >= 12) {
+                        pos.getWorld().spawnParticle(Particle.EXPLOSION, pos, 1);
+                        pos.getWorld().spawnParticle(Particle.END_ROD, pos, 25, 0.3, 0.3, 0.3, 0.2);
+                        pos.getWorld().spawnParticle(Particle.FIREWORK, pos, 15, 0.2, 0.2, 0.2, 0.15);
+                        pos.getWorld().playSound(pos, Sound.ENTITY_FIREWORK_ROCKET_BLAST, 0.8f, 1.2f);
+                        for (LivingEntity le : around(p, pos, 2.5)) {
+                            le.damage(undead(le) ? 10 : 5, p);
+                            le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0, false, false));
+                        }
+                        cancel();
+                    }
+                }
+            }.runTaskTimer(pl.plugin, 0L, 1L), i * 4L);
+        }
+    }
+
+    private void spearRain(Player p, double mul) {
+        Location c = lookPoint(p, 30);
+        java.util.Random rnd = new java.util.Random();
+        p.getWorld().playSound(c, Sound.ITEM_TRIDENT_THUNDER, 0.6f, 1.6f);
+        for (int i = 0; i < 24; i++) {
+            Location target = c.clone().add(rnd.nextDouble() * 8 - 4, 0, rnd.nextDouble() * 8 - 4);
+            Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
+                Location start = target.clone().add(0, 14, 0);
+                org.bukkit.entity.ItemDisplay spear = start.getWorld().spawn(start, org.bukkit.entity.ItemDisplay.class, d -> {
+                    d.setItemStack(new org.bukkit.inventory.ItemStack(Material.TRIDENT));
+                    d.setPersistent(false);
+                    d.setTeleportDuration(1);
+                    d.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(),
+                            new org.joml.AxisAngle4f((float) Math.toRadians(135), 0, 0, 1), new org.joml.Vector3f(1.4f), new org.joml.AxisAngle4f()));
+                });
+                new BukkitRunnable() {
+                    int t;
+
+                    @Override
+                    public void run() {
+                        Location next = spear.getLocation().add(0, -1.6, 0);
+                        if (++t > 12 || next.getY() <= target.getY()) {
+                            target.getWorld().spawnParticle(Particle.SNOWFLAKE, target.clone().add(0, 0.3, 0), 12, 0.3, 0.2, 0.3, 0.05);
+                            target.getWorld().spawnParticle(Particle.ITEM_SNOWBALL, target, 6, 0.2, 0.1, 0.2, 0.05);
+                            target.getWorld().playSound(target, Sound.BLOCK_GLASS_BREAK, 0.4f, 1.6f);
+                            for (LivingEntity le : around(p, target, 1.4)) {
+                                le.damage(4 * mul, p);
+                                le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1, false, true));
+                            }
+                            spear.remove();
+                            cancel();
+                            return;
+                        }
+                        spear.teleport(next);
+                    }
+                }.runTaskTimer(pl.plugin, 1L, 1L);
+            }, i * 2L);
+        }
+    }
+
+    private void slam(Player p) {
+        RayTraceResult r = p.getWorld().rayTraceEntities(p.getEyeLocation(), p.getLocation().getDirection(), 20, 0.8, e -> hostile(p, e));
+        if (r == null || !(r.getHitEntity() instanceof LivingEntity target)) {
+            shockwave(p, lookPoint(p, 20), null);
+            return;
+        }
+        target.setVelocity(new Vector(0, 1.5, 0));
+        target.getWorld().spawnParticle(Particle.DUST, target.getLocation(), 30, 0.5, 0.2, 0.5, 0, dust(Sigil.ALGIZ.color(), 1.5f));
+        target.getWorld().playSound(target.getLocation(), Sound.ENTITY_WARDEN_ATTACK_IMPACT, 0.8f, 1.2f);
+        new BukkitRunnable() {
+            int t;
+            boolean down;
+
+            @Override
+            public void run() {
+                t++;
+                if (!target.isValid()) {
+                    cancel();
+                    return;
+                }
+                if (!down && t >= 12) {
+                    down = true;
+                    target.setVelocity(new Vector(0, -3.2, 0));
+                    target.getWorld().spawnParticle(Particle.CLOUD, target.getLocation(), 10, 0.3, 0.3, 0.3, 0.05);
+                } else if (down && (target.isOnGround() || t > 40)) {
+                    target.damage(8, p);
+                    shockwave(p, target.getLocation(), target);
+                    cancel();
+                }
+            }
+        }.runTaskTimer(pl.plugin, 1L, 1L);
+    }
+
+    private void shockwave(Player p, Location at, LivingEntity skip) {
+        Block ground = at.clone().add(0, -0.5, 0).getBlock();
+        BlockData bd = ground.getType().isSolid() ? ground.getBlockData() : Material.STONE.createBlockData();
+        at.getWorld().spawnParticle(Particle.BLOCK, at, 80, 1.5, 0.3, 1.5, 0.2, bd);
+        at.getWorld().spawnParticle(Particle.EXPLOSION, at, 2, 0.5, 0.1, 0.5, 0);
+        at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 0.9f, 0.6f);
+        at.getWorld().playSound(at, Sound.BLOCK_ANVIL_LAND, 0.6f, 0.5f);
+        for (LivingEntity le : around(p, at, 4)) {
+            if (le.equals(skip)) {
+                continue;
+            }
+            le.damage(4, p);
+            Vector away = le.getLocation().toVector().subtract(at.toVector()).setY(0);
+            if (away.lengthSquared() > 0.01) {
+                le.setVelocity(away.normalize().multiply(1.2).setY(0.5));
+            }
+        }
+    }
+
+    private void repulse(Player p) {
+        Location c = p.getLocation();
+        for (LivingEntity le : around(p, c, 8)) {
+            Vector away = le.getLocation().toVector().subtract(c.toVector()).setY(0);
+            away = away.lengthSquared() < 0.01 ? new Vector(1, 0, 0) : away.normalize();
+            le.setVelocity(away.multiply(2.2).setY(0.7));
+            le.damage(3, p);
+        }
+        for (int k = 1; k <= 4; k++) {
+            final double r = k * 2;
+            Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
+                for (int a = 0; a < 24; a++) {
+                    double ang = a * Math.PI / 12;
+                    c.getWorld().spawnParticle(Particle.GUST, c.clone().add(Math.cos(ang) * r, 0.6, Math.sin(ang) * r), 1, 0, 0, 0, 0);
+                }
+            }, k * 2L);
+        }
+        p.getWorld().playSound(c, Sound.ENTITY_BREEZE_WIND_BURST, 1f, 0.6f);
+        p.getWorld().playSound(c, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1f, 0.8f);
     }
 }

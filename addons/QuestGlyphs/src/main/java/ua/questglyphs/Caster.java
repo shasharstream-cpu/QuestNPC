@@ -33,65 +33,14 @@ import org.bukkit.util.Vector;
 final class Caster implements Listener {
 
     /** Що саме кастуємо з пергаменту. */
-    /**
-     * Що саме кастуємо з пергаменту: усі гліфи по черзі. Якщо два з них складають комбінацію,
-     * вони зливаються в одне посилене заклинання, решта йде слідом.
-     */
-    record Plan(List<Spell> spells, Combo combo, int level, Map<Comp, Integer> comps, Map<Spell, Integer> cooldowns) {
-        Spell main() {
-            return combo != null ? combo.main : spells.get(0);
-        }
-
-        /** Черга касту: спершу комбінація (або перший гліф), далі решта, без гліфа-модифікатора комбінації. */
-        List<Spell> order() {
-            List<Spell> out = new ArrayList<>();
-            out.add(main());
-            boolean skippedMain = false;
-            boolean skippedMod = combo == null;
-            for (Spell s : spells) {
-                if (!skippedMain && s == main()) {
-                    skippedMain = true;
-                } else if (!skippedMod && s == combo.mod) {
-                    skippedMod = true;
-                } else {
-                    out.add(s);
-                }
-            }
-            return out;
-        }
-
-        /** Рядки опису для пергаменту й Столу Заклинача. */
-        List<String> lore() {
-            List<String> out = new ArrayList<>();
-            out.add("&7Каст: &f" + title());
-            if (combo != null) {
-                out.add("&dКомбінація: &f" + combo.describe);
-            }
-            StringBuilder c = new StringBuilder();
-            for (Map.Entry<Comp, Integer> en : comps.entrySet()) {
-                c.append(c.length() == 0 ? "" : "&7, ").append(en.getKey().color).append(en.getKey().title).append(" ×").append(en.getValue());
-            }
-            out.add("&8Комірка " + level + " рівня" + (c.length() > 0 ? "&8, компоненти: " + c : ""));
-            return out;
-        }
-
-        String title() {
-            List<String> parts = new ArrayList<>();
-            for (Spell s : order()) {
-                parts.add(combo != null && s == combo.main && parts.isEmpty() ? s.title + " + " + combo.mod.title : s.title);
-            }
-            return String.join(" → ", parts);
-        }
-    }
-
     private static final class Cast {
-        final Plan plan;
+        final Incant plan;
         final Focus focus;
         final int need;
         final long start;
         boolean readyRang;
 
-        Cast(Plan plan, Focus focus, int need, long start) {
+        Cast(Incant plan, Focus focus, int need, long start) {
             this.plan = plan;
             this.focus = focus;
             this.need = need;
@@ -101,7 +50,7 @@ final class Caster implements Listener {
 
     private final Magic pl;
     private final Map<UUID, Cast> casting = new HashMap<>();
-    private final Map<UUID, Map<Spell, Long>> cooldowns = new HashMap<>();
+    private final Map<UUID, Map<String, Long>> cooldowns = new HashMap<>();
     private final Map<UUID, Long> masterFree = new HashMap<>();
     private final org.bukkit.NamespacedKey usedKey;
     private BukkitTask task;
@@ -139,15 +88,15 @@ final class Caster implements Listener {
         PlayerInventory inv = p.getInventory();
         ItemStack other = e.getHand() == EquipmentSlot.OFF_HAND ? inv.getItemInMainHand() : inv.getItemInOffHand();
         String fail = null;
-        Plan plan = null;
+        Incant plan = null;
         if (!pl.items.is(other, "parchment")) {
-            fail = "&cПотрібен Пергамент з гліфами в іншій руці.";
+            fail = "&cПотрібен пергамент із сигілами в іншій руці.";
         } else {
-            List<Spell> list = pl.items.parchmentGlyphs(other);
+            List<Sigil> list = pl.items.parchmentSigils(other);
             if (list.isEmpty()) {
-                fail = "&cНа пергаменті немає жодного Гліфа Сили.";
+                fail = "&cНа пергаменті немає жодного сигіла.";
             } else {
-                plan = plan(list, focus);
+                plan = Incant.of(list, focus);
                 fail = check(p, plan, focus);
             }
         }
@@ -158,47 +107,30 @@ final class Caster implements Listener {
             return;
         }
         if (!casting.containsKey(p.getUniqueId())) {
-            casting.put(p.getUniqueId(), new Cast(plan, focus, focus.castTicks, tick));
+            casting.put(p.getUniqueId(), new Cast(plan, focus, Math.max(6, (int) Math.round(focus.castTicks * plan.castMul())), tick));
             if (focus != Focus.SILENCE) {
                 p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.5f, 1.4f);
             }
         }
     }
 
-    static Plan plan(List<Spell> list, Focus focus) {
-        Combo combo = Combo.of(list);
-        int level = 1;
-        Map<Comp, Integer> comps = new EnumMap<>(Comp.class);
-        Map<Spell, Integer> cds = new EnumMap<>(Spell.class);
-        for (Spell s : list) {
-            level = Math.max(level, s.level);
-            if (s.comp != null) {
-                comps.merge(s.comp, s.compAmount, Integer::sum);
-            }
-            int cd = s.cooldown;
-            if (s == Spell.SHADOW_STEP && focus == Focus.SILENCE) {
-                cd = 0;
-            }
-            if (s == Spell.STEP_GATE && focus == Focus.WANDERER) {
-                cd /= 2;
-            }
-            cds.merge(s, cd, Math::max);
-        }
-        return new Plan(List.copyOf(list), combo, level, comps, cds);
-    }
-
     /** null - можна кастувати; інакше текст причини для actionbar. */
-    private String check(Player p, Plan plan, Focus focus) {
+    private String check(Player p, Incant plan, Focus focus) {
+        if (plan.problem() != null) {
+            return plan.problem();
+        }
         if (focus.slots(plan.level()) <= 0) {
             return "&c" + focus.title + " не тягне заклинання " + plan.level() + " рівня.";
         }
-        for (Spell s : plan.cooldowns().keySet()) {
-            long left = cooldownLeft(p, s);
-            if (left > 0) {
-                return "&c" + s.title + ": ще " + MagicItems.fmt((int) Math.ceil(left / 1000.0));
-            }
+        long left = cooldownLeft(p, plan.title());
+        if (left > 0) {
+            return "&c" + plan.title() + ": ще " + MagicItems.fmt((int) Math.ceil(left / 1000.0));
         }
-        if (!freeByMaster(p, plan, focus, false) && used(p)[plan.level() - 1] >= focus.slots(plan.level())) {
+        if (plan.bloodCost()) {
+            if (p.getHealth() <= 4.5) {
+                return "&cНаутіз вимагає крові, а в тебе замало здоровʼя.";
+            }
+        } else if (!freeByMaster(p, plan, focus, false) && used(p)[plan.level() - 1] >= focus.slots(plan.level())) {
             return "&cКомірки " + plan.level() + " рівня вичерпано. Відпочинь у ліжку.";
         }
         for (Map.Entry<Comp, Integer> c : plan.comps().entrySet()) {
@@ -228,7 +160,7 @@ final class Caster implements Listener {
             long held = tick - c.start;
             double prog = Math.min(1.0, held / (double) c.need);
             if (c.focus != Focus.SILENCE) {
-                ring(p, c.plan.main(), held, prog);
+                ring(p, c.plan.color(), held, prog);
                 if (held % 8 == 0 && prog < 1.0) {
                     p.getWorld().playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.4f, (float) (0.6 + prog));
                 }
@@ -246,10 +178,10 @@ final class Caster implements Listener {
         }
     }
 
-    private void ring(Player p, Spell s, long held, double prog) {
+    private void ring(Player p, org.bukkit.Color col, long held, double prog) {
         Location c = p.getLocation().add(0, 0.1 + prog * 1.0, 0);
         double r = 1.1;
-        org.bukkit.Particle.DustOptions dust = new org.bukkit.Particle.DustOptions(s.color(), 0.9f);
+        org.bukkit.Particle.DustOptions dust = new org.bukkit.Particle.DustOptions(col, 0.9f);
         for (int i = 0; i < 6; i++) {
             double a = held * 0.25 + i * Math.PI / 3;
             p.getWorld().spawnParticle(Particle.DUST, c.clone().add(Math.cos(a) * r, 0, Math.sin(a) * r), 1, 0, 0, 0, 0, dust);
@@ -277,8 +209,11 @@ final class Caster implements Listener {
             fizzle(p);
             return;
         }
-        boolean free = freeByMaster(p, c.plan, c.focus, true);
-        if (!free) {
+        boolean free = !c.plan.bloodCost() && freeByMaster(p, c.plan, c.focus, true);
+        if (c.plan.bloodCost()) {
+            p.damage(4.0);
+            p.getWorld().spawnParticle(Particle.DAMAGE_INDICATOR, p.getLocation().add(0, 1.2, 0), 6, 0.3, 0.3, 0.3, 0.1);
+        } else if (!free) {
             int[] u = used(p);
             u[c.plan.level() - 1]++;
             setUsed(p, u);
@@ -286,11 +221,9 @@ final class Caster implements Listener {
         for (Map.Entry<Comp, Integer> en : c.plan.comps().entrySet()) {
             takeComp(p, en.getKey(), en.getValue());
         }
-        Map<Spell, Long> mine = cooldowns.computeIfAbsent(p.getUniqueId(), k -> new EnumMap<>(Spell.class));
-        for (Map.Entry<Spell, Integer> cd : c.plan.cooldowns().entrySet()) {
-            if (cd.getValue() > 0) {
-                mine.put(cd.getKey(), System.currentTimeMillis() + cd.getValue() * 1000L);
-            }
+        if (c.plan.cooldown() > 0) {
+            cooldowns.computeIfAbsent(p.getUniqueId(), k -> new HashMap<>())
+                    .put(c.plan.title(), System.currentTimeMillis() + c.plan.cooldown() * 1000L);
         }
         pl.effects.cast(p, c.plan, c.focus);
         int[] u = used(p);
@@ -361,8 +294,8 @@ final class Caster implements Listener {
 
     // ================================================================== кулдауни й перк Майстра
 
-    long cooldownLeft(Player p, Spell s) {
-        Map<Spell, Long> m = cooldowns.get(p.getUniqueId());
+    long cooldownLeft(Player p, String s) {
+        Map<String, Long> m = cooldowns.get(p.getUniqueId());
         if (m == null) {
             return 0;
         }
@@ -370,11 +303,11 @@ final class Caster implements Listener {
         return until == null ? 0 : Math.max(0, until - System.currentTimeMillis());
     }
 
-    Map<Spell, Long> cooldowns(Player p) {
+    Map<String, Long> cooldowns(Player p) {
         return cooldowns.getOrDefault(p.getUniqueId(), Map.of());
     }
 
-    private boolean freeByMaster(Player p, Plan plan, Focus focus, boolean consume) {
+    private boolean freeByMaster(Player p, Incant plan, Focus focus, boolean consume) {
         if (focus != Focus.MASTER || plan.level() != 1) {
             return false;
         }

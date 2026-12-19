@@ -27,8 +27,8 @@ import org.joml.AxisAngle4f;
 import org.joml.Vector3f;
 
 /**
- * Стіл Заклинача: пергамент ліворуч, Гліф Сили праворуч, клік по гнізду - вписати (коштує енергію).
- * Клік по зайнятому гнізду без гліфа - вийняти гліф назад (безкоштовно, гліф не губиться).
+ * Стіл Заклинача: пергамент ліворуч, сигіл праворуч, клік по гнізду - вписати (коштує енергію).
+ * Клік по зайнятому гнізду без сигіла - вийняти сигіл назад (безкоштовно, сигіл не губиться).
  */
 final class SpellTable implements Listener {
     private static final int PARCH = 10;
@@ -82,23 +82,23 @@ final class SpellTable implements Listener {
     private void render(Table t) {
         ItemStack parch = t.inv.getItem(PARCH);
         boolean hasParch = m.items.is(parch, "parchment");
-        List<Spell> list = hasParch ? m.items.parchmentGlyphs(parch) : List.of();
-        Spell glyph = m.items.spellOf(t.inv.getItem(GLYPH));
+        List<Sigil> list = hasParch ? m.items.parchmentSigils(parch) : List.of();
+        Sigil glyph = m.items.sigilOf(t.inv.getItem(GLYPH));
         ItemStack fill = m.plugin.stations.gui(Material.BLACK_STAINED_GLASS_PANE, " ");
         for (int i = 0; i < SOCKETS.length; i++) {
             int slot = SOCKETS[i];
             if (!hasParch) {
                 t.inv.setItem(slot, i == 0 ? m.plugin.stations.gui(Material.BARRIER, "&8Поклади пергамент",
-                        "&7у ліве віконце, а Гліф Сили поруч.") : fill);
+                        "&7у ліве віконце, а сигіл поруч.") : fill);
                 continue;
             }
             if (i < list.size()) {
-                Spell s = list.get(i);
-                ItemStack show = m.items.glyph(s);
+                Sigil s = list.get(i);
+                ItemStack show = m.items.sigil(s);
                 var meta = show.getItemMeta();
                 List<net.kyori.adventure.text.Component> lore = new ArrayList<>(meta.lore() == null ? List.of() : meta.lore());
                 lore.add(m.plugin.text(""));
-                lore.add(m.plugin.text(glyph == null ? "&eНатисни, щоб вийняти гліф." : "&eНатисни, щоб замінити (старий повернеться тобі)."));
+                lore.add(m.plugin.text(glyph == null ? "&eНатисни, щоб вийняти сигіл." : "&eНатисни, щоб замінити (старий повернеться тобі)."));
                 meta.lore(lore);
                 meta.getPersistentDataContainer().set(m.plugin.keys.gui, PersistentDataType.BYTE, (byte) 1);
                 show.setItemMeta(meta);
@@ -106,9 +106,9 @@ final class SpellTable implements Listener {
             } else if (i == list.size()) {
                 if (glyph == null) {
                     t.inv.setItem(slot, m.plugin.stations.gui(Material.LIGHT_GRAY_DYE, "&7◇ Гніздо " + (i + 1) + ": порожнє",
-                            "&8Поклади Гліф Сили в праве віконце."));
+                            "&8Поклади сигіл у праве віконце."));
                 } else if (list.contains(glyph)) {
-                    t.inv.setItem(slot, m.plugin.stations.gui(Material.GRAY_DYE, "&cЦей гліф уже вписано", "&7Один гліф - один раз на пергамент."));
+                    t.inv.setItem(slot, m.plugin.stations.gui(Material.GRAY_DYE, "&cЦей сигіл уже вписано", "&7Один сигіл - один раз на пергамент."));
                 } else {
                     t.inv.setItem(slot, m.plugin.stations.gui(Material.LIME_DYE, "&eВписати: " + glyph.tag() + glyph.title,
                             "&8Ціна: " + Flow.f(cost()) + " енергії з аметистів."));
@@ -118,13 +118,13 @@ final class SpellTable implements Listener {
             }
         }
         List<String> info = new ArrayList<>(List.of(
-                "&7Ліворуч - Пергамент з гліфами, праворуч - Гліф Сили.",
-                "&7Натисни на гніздо, щоб вписати гліф (" + Flow.f(cost()) + " енергії).",
-                "&7Натисни на вписаний гліф, щоб вийняти його.",
-                "&7Усі гліфи кастуються по черзі; пара-комбінація зливається в одне."));
+                "&7Ліворуч - пергамент, праворуч - сигіл.",
+                "&7Натисни на гніздо, щоб вписати сигіл (" + Flow.f(cost()) + " енергії).",
+                "&7Натисни на вписаний сигіл, щоб вийняти його.",
+                "&7Стихія + Форма + Сила = заклинання. Шукай іменні поєднання!"));
         if (hasParch && !list.isEmpty()) {
             info.add("");
-            info.addAll(Caster.plan(list, null).lore());
+            info.addAll(Incant.of(list, null).lore());
         }
         t.inv.setItem(INFO, m.plugin.stations.gui(Material.WRITABLE_BOOK, "&dСтіл Заклинача", info.toArray(new String[0])));
     }
@@ -161,7 +161,7 @@ final class SpellTable implements Listener {
                 ItemStack cur = e.getCursor();
                 ItemStack curN = cur == null || cur.getType().isAir() ? null : cur;
                 if (curN != null && !fits(raw, curN)) {
-                    p.sendActionBar(m.plugin.text(raw == PARCH ? "&cСюди кладеться Пергамент з гліфами." : "&cСюди кладеться Гліф Сили."));
+                    p.sendActionBar(m.plugin.text(raw == PARCH ? "&cСюди кладеться пергамент." : "&cСюди кладеться сигіл."));
                     return;
                 }
                 if (curN != null && curN.getAmount() > 1 && (in == null || in.getType().isAir())) {
@@ -187,7 +187,7 @@ final class SpellTable implements Listener {
     }
 
     private boolean fits(int raw, ItemStack it) {
-        return raw == PARCH ? m.items.is(it, "parchment") : m.items.spellOf(it) != null;
+        return raw == PARCH ? m.items.is(it, "parchment") : m.items.sigilOf(it) != null;
     }
 
     private void shiftIn(Table t, InventoryClickEvent e) {
@@ -214,11 +214,11 @@ final class SpellTable implements Listener {
         if (!m.items.is(parch, "parchment")) {
             return;
         }
-        List<Spell> list = new ArrayList<>(m.items.parchmentGlyphs(parch));
+        List<Sigil> list = new ArrayList<>(m.items.parchmentSigils(parch));
         ItemStack gl = t.inv.getItem(GLYPH);
-        Spell glyph = m.items.spellOf(gl);
+        Sigil glyph = m.items.sigilOf(gl);
         if (idx < list.size()) {
-            Spell old = list.get(idx);
+            Sigil old = list.get(idx);
             if (glyph != null) {
                 if (list.contains(glyph)) {
                     p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
@@ -234,7 +234,7 @@ final class SpellTable implements Listener {
                 list.remove(idx);
                 p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_BREAK, 0.8f, 1.2f);
             }
-            p.getInventory().addItem(m.items.glyph(old)).values().forEach(r -> p.getWorld().dropItemNaturally(p.getLocation(), r));
+            p.getInventory().addItem(m.items.sigil(old)).values().forEach(r -> p.getWorld().dropItemNaturally(p.getLocation(), r));
         } else if (idx == list.size() && glyph != null && !list.contains(glyph)) {
             if (!pay(p)) {
                 return;
@@ -262,8 +262,8 @@ final class SpellTable implements Listener {
         return true;
     }
 
-    /** Гліф здіймається над столом, крутиться й розсипається кольором заклинання. */
-    private void ritual(Block b, ItemStack glyphItem, Spell s) {
+    /** Сигіл здіймається над столом, крутиться й розсипається кольором заклинання. */
+    private void ritual(Block b, ItemStack glyphItem, Sigil s) {
         if (b == null || glyphItem == null) {
             return;
         }

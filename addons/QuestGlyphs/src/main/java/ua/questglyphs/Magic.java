@@ -108,20 +108,17 @@ final class Magic implements org.bukkit.command.TabExecutor {
         pouch.setIngredient('L', Material.LEATHER);
         add(pouch);
 
-        Map<Spell, Material> reagents = Map.of(
-                Spell.SPARK, Material.BLAZE_POWDER,
-                Spell.SHADOW_STEP, Material.ENDER_PEARL,
-                Spell.LIGHT, Material.GLOWSTONE_DUST,
-                Spell.MEND, Material.GLISTERING_MELON_SLICE,
-                Spell.WIND, Material.FEATHER,
-                Spell.WEB, Material.COBWEB,
-                Spell.ECHO, Material.SCULK);
-        for (Map.Entry<Spell, Material> en : reagents.entrySet()) {
-            ShapelessRecipe r = new ShapelessRecipe(key("glyph_" + en.getKey().id), items.glyph(en.getKey()));
-            r.addIngredient(Material.PAPER);
+        // сигіли: аметист + лазурит + реагент; Форми ще залізний самородок, Сили - золотий злиток
+        for (Sigil g : Sigil.values()) {
+            ShapelessRecipe r = new ShapelessRecipe(key("sigil_" + g.id), items.sigil(g));
             r.addIngredient(Material.AMETHYST_SHARD);
             r.addIngredient(Material.LAPIS_LAZULI);
-            r.addIngredient(en.getValue());
+            r.addIngredient(g.reagent);
+            if (g.role == Sigil.Role.FORM) {
+                r.addIngredient(Material.IRON_NUGGET);
+            } else if (g.role == Sigil.Role.POWER) {
+                r.addIngredient(Material.GOLD_INGOT);
+            }
             add(r);
         }
     }
@@ -173,9 +170,13 @@ final class Magic implements org.bukkit.command.TabExecutor {
                 msg(s, "Комірки " + t.getName() + " відновлено.");
             }
             case "list" -> {
-                msg(s, "&fГліфи Сили:");
+                msg(s, "&fСигіли:");
+                for (Sigil g : Sigil.values()) {
+                    s.sendMessage(MagicItems.text("&8- &7" + g.id + " " + g.tag() + g.title + " &8(" + g.role.title + ")"));
+                }
+                msg(s, "&fІменні заклинання (секрет для гравців):");
                 for (Spell sp : Spell.values()) {
-                    s.sendMessage(MagicItems.text("&8- &7" + sp.id + " &f" + sp.title + " &8(рів. " + sp.level + ")"));
+                    s.sendMessage(MagicItems.text("&8- &" + sp.hex + sp.title + " &8= &7" + sp.recipeText()));
                 }
                 msg(s, "&fФокуси:");
                 for (Focus f : Focus.values()) {
@@ -209,10 +210,10 @@ final class Magic implements org.bukkit.command.TabExecutor {
             p.sendMessage(MagicItems.text("&8- &7Рівень " + l + ": &f" + left + "&7/" + max));
         }
         StringBuilder sb = new StringBuilder();
-        for (Map.Entry<Spell, Long> en : caster.cooldowns(p).entrySet()) {
+        for (Map.Entry<String, Long> en : caster.cooldowns(p).entrySet()) {
             long left = en.getValue() - System.currentTimeMillis();
             if (left > 0) {
-                sb.append("&f").append(en.getKey().title).append(" &7").append(MagicItems.fmt((int) Math.ceil(left / 1000.0))).append("  ");
+                sb.append("&f").append(en.getKey()).append(" &7").append(MagicItems.fmt((int) Math.ceil(left / 1000.0))).append("  ");
             }
         }
         if (!sb.isEmpty()) {
@@ -220,13 +221,38 @@ final class Magic implements org.bukkit.command.TabExecutor {
         }
     }
 
+    ItemStack fullPouch(int each) {
+        ItemStack pouch = items.pouch();
+        BundleMeta bm = (BundleMeta) pouch.getItemMeta();
+        for (Comp c : Comp.values()) {
+            bm.addItem(items.comp(c, each));
+        }
+        pouch.setItemMeta(bm);
+        return pouch;
+    }
+
+    /** Тестовий набір: Стіл, фокус Майстра, 3 пергаменти, сумочка з компонентами, усі 24 сигіли. */
+    List<ItemStack> kit() {
+        List<ItemStack> out = new ArrayList<>();
+        out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
+        out.add(items.focus(Focus.MASTER));
+        for (int i = 0; i < 3; i++) {
+            out.add(items.parchment());
+        }
+        out.add(fullPouch(8));
+        for (Sigil g : Sigil.values()) {
+            out.add(items.sigil(g));
+        }
+        return out;
+    }
+
     private void give(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "/magic give <glyph|focus|comp|parchment|pouch|table|kit> [id] [гравець] [кількість]");
+            msg(s, "/magic give <sigil|focus|comp|parchment|pouch|table|kit> [id] [гравець] [кількість]");
             return;
         }
         String what = a[1].toLowerCase(Locale.ROOT);
-        boolean needsId = what.equals("glyph") || what.equals("focus") || what.equals("comp");
+        boolean needsId = what.equals("sigil") || what.equals("focus") || what.equals("comp");
         int pi = needsId ? 3 : 2;
         Player t = a.length > pi ? Bukkit.getPlayerExact(a[pi]) : s instanceof Player p ? p : null;
         if (t == null) {
@@ -243,13 +269,13 @@ final class Magic implements org.bukkit.command.TabExecutor {
         }
         List<ItemStack> out = new ArrayList<>();
         switch (what) {
-            case "glyph" -> {
-                Spell sp = a.length > 2 ? Spell.of(a[2]) : null;
-                if (sp == null) {
-                    msg(s, "&cНевідомий гліф. /magic list");
+            case "sigil" -> {
+                Sigil sg = a.length > 2 ? Sigil.of(a[2]) : null;
+                if (sg == null) {
+                    msg(s, "&cНевідомий сигіл. /magic list");
                     return;
                 }
-                ItemStack it = items.glyph(sp);
+                ItemStack it = items.sigil(sg);
                 it.setAmount(Math.min(16, amount));
                 out.add(it);
             }
@@ -272,24 +298,9 @@ final class Magic implements org.bukkit.command.TabExecutor {
             case "parchment" -> out.add(items.parchment());
             case "pouch" -> out.add(items.pouch());
             case "table" -> out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
-            case "kit" -> {
-                // тестовий набір: фокус Майстра, пергамент, сумочка з компонентами, усі гліфи
-                out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
-                out.add(items.focus(Focus.MASTER));
-                out.add(items.parchment());
-                ItemStack pouch = items.pouch();
-                BundleMeta bm = (BundleMeta) pouch.getItemMeta();
-                for (Comp c : Comp.values()) {
-                    bm.addItem(items.comp(c, 4));
-                }
-                pouch.setItemMeta(bm);
-                out.add(pouch);
-                for (Spell sp : Spell.values()) {
-                    out.add(items.glyph(sp));
-                }
-            }
+            case "kit" -> out.addAll(kit());
             default -> {
-                msg(s, "&cЩо видати? glyph, focus, comp, parchment, pouch, table, kit");
+                msg(s, "&cЩо видати? sigil, focus, comp, parchment, pouch, table, kit");
                 return;
             }
         }
@@ -307,10 +318,10 @@ final class Magic implements org.bukkit.command.TabExecutor {
         if (a.length == 1) {
             opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload") : List.of());
         } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
-            opts.addAll(List.of("glyph", "focus", "comp", "parchment", "pouch", "table", "kit"));
+            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "pouch", "table", "kit"));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
-                case "glyph" -> { for (Spell sp : Spell.values()) opts.add(sp.id); }
+                case "sigil" -> { for (Sigil g : Sigil.values()) opts.add(g.id); }
                 case "focus" -> { for (Focus f : Focus.values()) opts.add(f.id); }
                 case "comp" -> { for (Comp c : Comp.values()) opts.add(c.id); }
                 default -> Bukkit.getOnlinePlayers().forEach(p -> opts.add(p.getName()));

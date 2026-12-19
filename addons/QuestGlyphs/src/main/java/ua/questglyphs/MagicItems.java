@@ -16,7 +16,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
-/** Предмети магії. Тип і id - у PDC (questmagic:type, questmagic:id), гнізда пергаменту - questmagic:glyphs. */
+/** Предмети магії. Тип і id - у PDC (questmagic:type, questmagic:id), гнізда пергаменту (сигіли) - questmagic:glyphs. */
 final class MagicItems {
     static final int PARCHMENT_SOCKETS = 3;
 
@@ -62,19 +62,14 @@ final class MagicItems {
         return it;
     }
 
-    ItemStack glyph(Spell s) {
+    ItemStack sigil(Sigil s) {
         List<String> lore = new ArrayList<>();
-        lore.add("&8Гліф Сили, рівень " + s.level);
-        lore.add("&7" + s.describe());
-        if (s.comp != null) {
-            lore.add("&7Компонент: " + s.comp.color + s.comp.title + (s.compAmount > 1 ? " ×" + s.compAmount : ""));
-        }
-        if (s.cooldown > 0) {
-            lore.add("&7Кулдаун: " + fmt(s.cooldown));
-        }
+        lore.add("&8" + s.latin + " · " + s.meaning);
+        lore.add(s.role.color + s.role.title + "&7: " + s.describe);
         lore.add("");
         lore.add("&8Впиши в пергамент на Столі Заклинача.");
-        return base(Material.PAPER, "glyph", s.id, "glyph_" + s.id, s.rim() + "◈ " + s.tag() + s.title, lore, 16);
+        lore.add("&8Поєднання сигілів складає заклинання.");
+        return base(Material.PAPER, "sigil", s.id, "sigil_" + s.id, s.tag() + "◈ " + s.title, lore, 16);
     }
 
     ItemStack focus(Focus f) {
@@ -96,7 +91,7 @@ final class MagicItems {
     }
 
     ItemStack parchment() {
-        ItemStack it = base(Material.PAPER, "parchment", "parchment", "parchment", "&fПергамент з гліфами",
+        ItemStack it = base(Material.PAPER, "parchment", "parchment", "parchment", "&fПергамент заклинання",
                 List.of(), 1);
         writeParchment(it, List.of());
         return it;
@@ -134,8 +129,8 @@ final class MagicItems {
         return k.equals(kind(it));
     }
 
-    Spell spellOf(ItemStack it) {
-        return is(it, "glyph") ? Spell.of(idOf(it)) : null;
+    Sigil sigilOf(ItemStack it) {
+        return is(it, "sigil") ? Sigil.of(idOf(it)) : null;
     }
 
     Focus focusOf(ItemStack it) {
@@ -146,8 +141,8 @@ final class MagicItems {
         return is(it, "comp") ? Comp.of(idOf(it)) : null;
     }
 
-    List<Spell> parchmentGlyphs(ItemStack it) {
-        List<Spell> out = new ArrayList<>();
+    List<Sigil> parchmentSigils(ItemStack it) {
+        List<Sigil> out = new ArrayList<>();
         if (!is(it, "parchment")) {
             return out;
         }
@@ -156,7 +151,7 @@ final class MagicItems {
             return out;
         }
         for (String p : raw.split(",")) {
-            Spell s = Spell.of(p);
+            Sigil s = Sigil.of(p);
             if (s != null) {
                 out.add(s);
             }
@@ -164,10 +159,10 @@ final class MagicItems {
         return out;
     }
 
-    void writeParchment(ItemStack it, List<Spell> list) {
+    void writeParchment(ItemStack it, List<Sigil> list) {
         ItemMeta meta = it.getItemMeta();
         StringBuilder sb = new StringBuilder();
-        for (Spell s : list) {
+        for (Sigil s : list) {
             if (!sb.isEmpty()) {
                 sb.append(',');
             }
@@ -178,20 +173,20 @@ final class MagicItems {
         lore.add(text("&8Гнізда: " + list.size() + "/" + PARCHMENT_SOCKETS));
         for (int i = 0; i < PARCHMENT_SOCKETS; i++) {
             if (i < list.size()) {
-                Spell s = list.get(i);
-                lore.add(text((i == 0 ? "&f◆ " : "&7◇ ") + s.tag() + s.title + " &8(рів. " + s.level + ")"));
+                Sigil s = list.get(i);
+                lore.add(text("&7◆ " + s.tag() + s.title + " &8(" + s.role.title + ")"));
             } else {
                 lore.add(text("&8◇ порожньо"));
             }
         }
         if (!list.isEmpty()) {
             lore.add(text(""));
-            for (String l : Caster.plan(list, null).lore()) {
+            for (String l : Incant.of(list, null).lore()) {
                 lore.add(text(l));
             }
         }
         lore.add(text(""));
-        lore.add(text("&8Гліфи вписуються й виймаються на Столі Заклинача."));
+        lore.add(text("&8Сигіли вписуються й виймаються на Столі Заклинача."));
         meta.lore(lore);
         it.setItemMeta(meta);
     }
