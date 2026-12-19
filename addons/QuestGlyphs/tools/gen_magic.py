@@ -2,7 +2,7 @@
 (перефарбований Стіл гліфів).
 Запуск: python3 tools/gen_magic.py  (з теки addons/QuestGlyphs)."""
 import json, math, os, random
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NS = os.path.join(ROOT, "resourcepack", "assets", "questmagic")
@@ -31,7 +31,7 @@ def item(name, parent="minecraft:item/generated"):
     dump({"model": {"type": "minecraft:model", "model": "questmagic:item/" + name}}, "items", name + ".json")
 
 
-# ---------------------------------------------------------------- Гліфи Сили: медальйон, обід = рівень
+# ---------------------------------------------------------------- Гліфи Сили: кристал-сигіл, рівень = кількість уламків біля кристала
 # (id, рівень, кольори: тінь, ореол, лінія, ядро, маска 9x9)
 GLYPHS = {
     "spark": (1, ["#5a1a04", "#d2500e", "#ffb050", "#fff0c0"], ["....#....", "....#....", "...##....", "...###...", "..####...", "..##.##..", ".##...#..", ".##..##..", "..####..."]),
@@ -51,43 +51,89 @@ GLYPHS = {
     "guardian": (3, ["#303840", "#8a96a2", "#d8e0e8", "#ffffff"], ["..#####..", ".#######.", "##.....##", "##.#.#.##", "##.....##", ".##...##.", ".#######.", "..#.#.#..", "..#####.."]),
     "step_gate": (3, ["#0e1a4a", "#2a4ac0", "#6a8cff", "#dce4ff"], ["..#####..", ".#.....#.", "#.......#", "#..###..#", "#..#.#..#", "#..#.#..#", "#..#.#..#", "#..###..#", "#########"]),
 }
-RIM = {1: ["#5a3a20", "#b87340", "#e8a060"], 2: ["#404850", "#9aa8b4", "#e0e8f0"], 3: ["#5a4010", "#d0a030", "#fff0a0"]}
 
+
+# сигіли 5x9 усередині кристала
+RUNES = {
+ "spark":          ["..#..", ".#.#.", "#...#", "..#..", "..#..", "..#..", ".#.#.", "#...#", "....."],
+ "shadow_step":    ["#....", ".#...", "..#..", ".#.#.", "#...#", ".#.#.", "..#..", ".#...", "#...."],
+ "light":          ["..#..", "#.#.#", ".###.", "..#..", "..#..", "..#..", ".###.", "#.#.#", "..#.."],
+ "mend":           ["..#..", ".###.", "#.#.#", "..#..", "..#..", "..#..", "#.#.#", ".###.", "..#.."],
+ "wind":           ["#....", ".#...", "..#..", "...##", "..#..", ".#...", "#....", ".....", "....."],
+ "web":            ["#.#.#", ".###.", "#####", ".###.", "#.#.#", "..#..", "..#..", "..#..", "..#.."],
+ "echo":           ["#...#", ".#.#.", "..#..", ".#.#.", "#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
+ "frost_grip":     ["#.#.#", ".###.", "..#..", ".###.", "#.#.#", "..#..", ".###.", "#.#.#", "....."],
+ "barrier":        ["#####", "#...#", "#...#", "#.#.#", "#...#", ".#.#.", "..#..", "..#..", "..#.."],
+ "stone_skin":     ["#####", "#...#", "#####", "..#..", "..#..", "#####", "#...#", "#####", "....."],
+ "chain_lightning":["....#", "...#.", "..#..", ".####", "...#.", "..#..", "####.", ".#...", "#...."],
+ "fireball":       ["..#..", ".#.#.", "#...#", ".#.#.", "..#..", "#.#.#", ".###.", "..#..", "..#.."],
+ "storm_call":     ["#.#.#", "#####", "..#..", ".#...", "..#..", "...#.", "..#..", ".#...", "#...."],
+ "time_rift":      ["#####", ".#.#.", "..#..", ".#.#.", "#####", ".#.#.", "..#..", ".#.#.", "#####"],
+ "guardian":       ["..#..", ".###.", "#.#.#", "..#..", ".###.", "#.#.#", "#.#.#", "..#..", ".#.#."],
+ "step_gate":      ["#####", "#...#", "#...#", "#.#.#", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+}
+
+
+def mix(a, b, t):
+    return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3)) + (255,)
+
+def crystal_mask(cx=8, top=0, bot=15, half=4):
+    # шестигранний видовжений кристал: загострений верх і низ
+    pts = [(cx, top), (cx + half, top + 4), (cx + half, bot - 3), (cx, bot), (cx - half, bot - 3), (cx - half, top + 4)]
+    m = Image.new("L", (16, 16), 0)
+    ImageDraw.Draw(m).polygon(pts, fill=255)
+    return m
 
 def glyph_icon(key):
-    lvl, cols, mask = GLYPHS[key]
+    lvl, cols, _ = GLYPHS[key]
     dark, mid, line, core = [hx(c) for c in cols]
-    rim = [hx(c) for c in RIM[lvl]]
     im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
-    random.seed(key)
+    deep = mix(hx("#0c0a12"), dark, 0.45)
+    body = mix(hx("#161220"), mid, 0.32)
+    lite = mix(body, line, 0.45)
+    shards = []
+    if lvl >= 2:
+        shards.append(crystal_mask(cx=3, top=7, bot=15, half=2))
+    if lvl >= 3:
+        shards.append(crystal_mask(cx=13, top=6, bot=15, half=2))
+    for sm in shards:
+        for y in range(16):
+            for x in range(16):
+                if sm.getpixel((x, y)):
+                    im.putpixel((x, y), deep if x >= 8 else body)
+    m = crystal_mask(cx=8, top=0, bot=15, half=5)
+    ins = lambda x, y: 0 <= x < 16 and 0 <= y < 16 and m.getpixel((x, y)) > 0
     for y in range(16):
         for x in range(16):
-            d = math.hypot(x - 7.5, y - 7.5)
-            if d <= 7.6:
-                if d > 6.6:
-                    a = math.atan2(y - 7.5, x - 7.5)
-                    im.putpixel((x, y), rim[2] if -2.9 < a < -1.6 else rim[1] if y < 8 else rim[0])
-                else:
-                    v = random.randint(-6, 6)
-                    b = (34 + v, 26 + v, 48 + v)
-                    t = max(0, 1 - d / 6.6) * 0.35
-                    im.putpixel((x, y), tuple(int(b[i] * (1 - t) + dark[i] * t) for i in range(3)) + (255,))
-    pts = [(3 + i, 3 + j) for j, r in enumerate(mask) for i, c in enumerate(r) if c == '#']
+            if not ins(x, y):
+                continue
+            edge = not (ins(x - 1, y) and ins(x + 1, y) and ins(x, y - 1) and ins(x, y + 1))
+            if edge:
+                c = lite if x < 8 and y < 9 else deep
+            else:
+                # грані: ліва світліша, права темніша, центральна смуга
+                c = mix(body, lite, 0.35) if x < 6 else body if x < 10 else mix(body, deep, 0.5)
+            im.putpixel((x, y), c)
+    # відблиск
+    for p in ((5, 4), (4, 5), (5, 5)):
+        if ins(*p):
+            im.putpixel(p, mix(line, hx("#ffffff"), 0.6))
+    # сигіл усередині (5x9 руна)
+    rune = RUNES[key]
+    ox, oy = 6, 3
+    pts = [(ox + i, oy + j) for j, row in enumerate(rune) for i, c in enumerate(row) if c == '#']
     sp = set(pts)
     for (x, y) in pts:
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             p = (x + dx, y + dy)
-            if p not in sp and math.hypot(p[0] - 7.5, p[1] - 7.5) < 6.6:
-                o = im.getpixel(p)
-                im.putpixel(p, mid if (dx, dy) == (0, 1) else tuple((o[i] + mid[i]) // 2 for i in range(3)) + (255,))
+            if p not in sp and ins(*p):
+                im.putpixel(p, mix(im.getpixel(p), mid, 0.45))
     for (x, y) in pts:
-        im.putpixel((x, y), line)
+        if ins(x, y):
+            im.putpixel((x, y), line)
     for (x, y) in pts:
-        if sum((x + dx, y + dy) in sp for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))) >= 3:
+        if sum((x + dx, y + dy) in sp for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1))) >= 3:
             im.putpixel((x, y), core)
-    xs = {1: [7], 2: [6, 9], 3: [5, 7, 9]}[lvl]
-    for x in xs:
-        im.putpixel((x, 14), core)
     return im
 
 
