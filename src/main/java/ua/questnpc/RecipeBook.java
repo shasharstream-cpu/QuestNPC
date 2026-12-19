@@ -18,7 +18,7 @@ import org.bukkit.inventory.Recipe;
  * щоб їх було видно в книзі рецептів верстака одразу, без потреби спершу тримати інгредієнти.
  */
 final class RecipeBook implements Listener {
-    private static final Set<String> NAMESPACES = Set.of("questnpc", "questglyphs", "questtp");
+    private static final Set<String> NAMESPACES = Set.of("questnpc", "questglyphs", "questtp", "questmagic");
     private final QuestNPC pl;
 
     RecipeBook(QuestNPC pl) {

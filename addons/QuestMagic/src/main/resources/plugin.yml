@@ -1,0 +1,14 @@
+name: QuestMagic
+version: 0.1.0
+main: ua.questmagic.QuestMagic
+api-version: "26.3"
+description: "Аддон QuestNPC: Гліфи Сили, пергаменти, магічні фокуси, сумочка компонентів і комірки заклинань (чорнова версія)."
+softdepend: [QuestNPC, QuestGlyphs]
+commands:
+  magic:
+    description: "Магія: твої комірки й кулдауни; адмін: give, rest, list, reload"
+    usage: "/magic [give|rest|list|reload]"
+permissions:
+  questmagic.admin:
+    description: "Видавати магічні предмети, відновлювати комірки, перезавантажувати"
+    default: op

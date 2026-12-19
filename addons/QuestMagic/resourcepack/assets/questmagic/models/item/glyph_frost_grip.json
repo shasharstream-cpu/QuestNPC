@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "questmagic:item/glyph_frost_grip"
+  }
+}

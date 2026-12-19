@@ -1,0 +1,304 @@
+package ua.questmagic;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.ShapedRecipe;
+import org.bukkit.inventory.ShapelessRecipe;
+import org.bukkit.inventory.meta.BundleMeta;
+import org.bukkit.plugin.java.JavaPlugin;
+
+/** QuestMagic: Гліфи Сили, пергамент, фокуси, сумочка компонентів, комірки заклинань. */
+public final class QuestMagic extends JavaPlugin {
+    Items items;
+    Caster caster;
+    Effects effects;
+    private final List<NamespacedKey> recipes = new ArrayList<>();
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        items = new Items(this);
+        effects = new Effects(this);
+        caster = new Caster(this);
+        Bukkit.getPluginManager().registerEvents(caster, this);
+        Bukkit.getPluginManager().registerEvents(effects, this);
+        Bukkit.getPluginManager().registerEvents(new Guard(this), this);
+        caster.start();
+        registerRecipes();
+        getLogger().info("QuestMagic: " + Spell.values().length + " Гліфів Сили, " + Focus.values().length + " фокусів.");
+    }
+
+    @Override
+    public void onDisable() {
+        if (caster != null) {
+            caster.stop();
+        }
+        if (effects != null) {
+            effects.stop();
+        }
+        for (NamespacedKey k : recipes) {
+            Bukkit.removeRecipe(k);
+        }
+    }
+
+    // ================================================================== рецепти
+
+    private void registerRecipes() {
+        for (NamespacedKey k : recipes) {
+            Bukkit.removeRecipe(k);
+        }
+        recipes.clear();
+        ShapelessRecipe wood = new ShapelessRecipe(key("focus_wood"), items.focus(Focus.WOOD));
+        wood.addIngredient(Material.STICK);
+        wood.addIngredient(Material.AMETHYST_SHARD);
+        add(wood);
+
+        ShapedRecipe copper = new ShapedRecipe(key("focus_copper"), items.focus(Focus.COPPER));
+        copper.shape(" A ", " C ", " S ");
+        copper.setIngredient('A', Material.AMETHYST_SHARD);
+        copper.setIngredient('C', Material.COPPER_INGOT);
+        copper.setIngredient('S', Material.STICK);
+        add(copper);
+
+        ShapedRecipe am = new ShapedRecipe(key("focus_amethyst"), items.focus(Focus.AMETHYST));
+        am.shape(" B ", "GAG", " S ");
+        am.setIngredient('B', Material.AMETHYST_BLOCK);
+        am.setIngredient('G', Material.GOLD_INGOT);
+        am.setIngredient('A', Material.AMETHYST_SHARD);
+        am.setIngredient('S', Material.STICK);
+        add(am);
+
+        ShapelessRecipe parch = new ShapelessRecipe(key("parchment"), items.parchment());
+        parch.addIngredient(Material.PAPER);
+        parch.addIngredient(Material.INK_SAC);
+        parch.addIngredient(Material.AMETHYST_SHARD);
+        add(parch);
+
+        ShapedRecipe pouch = new ShapedRecipe(key("pouch"), items.pouch());
+        pouch.shape(" S ", "L L", "LLL");
+        pouch.setIngredient('S', Material.STRING);
+        pouch.setIngredient('L', Material.LEATHER);
+        add(pouch);
+
+        Map<Spell, Material> reagents = Map.of(
+                Spell.SPARK, Material.BLAZE_POWDER,
+                Spell.SHADOW_STEP, Material.ENDER_PEARL,
+                Spell.LIGHT, Material.GLOWSTONE_DUST,
+                Spell.MEND, Material.GLISTERING_MELON_SLICE,
+                Spell.WIND, Material.FEATHER,
+                Spell.WEB, Material.COBWEB,
+                Spell.ECHO, Material.SCULK);
+        for (Map.Entry<Spell, Material> en : reagents.entrySet()) {
+            ShapelessRecipe r = new ShapelessRecipe(key("glyph_" + en.getKey().id), items.glyph(en.getKey()));
+            r.addIngredient(Material.PAPER);
+            r.addIngredient(Material.AMETHYST_SHARD);
+            r.addIngredient(Material.LAPIS_LAZULI);
+            r.addIngredient(en.getValue());
+            add(r);
+        }
+    }
+
+    private NamespacedKey key(String k) {
+        return new NamespacedKey(this, k);
+    }
+
+    private void add(org.bukkit.inventory.Recipe r) {
+        Bukkit.addRecipe(r);
+        recipes.add(((org.bukkit.Keyed) r).getKey());
+    }
+
+    // ================================================================== повідомлення
+
+    void actionbar(Player p, String legacy) {
+        p.sendActionBar(Items.text(legacy));
+    }
+
+    void msg(CommandSender s, String legacy) {
+        s.sendMessage(Items.text("&5[Магія] &r" + legacy));
+    }
+
+    // ================================================================== команди
+
+    @Override
+    public boolean onCommand(CommandSender s, Command cmd, String label, String[] a) {
+        if (a.length == 0) {
+            if (!(s instanceof Player p)) {
+                msg(s, "/magic give|rest|list|reload");
+                return true;
+            }
+            info(p);
+            return true;
+        }
+        if (!s.hasPermission("questmagic.admin")) {
+            msg(s, "&cНемає прав.");
+            return true;
+        }
+        switch (a[0].toLowerCase(Locale.ROOT)) {
+            case "give" -> give(s, a);
+            case "rest" -> {
+                Player t = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : s instanceof Player p ? p : null;
+                if (t == null) {
+                    msg(s, "&cГравця не знайдено.");
+                    return true;
+                }
+                caster.rest(t, true);
+                msg(s, "Комірки " + t.getName() + " відновлено.");
+            }
+            case "list" -> {
+                msg(s, "&fГліфи Сили:");
+                for (Spell sp : Spell.values()) {
+                    s.sendMessage(Items.text("&8- &7" + sp.id + " &f" + sp.title + " &8(рів. " + sp.level + ")"));
+                }
+                msg(s, "&fФокуси:");
+                for (Focus f : Focus.values()) {
+                    s.sendMessage(Items.text("&8- &7" + f.id + " &f" + f.title));
+                }
+                msg(s, "&fКомпоненти:");
+                for (Comp c : Comp.values()) {
+                    s.sendMessage(Items.text("&8- &7" + c.id + " &f" + c.title));
+                }
+            }
+            case "reload" -> {
+                reloadConfig();
+                registerRecipes();
+                msg(s, "Налаштування перезавантажено.");
+            }
+            default -> msg(s, "/magic give|rest|list|reload");
+        }
+        return true;
+    }
+
+    private void info(Player p) {
+        Focus f = items.focusOf(p.getInventory().getItemInMainHand());
+        if (f == null) {
+            f = items.focusOf(p.getInventory().getItemInOffHand());
+        }
+        int[] u = caster.used(p);
+        msg(p, "&fКомірки заклинань" + (f != null ? " (" + f.title + "&f)" : " &8(візьми фокус у руку, щоб бачити максимум)") + ":");
+        for (int l = 1; l <= 3; l++) {
+            String max = f != null ? String.valueOf(f.slots(l)) : "?";
+            String left = f != null ? String.valueOf(Math.max(0, f.slots(l) - u[l - 1])) : "-" + u[l - 1];
+            p.sendMessage(Items.text("&8- &7Рівень " + l + ": &f" + left + "&7/" + max));
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<Spell, Long> en : caster.cooldowns(p).entrySet()) {
+            long left = en.getValue() - System.currentTimeMillis();
+            if (left > 0) {
+                sb.append("&f").append(en.getKey().title).append(" &7").append(Items.fmt((int) Math.ceil(left / 1000.0))).append("  ");
+            }
+        }
+        if (!sb.isEmpty()) {
+            p.sendMessage(Items.text("&7Кулдауни: " + sb));
+        }
+    }
+
+    private void give(CommandSender s, String[] a) {
+        if (a.length < 2) {
+            msg(s, "/magic give <glyph|focus|comp|parchment|pouch|kit> [id] [гравець] [кількість]");
+            return;
+        }
+        String what = a[1].toLowerCase(Locale.ROOT);
+        boolean needsId = what.equals("glyph") || what.equals("focus") || what.equals("comp");
+        int pi = needsId ? 3 : 2;
+        Player t = a.length > pi ? Bukkit.getPlayerExact(a[pi]) : s instanceof Player p ? p : null;
+        if (t == null) {
+            msg(s, "&cГравця не знайдено.");
+            return;
+        }
+        int amount = 1;
+        if (a.length > pi + 1) {
+            try {
+                amount = Math.max(1, Integer.parseInt(a[pi + 1]));
+            } catch (NumberFormatException ignored) {
+                // лишаємо 1
+            }
+        }
+        List<ItemStack> out = new ArrayList<>();
+        switch (what) {
+            case "glyph" -> {
+                Spell sp = a.length > 2 ? Spell.of(a[2]) : null;
+                if (sp == null) {
+                    msg(s, "&cНевідомий гліф. /magic list");
+                    return;
+                }
+                ItemStack it = items.glyph(sp);
+                it.setAmount(Math.min(16, amount));
+                out.add(it);
+            }
+            case "focus" -> {
+                Focus f = a.length > 2 ? Focus.of(a[2]) : null;
+                if (f == null) {
+                    msg(s, "&cНевідомий фокус. /magic list");
+                    return;
+                }
+                out.add(items.focus(f));
+            }
+            case "comp" -> {
+                Comp c = a.length > 2 ? Comp.of(a[2]) : null;
+                if (c == null) {
+                    msg(s, "&cНевідомий компонент. /magic list");
+                    return;
+                }
+                out.add(items.comp(c, Math.min(64, amount)));
+            }
+            case "parchment" -> out.add(items.parchment());
+            case "pouch" -> out.add(items.pouch());
+            case "kit" -> {
+                // тестовий набір: фокус Майстра, пергамент, сумочка з компонентами, усі гліфи
+                out.add(items.focus(Focus.MASTER));
+                out.add(items.parchment());
+                ItemStack pouch = items.pouch();
+                BundleMeta bm = (BundleMeta) pouch.getItemMeta();
+                for (Comp c : Comp.values()) {
+                    bm.addItem(items.comp(c, 4));
+                }
+                pouch.setItemMeta(bm);
+                out.add(pouch);
+                for (Spell sp : Spell.values()) {
+                    out.add(items.glyph(sp));
+                }
+            }
+            default -> {
+                msg(s, "&cЩо видати? glyph, focus, comp, parchment, pouch, kit");
+                return;
+            }
+        }
+        for (ItemStack it : out) {
+            for (ItemStack left : t.getInventory().addItem(it).values()) {
+                t.getWorld().dropItem(t.getLocation(), left);
+            }
+        }
+        msg(s, "Видано " + t.getName() + ": " + what + (needsId ? " " + a[2] : "") + ".");
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender s, Command cmd, String label, String[] a) {
+        List<String> opts = new ArrayList<>();
+        if (a.length == 1) {
+            opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload") : List.of());
+        } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
+            opts.addAll(List.of("glyph", "focus", "comp", "parchment", "pouch", "kit"));
+        } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
+            switch (a[1].toLowerCase(Locale.ROOT)) {
+                case "glyph" -> { for (Spell sp : Spell.values()) opts.add(sp.id); }
+                case "focus" -> { for (Focus f : Focus.values()) opts.add(f.id); }
+                case "comp" -> { for (Comp c : Comp.values()) opts.add(c.id); }
+                default -> Bukkit.getOnlinePlayers().forEach(p -> opts.add(p.getName()));
+            }
+        } else if ((a.length == 2 && a[0].equalsIgnoreCase("rest")) || (a.length == 4 && a[0].equalsIgnoreCase("give"))) {
+            Bukkit.getOnlinePlayers().forEach(p -> opts.add(p.getName()));
+        }
+        String last = a[a.length - 1].toLowerCase(Locale.ROOT);
+        opts.removeIf(o -> !o.toLowerCase(Locale.ROOT).startsWith(last));
+        return opts;
+    }
+}
