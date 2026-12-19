@@ -1,4 +1,4 @@
-package ua.questmagic;
+package ua.questglyphs;
 
 import io.papermc.paper.event.player.PlayerDeepSleepEvent;
 import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
@@ -54,7 +54,7 @@ final class Caster implements Listener {
         }
     }
 
-    private final QuestMagic pl;
+    private final Magic pl;
     private final Map<UUID, Cast> casting = new HashMap<>();
     private final Map<UUID, Map<Spell, Long>> cooldowns = new HashMap<>();
     private final Map<UUID, Long> masterFree = new HashMap<>();
@@ -62,13 +62,13 @@ final class Caster implements Listener {
     private BukkitTask task;
     private long tick;
 
-    Caster(QuestMagic pl) {
+    Caster(Magic pl) {
         this.pl = pl;
-        this.usedKey = new org.bukkit.NamespacedKey(pl, "slots_used");
+        this.usedKey = new org.bukkit.NamespacedKey(pl.plugin, "magic_slots_used");
     }
 
     void start() {
-        task = Bukkit.getScheduler().runTaskTimer(pl, this::tickAll, 1L, 1L);
+        task = Bukkit.getScheduler().runTaskTimer(pl.plugin, this::tickAll, 1L, 1L);
     }
 
     void stop() {
@@ -147,7 +147,7 @@ final class Caster implements Listener {
         }
         long left = cooldownLeft(p, plan.main());
         if (left > 0) {
-            return "&c" + plan.main().title + ": ще " + Items.fmt((int) Math.ceil(left / 1000.0));
+            return "&c" + plan.main().title + ": ще " + MagicItems.fmt((int) Math.ceil(left / 1000.0));
         }
         if (!freeByMaster(p, plan, focus, false) && used(p)[plan.level() - 1] >= focus.slots(plan.level())) {
             return "&cКомірки " + plan.level() + " рівня вичерпано. Відпочинь у ліжку.";

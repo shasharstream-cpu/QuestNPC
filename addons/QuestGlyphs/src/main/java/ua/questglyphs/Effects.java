@@ -1,4 +1,4 @@
-package ua.questmagic;
+package ua.questglyphs;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,16 +46,16 @@ import org.bukkit.util.Vector;
 
 /** Ефекти 16 заклинань і 4 комбінацій. Чорнові числа - тут. */
 final class Effects implements Listener {
-    private final QuestMagic pl;
+    private final Magic pl;
     private final NamespacedKey summonKey;
     /** Барʼєр: скільки шкоди ще поглине і до коли; чи морозить нападника (комбінація). */
     private final Map<UUID, double[]> barriers = new HashMap<>();
     private final Set<UUID> frostBarrier = new HashSet<>();
     private final Map<UUID, BukkitRunnable> lights = new HashMap<>();
 
-    Effects(QuestMagic pl) {
+    Effects(Magic pl) {
         this.pl = pl;
-        this.summonKey = new NamespacedKey(pl, "summon");
+        this.summonKey = new NamespacedKey(pl.plugin, "magic_summon");
     }
 
     void stop() {
@@ -178,7 +178,7 @@ final class Effects implements Listener {
                     cancel();
                 }
             }
-        }.runTaskTimer(pl, 0L, 1L);
+        }.runTaskTimer(pl.plugin, 0L, 1L);
     }
 
     // ================================================================== рівень 1
@@ -250,7 +250,7 @@ final class Effects implements Listener {
                     cancel();
                 }
             }
-        }.runTaskTimer(pl, 10L, 5L);
+        }.runTaskTimer(pl.plugin, 10L, 5L);
     }
 
     private void light(Player p) {
@@ -310,7 +310,7 @@ final class Effects implements Listener {
             }
         };
         lights.put(p.getUniqueId(), r);
-        r.runTaskTimer(pl, 0L, 5L);
+        r.runTaskTimer(pl.plugin, 0L, 5L);
         p.getWorld().playSound(p.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 0.5f, 1.8f);
     }
 
@@ -368,7 +368,7 @@ final class Effects implements Listener {
                     Block b = le.getLocation().getBlock();
                     if (b.getType().isAir()) {
                         b.setType(Material.COBWEB, false);
-                        Bukkit.getScheduler().runTaskLater(pl, () -> {
+                        Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
                             if (b.getType() == Material.COBWEB) {
                                 b.setType(Material.AIR, false);
                             }
@@ -386,7 +386,7 @@ final class Effects implements Listener {
         }
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            Bukkit.getScheduler().runTaskLater(pl, () -> {
+            Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
                 double r = 4 + k * 6;
                 for (int a = 0; a < 48; a++) {
                     double ang = a * Math.PI / 24;
@@ -441,7 +441,7 @@ final class Effects implements Listener {
                             1, 0, 0, 0, 0, frost ? dust(Spell.FROST_GRIP, 0.9f) : dust(Spell.BARRIER, 0.9f));
                 }
             }
-        }.runTaskTimer(pl, 0L, 5L);
+        }.runTaskTimer(pl.plugin, 0L, 5L);
         p.getWorld().playSound(p.getLocation(), Sound.ITEM_SHIELD_BLOCK, 0.8f, 1.4f);
     }
 
@@ -527,7 +527,7 @@ final class Effects implements Listener {
                 le.setVelocity(le.getLocation().toVector().subtract(at.toVector()).normalize().multiply(0.8).setY(0.4));
             }
             if (storm) {
-                Bukkit.getScheduler().runTaskLater(pl, () -> {
+                Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
                     w.strikeLightningEffect(at);
                     for (LivingEntity le : around(p, at, 3)) {
                         le.damage(8, p);
@@ -561,7 +561,7 @@ final class Effects implements Listener {
                 }
                 at.getWorld().strikeLightningEffect(at);
             }
-        }.runTaskTimer(pl, 0L, 16L);
+        }.runTaskTimer(pl.plugin, 0L, 16L);
     }
 
     private void timeRift(Player p) {
@@ -586,7 +586,7 @@ final class Effects implements Listener {
                 }
                 p.getWorld().spawnParticle(Particle.REVERSE_PORTAL, p.getLocation().add(0, 1, 0), 10, 4, 1, 4, 0.01);
             }
-        }.runTaskTimer(pl, 0L, 4L);
+        }.runTaskTimer(pl.plugin, 0L, 4L);
         p.getWorld().playSound(p.getLocation(), Sound.BLOCK_BELL_RESONATE, 1f, 0.6f);
     }
 
@@ -594,7 +594,7 @@ final class Effects implements Listener {
         Location at = p.getLocation().add(p.getLocation().getDirection().setY(0).normalize().multiply(2));
         IronGolem g = p.getWorld().spawn(at, IronGolem.class, golem -> {
             golem.setPlayerCreated(true);
-            golem.customName(Items.text("&7Дух-страж &f" + p.getName()));
+            golem.customName(MagicItems.text("&7Дух-страж &f" + p.getName()));
             golem.setCustomNameVisible(true);
             golem.setPersistent(false);
             golem.getPersistentDataContainer().set(summonKey, PersistentDataType.STRING, p.getUniqueId().toString());
@@ -632,7 +632,7 @@ final class Effects implements Listener {
                     }
                 }
             }
-        }.runTaskTimer(pl, 10L, 10L);
+        }.runTaskTimer(pl.plugin, 10L, 10L);
     }
 
     @EventHandler
@@ -696,7 +696,7 @@ final class Effects implements Listener {
                     }
                 }
             }
-        }.runTaskTimer(pl, 0L, 2L);
+        }.runTaskTimer(pl.plugin, 0L, 2L);
     }
 
     boolean isSummon(Entity e) {

@@ -100,3 +100,29 @@ flows:
 bedrock:
   enabled: true
   name-prefix: "."             # префікс ніків Bedrock у Floodgate (UUID 00000000-... визначається й так)
+
+# ---- Магія (Гліфи Сили, з 1.1.0). Команда /magic, право questmagic.admin.
+magic:
+  inscribe-cost: 25            # енергії за вписування Гліфа Сили в пергамент на Столі Заклинача
+  # Предмети отримують item_model з ресурс-паку (questmagic:...). false - звичайний вигляд базових предметів.
+  use-item-models: true
+
+  # Чи б'ють заклинання інших гравців (лікування працює завжди).
+  pvp: false
+
+  # Довгий відпочинок: комірки відновлюються, коли гравець прокидається вранці після сну (ніч пропущено).
+  # false - достатньо просто поспати в ліжку (глибокий сон), навіть якщо ніч не минула.
+  rest-requires-morning: true
+
+  # Дроп цінних компонентів з мобів (вбивця - гравець). mob: тип сутності, chance: 0..1,
+  # biome: підрядок id біому (необов'язково), thunder: лише під час грози (необов'язково).
+  drops:
+    - {mob: SILVERFISH, chance: 0.15, component: amethyst_dust}
+    - {mob: STRAY, chance: 0.08, component: frost_heart}
+    - {mob: CAVE_SPIDER, chance: 0.05, component: stone_core}
+    - {mob: ZOMBIE, chance: 0.04, component: rift_dust, thunder: true}
+    - {mob: SKELETON, chance: 0.04, component: rift_dust, thunder: true}
+    - {mob: BLAZE, chance: 0.03, component: phoenix_ash}
+    - {mob: HUSK, chance: 0.04, component: time_sand}
+    - {mob: RAVAGER, chance: 0.25, component: guardian_heart}
+    - {mob: ENDERMAN, chance: 0.03, component: void_feather, biome: end}

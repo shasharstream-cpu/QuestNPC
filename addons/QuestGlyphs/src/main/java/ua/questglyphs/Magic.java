@@ -1,4 +1,4 @@
-package ua.questmagic;
+package ua.questglyphs;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -14,31 +14,50 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.inventory.ShapelessRecipe;
 import org.bukkit.inventory.meta.BundleMeta;
-import org.bukkit.plugin.java.JavaPlugin;
 
-/** QuestMagic: Гліфи Сили, пергамент, фокуси, сумочка компонентів, комірки заклинань. */
-public final class QuestMagic extends JavaPlugin {
-    Items items;
+/**
+ * Магія QuestGlyphs (з 1.1.0): Гліфи Сили, Пергамент з гліфами, фокуси, Сумочка компонентів, комірки заклинань,
+ * Стіл Заклинача. Налаштування - секція magic у config.yml, команда /magic.
+ */
+final class Magic implements org.bukkit.command.TabExecutor {
+    final QuestGlyphs plugin;
+    MagicItems items;
     Caster caster;
     Effects effects;
+    SpellTable table;
     private final List<NamespacedKey> recipes = new ArrayList<>();
 
-    @Override
-    public void onEnable() {
-        saveDefaultConfig();
-        items = new Items(this);
-        effects = new Effects(this);
-        caster = new Caster(this);
-        Bukkit.getPluginManager().registerEvents(caster, this);
-        Bukkit.getPluginManager().registerEvents(effects, this);
-        Bukkit.getPluginManager().registerEvents(new Guard(this), this);
-        caster.start();
-        registerRecipes();
-        getLogger().info("QuestMagic: " + Spell.values().length + " Гліфів Сили, " + Focus.values().length + " фокусів.");
+    Magic(QuestGlyphs plugin) {
+        this.plugin = plugin;
     }
 
-    @Override
-    public void onDisable() {
+    /** Секція magic конфігу (зі значеннями за замовчуванням з jar). */
+    org.bukkit.configuration.ConfigurationSection getConfig() {
+        org.bukkit.configuration.ConfigurationSection s = plugin.getConfig().getConfigurationSection("magic");
+        return s != null ? s : plugin.getConfig().createSection("magic");
+    }
+
+    void start() {
+        items = new MagicItems(this);
+        effects = new Effects(this);
+        caster = new Caster(this);
+        table = new SpellTable(this);
+        Bukkit.getPluginManager().registerEvents(caster, plugin);
+        Bukkit.getPluginManager().registerEvents(effects, plugin);
+        Bukkit.getPluginManager().registerEvents(table, plugin);
+        Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
+        caster.start();
+        registerRecipes();
+        if (plugin.getCommand("magic") != null) {
+            plugin.getCommand("magic").setExecutor(this);
+            plugin.getCommand("magic").setTabCompleter(this);
+        }
+    }
+
+    void stop() {
+        if (table != null) {
+            table.stop();
+        }
         if (caster != null) {
             caster.stop();
         }
@@ -108,7 +127,7 @@ public final class QuestMagic extends JavaPlugin {
     }
 
     private NamespacedKey key(String k) {
-        return new NamespacedKey(this, k);
+        return new NamespacedKey(plugin, "magic_" + k);
     }
 
     private void add(org.bukkit.inventory.Recipe r) {
@@ -119,11 +138,11 @@ public final class QuestMagic extends JavaPlugin {
     // ================================================================== повідомлення
 
     void actionbar(Player p, String legacy) {
-        p.sendActionBar(Items.text(legacy));
+        p.sendActionBar(MagicItems.text(legacy));
     }
 
     void msg(CommandSender s, String legacy) {
-        s.sendMessage(Items.text("&5[Магія] &r" + legacy));
+        s.sendMessage(MagicItems.text("&5[Магія] &r" + legacy));
     }
 
     // ================================================================== команди
@@ -156,19 +175,19 @@ public final class QuestMagic extends JavaPlugin {
             case "list" -> {
                 msg(s, "&fГліфи Сили:");
                 for (Spell sp : Spell.values()) {
-                    s.sendMessage(Items.text("&8- &7" + sp.id + " &f" + sp.title + " &8(рів. " + sp.level + ")"));
+                    s.sendMessage(MagicItems.text("&8- &7" + sp.id + " &f" + sp.title + " &8(рів. " + sp.level + ")"));
                 }
                 msg(s, "&fФокуси:");
                 for (Focus f : Focus.values()) {
-                    s.sendMessage(Items.text("&8- &7" + f.id + " &f" + f.title));
+                    s.sendMessage(MagicItems.text("&8- &7" + f.id + " &f" + f.title));
                 }
                 msg(s, "&fКомпоненти:");
                 for (Comp c : Comp.values()) {
-                    s.sendMessage(Items.text("&8- &7" + c.id + " &f" + c.title));
+                    s.sendMessage(MagicItems.text("&8- &7" + c.id + " &f" + c.title));
                 }
             }
             case "reload" -> {
-                reloadConfig();
+                plugin.reloadConfig();
                 registerRecipes();
                 msg(s, "Налаштування перезавантажено.");
             }
@@ -187,23 +206,23 @@ public final class QuestMagic extends JavaPlugin {
         for (int l = 1; l <= 3; l++) {
             String max = f != null ? String.valueOf(f.slots(l)) : "?";
             String left = f != null ? String.valueOf(Math.max(0, f.slots(l) - u[l - 1])) : "-" + u[l - 1];
-            p.sendMessage(Items.text("&8- &7Рівень " + l + ": &f" + left + "&7/" + max));
+            p.sendMessage(MagicItems.text("&8- &7Рівень " + l + ": &f" + left + "&7/" + max));
         }
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<Spell, Long> en : caster.cooldowns(p).entrySet()) {
             long left = en.getValue() - System.currentTimeMillis();
             if (left > 0) {
-                sb.append("&f").append(en.getKey().title).append(" &7").append(Items.fmt((int) Math.ceil(left / 1000.0))).append("  ");
+                sb.append("&f").append(en.getKey().title).append(" &7").append(MagicItems.fmt((int) Math.ceil(left / 1000.0))).append("  ");
             }
         }
         if (!sb.isEmpty()) {
-            p.sendMessage(Items.text("&7Кулдауни: " + sb));
+            p.sendMessage(MagicItems.text("&7Кулдауни: " + sb));
         }
     }
 
     private void give(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "/magic give <glyph|focus|comp|parchment|pouch|kit> [id] [гравець] [кількість]");
+            msg(s, "/magic give <glyph|focus|comp|parchment|pouch|table|kit> [id] [гравець] [кількість]");
             return;
         }
         String what = a[1].toLowerCase(Locale.ROOT);
@@ -252,8 +271,10 @@ public final class QuestMagic extends JavaPlugin {
             }
             case "parchment" -> out.add(items.parchment());
             case "pouch" -> out.add(items.pouch());
+            case "table" -> out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
             case "kit" -> {
                 // тестовий набір: фокус Майстра, пергамент, сумочка з компонентами, усі гліфи
+                out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
                 out.add(items.focus(Focus.MASTER));
                 out.add(items.parchment());
                 ItemStack pouch = items.pouch();
@@ -268,7 +289,7 @@ public final class QuestMagic extends JavaPlugin {
                 }
             }
             default -> {
-                msg(s, "&cЩо видати? glyph, focus, comp, parchment, pouch, kit");
+                msg(s, "&cЩо видати? glyph, focus, comp, parchment, pouch, table, kit");
                 return;
             }
         }
@@ -286,7 +307,7 @@ public final class QuestMagic extends JavaPlugin {
         if (a.length == 1) {
             opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload") : List.of());
         } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
-            opts.addAll(List.of("glyph", "focus", "comp", "parchment", "pouch", "kit"));
+            opts.addAll(List.of("glyph", "focus", "comp", "parchment", "pouch", "table", "kit"));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "glyph" -> { for (Spell sp : Spell.values()) opts.add(sp.id); }

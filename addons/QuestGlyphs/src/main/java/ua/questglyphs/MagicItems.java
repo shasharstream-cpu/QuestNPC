@@ -1,4 +1,4 @@
-package ua.questmagic;
+package ua.questglyphs;
 
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.Consumable;
@@ -17,19 +17,19 @@ import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
 /** Предмети магії. Тип і id - у PDC (questmagic:type, questmagic:id), гнізда пергаменту - questmagic:glyphs. */
-final class Items {
+final class MagicItems {
     static final int PARCHMENT_SOCKETS = 3;
 
     final NamespacedKey type;
     final NamespacedKey id;
     final NamespacedKey glyphs;
-    private final QuestMagic pl;
+    private final Magic pl;
 
-    Items(QuestMagic pl) {
+    MagicItems(Magic pl) {
         this.pl = pl;
-        this.type = new NamespacedKey(pl, "type");
-        this.id = new NamespacedKey(pl, "id");
-        this.glyphs = new NamespacedKey(pl, "glyphs");
+        this.type = new NamespacedKey(pl.plugin, "magic_type");
+        this.id = new NamespacedKey(pl.plugin, "magic_id");
+        this.glyphs = new NamespacedKey(pl.plugin, "magic_glyphs");
     }
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.builder()
@@ -73,7 +73,7 @@ final class Items {
             lore.add("&7Кулдаун: " + fmt(s.cooldown));
         }
         lore.add("");
-        lore.add("&8Поклади на пергамент в інвентарі.");
+        lore.add("&8Впиши в пергамент на Столі Заклинача.");
         return base(Material.PAPER, "glyph", s.id, "glyph_" + s.id, s.rim() + "◈ " + s.tag() + s.title, lore, 16);
     }
 
@@ -190,8 +190,7 @@ final class Items {
             lore.add(text(c != null ? "&dКомбінація: &f" + c.describe : "&7Заклинання: &f" + list.get(0).title));
         }
         lore.add(text(""));
-        lore.add(text("&8Поклади Гліф Сили на пергамент, щоб вставити."));
-        lore.add(text("&8ПКМ по пергаменту в інвентарі - вийняти останній."));
+        lore.add(text("&8Гліфи вписуються й виймаються на Столі Заклинача."));
         meta.lore(lore);
         it.setItemMeta(meta);
     }

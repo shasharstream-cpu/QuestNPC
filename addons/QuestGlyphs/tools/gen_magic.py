@@ -1,5 +1,6 @@
-"""Генерує текстури й моделі ресурс-паку QuestMagic: 16 Гліфів Сили, 8 фокусів, пергамент, сумочку, 8 компонентів.
-Запуск: python3 tools/gen_assets.py  (з теки addons/QuestMagic)."""
+"""Генерує текстури й моделі ресурс-паку QuestMagic: 16 Гліфів Сили, 8 фокусів, пергамент, сумочку, 8 компонентів і Стіл Заклинача
+(перефарбований Стіл гліфів).
+Запуск: python3 tools/gen_magic.py  (з теки addons/QuestGlyphs)."""
 import json, math, os, random
 from PIL import Image
 
@@ -239,7 +240,37 @@ def comp_icon(key):
     return im
 
 
+def spell_table():
+    """Стіл Заклинача: модель Столу гліфів з темно-синім деревом, бірюзовими рунами й світлим кристалом."""
+    import colorsys
+    qg = os.path.join(ROOT, "resourcepack", "assets", "questglyphs")
+    src = os.path.join(qg, "textures", "block")
+    shift = {"wood": (0.68, 0.9), "top": (0.70, 0.9), "stone": (0.72, 0.6), "rune": (0.52, 1.2), "crystal": (0.13, 1.0), "gold": (None, 1.0)}
+    for part, (hue, sat) in shift.items():
+        im = Image.open(os.path.join(src, "glyph_table_" + part + ".png")).convert("RGBA")
+        out = Image.new("RGBA", im.size)
+        for y in range(im.size[1]):
+            for x in range(im.size[0]):
+                r, g, b, a = im.getpixel((x, y))
+                h, l, s_ = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+                if hue is not None:
+                    h = hue
+                s_ = min(1.0, s_ * sat if part != "wood" and part != "top" else max(s_, 0.35))
+                rr, gg, bb = colorsys.hls_to_rgb(h, l, s_)
+                out.putpixel((x, y), (int(rr * 255), int(gg * 255), int(bb * 255), a))
+        p = os.path.join(src, "spell_table_" + part + ".png")
+        out.save(p)
+    with open(os.path.join(qg, "models", "block", "glyph_table.json"), encoding="utf-8") as f:
+        model = json.load(f)
+    model["textures"] = {k: v.replace("glyph_table_", "spell_table_") for k, v in model["textures"].items()}
+    with open(os.path.join(qg, "models", "block", "spell_table.json"), "w", encoding="utf-8") as f:
+        json.dump(model, f, ensure_ascii=False, indent=2)
+    with open(os.path.join(qg, "items", "spell_table.json"), "w", encoding="utf-8") as f:
+        json.dump({"model": {"type": "minecraft:model", "model": "questglyphs:block/spell_table"}}, f, ensure_ascii=False, indent=2)
+
+
 if __name__ == "__main__":
+    spell_table()
     for k in GLYPHS:
         save(glyph_icon(k), "textures", "item", "glyph_" + k + ".png")
         item("glyph_" + k)

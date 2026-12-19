@@ -41,6 +41,7 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
     Loot loot;
     AdminMenu menu;
     Bedrock bedrock;
+    Magic magic;
 
     static QuestGlyphs get() {
         return instance;
@@ -73,17 +74,22 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
         bedrock.start();
         Recipes.register(this);
         installDatapack();
+        magic = new Magic(this);
+        magic.start();
         if (getCommand("glyphs") != null) {
             getCommand("glyphs").setExecutor(this);
             getCommand("glyphs").setTabCompleter(this);
         }
-        getLogger().info("QuestGlyphs увімкнено: " + Flow.values().length + " Потоків"
+        getLogger().info("QuestGlyphs увімкнено: " + Flow.values().length + " Потоків, " + Spell.values().length + " Гліфів Сили"
                 + (Bukkit.getPluginManager().getPlugin("QuestNPC") != null ? ", QuestNPC знайдено." : ", без QuestNPC."));
     }
 
     @Override
     public void onDisable() {
         Recipes.unregister(this);
+        if (magic != null) {
+            magic.stop();
+        }
         if (combat != null) {
             combat.stop();
         }

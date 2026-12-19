@@ -1,4 +1,4 @@
-package ua.questmagic;
+package ua.questglyphs;
 
 import java.util.Locale;
 import org.bukkit.Color;

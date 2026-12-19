@@ -30,9 +30,6 @@ jobs:
       - name: Build QuestGlyphs addon
         run: mvn -B -ntp -f addons/QuestGlyphs/pom.xml clean package
 
-      - name: Build QuestMagic addon
-        run: mvn -B -ntp -f addons/QuestMagic/pom.xml clean package
-
       - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
@@ -45,12 +42,6 @@ jobs:
           name: QuestGlyphs
           path: addons/QuestGlyphs/target/QuestGlyphs-*.jar
 
-      - name: Upload QuestMagic jar
-        uses: actions/upload-artifact@v4
-        with:
-          name: QuestMagic
-          path: addons/QuestMagic/target/QuestMagic-*.jar
-
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -58,4 +49,3 @@ jobs:
           files: |
             target/QuestNPC-*.jar
             addons/QuestGlyphs/target/QuestGlyphs-*.jar
-            addons/QuestMagic/target/QuestMagic-*.jar
