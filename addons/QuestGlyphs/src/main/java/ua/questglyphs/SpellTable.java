@@ -121,11 +121,10 @@ final class SpellTable implements Listener {
                 "&7Ліворуч - Пергамент з гліфами, праворуч - Гліф Сили.",
                 "&7Натисни на гніздо, щоб вписати гліф (" + Flow.f(cost()) + " енергії).",
                 "&7Натисни на вписаний гліф, щоб вийняти його.",
-                "&7Перший гліф - заклинання, інші - модифікатори."));
+                "&7Усі гліфи кастуються по черзі; пара-комбінація зливається в одне."));
         if (hasParch && !list.isEmpty()) {
-            Combo c = Combo.of(list);
             info.add("");
-            info.add(c != null ? "&dКомбінація: &f" + c.describe : "&7Заклинання: &f" + list.get(0).title);
+            info.addAll(Caster.plan(list, null).lore());
         }
         t.inv.setItem(INFO, m.plugin.stations.gui(Material.WRITABLE_BOOK, "&dСтіл Заклинача", info.toArray(new String[0])));
     }

@@ -33,9 +33,54 @@ import org.bukkit.util.Vector;
 final class Caster implements Listener {
 
     /** Що саме кастуємо з пергаменту. */
-    record Plan(Spell main, Combo combo, int level, Map<Comp, Integer> comps, int cooldown) {
+    /**
+     * Що саме кастуємо з пергаменту: усі гліфи по черзі. Якщо два з них складають комбінацію,
+     * вони зливаються в одне посилене заклинання, решта йде слідом.
+     */
+    record Plan(List<Spell> spells, Combo combo, int level, Map<Comp, Integer> comps, Map<Spell, Integer> cooldowns) {
+        Spell main() {
+            return combo != null ? combo.main : spells.get(0);
+        }
+
+        /** Черга касту: спершу комбінація (або перший гліф), далі решта, без гліфа-модифікатора комбінації. */
+        List<Spell> order() {
+            List<Spell> out = new ArrayList<>();
+            out.add(main());
+            boolean skippedMain = false;
+            boolean skippedMod = combo == null;
+            for (Spell s : spells) {
+                if (!skippedMain && s == main()) {
+                    skippedMain = true;
+                } else if (!skippedMod && s == combo.mod) {
+                    skippedMod = true;
+                } else {
+                    out.add(s);
+                }
+            }
+            return out;
+        }
+
+        /** Рядки опису для пергаменту й Столу Заклинача. */
+        List<String> lore() {
+            List<String> out = new ArrayList<>();
+            out.add("&7Каст: &f" + title());
+            if (combo != null) {
+                out.add("&dКомбінація: &f" + combo.describe);
+            }
+            StringBuilder c = new StringBuilder();
+            for (Map.Entry<Comp, Integer> en : comps.entrySet()) {
+                c.append(c.length() == 0 ? "" : "&7, ").append(en.getKey().color).append(en.getKey().title).append(" ×").append(en.getValue());
+            }
+            out.add("&8Комірка " + level + " рівня" + (c.length() > 0 ? "&8, компоненти: " + c : ""));
+            return out;
+        }
+
         String title() {
-            return combo != null ? main.title + " + " + combo.mod.title : main.title;
+            List<String> parts = new ArrayList<>();
+            for (Spell s : order()) {
+                parts.add(combo != null && s == combo.main && parts.isEmpty() ? s.title + " + " + combo.mod.title : s.title);
+            }
+            return String.join(" → ", parts);
         }
     }
 
@@ -120,24 +165,26 @@ final class Caster implements Listener {
         }
     }
 
-    Plan plan(List<Spell> list, Focus focus) {
+    static Plan plan(List<Spell> list, Focus focus) {
         Combo combo = Combo.of(list);
-        Spell main = combo != null ? combo.main : list.get(0);
-        int level = combo != null ? Math.max(combo.main.level, combo.mod.level) : main.level;
+        int level = 1;
         Map<Comp, Integer> comps = new EnumMap<>(Comp.class);
-        for (Spell s : combo != null ? List.of(combo.main, combo.mod) : List.of(main)) {
+        Map<Spell, Integer> cds = new EnumMap<>(Spell.class);
+        for (Spell s : list) {
+            level = Math.max(level, s.level);
             if (s.comp != null) {
                 comps.merge(s.comp, s.compAmount, Integer::sum);
             }
+            int cd = s.cooldown;
+            if (s == Spell.SHADOW_STEP && focus == Focus.SILENCE) {
+                cd = 0;
+            }
+            if (s == Spell.STEP_GATE && focus == Focus.WANDERER) {
+                cd /= 2;
+            }
+            cds.merge(s, cd, Math::max);
         }
-        int cd = combo != null ? Math.max(combo.main.cooldown, combo.mod.cooldown) : main.cooldown;
-        if (main == Spell.SHADOW_STEP && focus == Focus.SILENCE) {
-            cd = 0;
-        }
-        if (main == Spell.STEP_GATE && focus == Focus.WANDERER) {
-            cd /= 2;
-        }
-        return new Plan(main, combo, level, comps, cd);
+        return new Plan(List.copyOf(list), combo, level, comps, cds);
     }
 
     /** null - можна кастувати; інакше текст причини для actionbar. */
@@ -145,9 +192,11 @@ final class Caster implements Listener {
         if (focus.slots(plan.level()) <= 0) {
             return "&c" + focus.title + " не тягне заклинання " + plan.level() + " рівня.";
         }
-        long left = cooldownLeft(p, plan.main());
-        if (left > 0) {
-            return "&c" + plan.main().title + ": ще " + MagicItems.fmt((int) Math.ceil(left / 1000.0));
+        for (Spell s : plan.cooldowns().keySet()) {
+            long left = cooldownLeft(p, s);
+            if (left > 0) {
+                return "&c" + s.title + ": ще " + MagicItems.fmt((int) Math.ceil(left / 1000.0));
+            }
         }
         if (!freeByMaster(p, plan, focus, false) && used(p)[plan.level() - 1] >= focus.slots(plan.level())) {
             return "&cКомірки " + plan.level() + " рівня вичерпано. Відпочинь у ліжку.";
@@ -237,9 +286,11 @@ final class Caster implements Listener {
         for (Map.Entry<Comp, Integer> en : c.plan.comps().entrySet()) {
             takeComp(p, en.getKey(), en.getValue());
         }
-        if (c.plan.cooldown() > 0) {
-            cooldowns.computeIfAbsent(p.getUniqueId(), k -> new EnumMap<>(Spell.class))
-                    .put(c.plan.main(), System.currentTimeMillis() + c.plan.cooldown() * 1000L);
+        Map<Spell, Long> mine = cooldowns.computeIfAbsent(p.getUniqueId(), k -> new EnumMap<>(Spell.class));
+        for (Map.Entry<Spell, Integer> cd : c.plan.cooldowns().entrySet()) {
+            if (cd.getValue() > 0) {
+                mine.put(cd.getKey(), System.currentTimeMillis() + cd.getValue() * 1000L);
+            }
         }
         pl.effects.cast(p, c.plan, c.focus);
         int[] u = used(p);

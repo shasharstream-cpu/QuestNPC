@@ -185,9 +185,10 @@ final class MagicItems {
             }
         }
         if (!list.isEmpty()) {
-            Combo c = Combo.of(list);
             lore.add(text(""));
-            lore.add(text(c != null ? "&dКомбінація: &f" + c.describe : "&7Заклинання: &f" + list.get(0).title));
+            for (String l : Caster.plan(list, null).lore()) {
+                lore.add(text(l));
+            }
         }
         lore.add(text(""));
         lore.add(text("&8Гліфи вписуються й виймаються на Столі Заклинача."));

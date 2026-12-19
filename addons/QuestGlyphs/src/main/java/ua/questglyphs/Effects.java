@@ -72,9 +72,21 @@ final class Effects implements Listener {
         }
     }
 
+    /** Кастує всі гліфи пергаменту по черзі, з паузою в пів секунди між ними. */
     void cast(Player p, Caster.Plan plan, Focus focus) {
-        Combo combo = plan.combo();
-        Spell s = plan.main();
+        List<Spell> order = plan.order();
+        castOne(p, order.get(0), plan.combo(), focus);
+        for (int i = 1; i < order.size(); i++) {
+            Spell s = order.get(i);
+            Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
+                if (p.isOnline() && !p.isDead()) {
+                    castOne(p, s, null, focus);
+                }
+            }, 10L * i);
+        }
+    }
+
+    private void castOne(Player p, Spell s, Combo combo, Focus focus) {
         if (focus != Focus.SILENCE) {
             p.getWorld().playSound(p.getLocation(), Sound.ENTITY_ILLUSIONER_CAST_SPELL, 0.7f, 1.2f);
         }
