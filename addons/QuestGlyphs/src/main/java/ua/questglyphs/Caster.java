@@ -130,8 +130,12 @@ final class Caster implements Listener {
             if (p.getHealth() <= 4.5) {
                 return "&cНаутіз вимагає крові, а в тебе замало здоровʼя.";
             }
-        } else if (!freeByMaster(p, plan, focus, false) && used(p)[plan.level() - 1] >= focus.slots(plan.level())) {
-            return "&cКомірки " + plan.level() + " рівня вичерпано. Відпочинь у ліжку.";
+        } else if (slotsGone(p, plan, focus)) {
+            double cost = amethystCost(plan.level());
+            if (cost <= 0 || pl.plugin.energy.available(p) < cost) {
+                return "&cКомірки " + plan.level() + " рівня вичерпано, а енергії аметистів замало (треба "
+                        + Flow.f(cost) + "). Відпочинь у ліжку.";
+            }
         }
         for (Map.Entry<Comp, Integer> c : plan.comps().entrySet()) {
             int have = countComp(p, c.getKey());
@@ -160,7 +164,7 @@ final class Caster implements Listener {
             long held = tick - c.start;
             double prog = Math.min(1.0, held / (double) c.need);
             if (c.focus != Focus.SILENCE) {
-                ring(p, c.plan.color(), held, prog);
+                ring(p, !c.plan.bloodCost() && slotsGone(p, c.plan, c.focus) ? org.bukkit.Color.fromRGB(0x40e0d0) : c.plan.color(), held, prog);
                 if (held % 8 == 0 && prog < 1.0) {
                     p.getWorld().playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.4f, (float) (0.6 + prog));
                 }
@@ -209,10 +213,21 @@ final class Caster implements Listener {
             fizzle(p);
             return;
         }
-        boolean free = !c.plan.bloodCost() && freeByMaster(p, c.plan, c.focus, true);
+        boolean fromAmethyst = !c.plan.bloodCost() && slotsGone(p, c.plan, c.focus);
+        boolean free = !c.plan.bloodCost() && !fromAmethyst && freeByMaster(p, c.plan, c.focus, true);
+        double cost = amethystCost(c.plan.level());
         if (c.plan.bloodCost()) {
             p.damage(4.0);
             p.getWorld().spawnParticle(Particle.DAMAGE_INDICATOR, p.getLocation().add(0, 1.2, 0), 6, 0.3, 0.3, 0.3, 0.1);
+        } else if (fromAmethyst) {
+            if (!pl.plugin.energy.consume(p, cost)) {
+                pl.actionbar(p, "&cЕнергії аметистів замало.");
+                fizzle(p);
+                return;
+            }
+            p.getWorld().spawnParticle(Particle.DUST, p.getLocation().add(0, 1.2, 0), 25, 0.4, 0.6, 0.4, 0,
+                    new Particle.DustOptions(org.bukkit.Color.fromRGB(0x40e0d0), 1.2f));
+            p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_CLUSTER_BREAK, 0.8f, 1.4f);
         } else if (!free) {
             int[] u = used(p);
             u[c.plan.level() - 1]++;
@@ -229,6 +244,7 @@ final class Caster implements Listener {
         int[] u = used(p);
         int lvl = c.plan.level();
         pl.actionbar(p, "&d" + c.plan.title() + (free ? " &e(безкоштовно)" : "")
+                + (fromAmethyst ? " &#40e0d0(з аметистів, -" + Flow.f(cost) + " енергії)" : "")
                 + " &8| &7комірки " + lvl + " рів.: &f" + Math.max(0, c.focus.slots(lvl) - u[lvl - 1]) + "/" + c.focus.slots(lvl));
     }
 
@@ -305,6 +321,20 @@ final class Caster implements Listener {
 
     Map<String, Long> cooldowns(Player p) {
         return cooldowns.getOrDefault(p.getUniqueId(), Map.of());
+    }
+
+    /** Комірки потрібного рівня вичерпано (і Майстер не дає безкоштовного касту). */
+    private boolean slotsGone(Player p, Incant plan, Focus focus) {
+        return !freeByMaster(p, plan, focus, false) && used(p)[plan.level() - 1] >= focus.slots(plan.level());
+    }
+
+    /** Скільки енергії заряджених аметистів замінює комірку цього рівня (0 - не можна). */
+    double amethystCost(int level) {
+        List<Double> costs = pl.getConfig().getDoubleList("amethyst-slot-cost");
+        if (costs.isEmpty()) {
+            costs = List.of(35.0, 70.0, 120.0);
+        }
+        return level - 1 < costs.size() ? costs.get(level - 1) : 0;
     }
 
     private boolean freeByMaster(Player p, Incant plan, Focus focus, boolean consume) {
