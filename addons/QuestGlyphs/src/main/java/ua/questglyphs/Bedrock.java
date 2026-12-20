@@ -42,8 +42,8 @@ final class Bedrock implements Listener {
             Map.entry("concentrator", "up_east"),
             Map.entry("infuser", "up_north"),
             Map.entry("lightning_catcher", "up_south"),
-            // стани jigsaw скінчились: Стіл Заклинача - на structure_block[mode=save]
-            Map.entry("spell_table", "struct:save"),
+            // стани jigsaw скінчились, structure_block зайняв QuestTP: Стіл Заклинача - на repeating_command_block
+            Map.entry("spell_table", "struct:down"),
             // Ритуальний Вівтар 2×2: чотири чверті моделі, по одній на блок (origin, +X, +Z, +X+Z)
             Map.entry("ritual_altar_00", "west_up"),
             Map.entry("ritual_altar_10", "east_up"),
@@ -135,7 +135,7 @@ final class Bedrock implements Listener {
                 return null;
             }
             return state.startsWith("struct:")
-                    ? Bukkit.createBlockData("minecraft:structure_block[mode=" + state.substring(7) + "]")
+                    ? Bukkit.createBlockData("minecraft:repeating_command_block[conditional=true,facing=" + state.substring(7) + "]")
                     : Bukkit.createBlockData("minecraft:jigsaw[orientation=" + state + "]");
         } catch (IllegalArgumentException ex) {
             return null;

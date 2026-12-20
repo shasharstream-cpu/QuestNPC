@@ -39,8 +39,9 @@ FURNITURE = [
 ]
 
 
-# Меблі на підставному structure_block[mode=...] (стани jigsaw уже всі зайняті); так само в Bedrock.FAKE
-STRUCT = [("spell_table", "block/spell_table", "Стіл Заклинача", "save", 3)]
+# Меблі на підставному блоці командного ланцюга (стани jigsaw зайняті, structure_block зайняв QuestTP);
+# repeating_command_block[conditional=true,facing=...] гравці не мають, адміни ставлять рідко. Так само в Bedrock.FAKE
+STRUCT = [("spell_table", "block/spell_table", "Стіл Заклинача", "down", 3)]
 
 # Вівтар 2×2: Bedrock не малює блок більший за ~1×1, тож модель ріжемо на 4 чверті (кожна - свій стан jigsaw).
 # Модель вівтаря - 16 одиниць на 2 блоки (на Java дисплей ×2), тож чверть = 8×8 одиниць, розтягнута ×2.
@@ -217,7 +218,7 @@ def main():
         for key, tex in mats.items():
             inst[key] = mi(tex, key in ("crystal", "rune", "rune_stone") and light > 0)
         target = struct_overrides if state.startswith("struct:") else blocks_overrides
-        key = "mode=" + state[7:] if state.startswith("struct:") else "orientation=" + state
+        key = "conditional=true,facing=" + state[7:] if state.startswith("struct:") else "orientation=" + state
         target[key] = {
             "display_name": title, "geometry": "geometry.questglyphs." + fid,
             "material_instances": inst, "light_emission": light, "light_dampening": 0}
@@ -273,8 +274,8 @@ def main():
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 7], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 7]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 8], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 8]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:
@@ -291,7 +292,7 @@ def main():
         **{k: v for k, v in blocks_overrides["orientation=" + first[3]].items() if k != "display_name"},
         "state_overrides": blocks_overrides}}
     first_st = next(iter(struct_overrides.values()))
-    blocks["minecraft:structure_block"] = {
+    blocks["minecraft:repeating_command_block"] = {
         "name": "questglyphs_furniture2", "display_name": "Меблі QuestGlyphs",
         "only_override_states": True, "included_in_creative_inventory": False,
         **{k: v for k, v in first_st.items() if k != "display_name"},
@@ -310,7 +311,7 @@ def main():
         return {"type": "definition", "model": "questglyphs:" + model, "bedrock_identifier": "questglyphs:" + model,
                 "display_name": name, "bedrock_options": {"icon": "questglyphs." + icon_name, "allow_offhand": True, **opts}}
     paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
-    paper += [d(fid, title, fid) for fid, _, title, _, _ in BIG]
+    paper += [d(fid, title, fid) for fid, _, title, _, _ in BIG + STRUCT]
     seal_titles = dict(("seal_" + sid, t) for sid, t in SEALS)
     by_base = {"minecraft:paper": paper, "minecraft:stick": [], "minecraft:cherry_sapling": []}
     for mid, base, _ in magic_items():
