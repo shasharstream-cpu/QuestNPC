@@ -183,8 +183,10 @@ final class Furniture implements Listener {
         Kind kind = kindOf(d);
         if (e.getAction() == Action.LEFT_CLICK_BLOCK && kind != null) {
             e.setCancelled(true);
-            if (hit(p, b, kind)) {
+            if (p.getGameMode() == GameMode.CREATIVE) {
                 breakAt(p, b, d, kind);
+            } else {
+                startDig(p, b, d, kind);
             }
             return;
         }
@@ -250,58 +252,100 @@ final class Furniture implements Listener {
         target.getWorld().playSound(c, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.8f, 1.2f);
     }
 
-    /** Скільки ударів уже по блоку: гравець -> (блок, удари, час останнього удару). */
-    private final java.util.Map<java.util.UUID, long[]> hits = new java.util.HashMap<>();
+    /** Хто що копає: гравець -> {блок, прогрес 0..1, задача}. Ламається, як звичайний блок, з затиснутою кнопкою. */
+    private final java.util.Map<java.util.UUID, Dig> digs = new java.util.HashMap<>();
 
-    /** Дерев'яні меблі краще рубати сокирою, станції - кайлом. */
+    private static final class Dig {
+        Block block;
+        float progress;
+        org.bukkit.scheduler.BukkitTask task;
+    }
+
+    /** Дерев'яні меблі - сокирою, станції - кайлом. */
     private static boolean rightTool(Kind kind, Material tool) {
         String n = tool.name();
         boolean wooden = kind == Kind.GLYPH_TABLE || kind == Kind.SPELL_TABLE || kind == Kind.CASKET;
         return wooden ? n.endsWith("_AXE") : n.endsWith("_PICKAXE");
     }
 
-    /**
-     * Один удар по меблям. Ламаються не з першого кліку: furniture.break-hits ударів (з правильним
-     * інструментом furniture.tool-hits), між ударами не довше furniture.hit-gap-seconds. true - зламано.
-     */
-    private boolean hit(Player p, Block b, Kind kind) {
-        if (p.getGameMode() == GameMode.CREATIVE) {
-            return true;
+    /** Швидкість інструмента, як у ванілі: рука 1, дерево 2, камінь 4, залізо 6, діамант 8, незерит 9, золото 12. */
+    private static float toolSpeed(Kind kind, ItemStack tool) {
+        if (tool == null || !rightTool(kind, tool.getType())) {
+            return 1f;
         }
-        long now = System.currentTimeMillis();
-        long pos = b.getBlockKey();
-        long gap = (long) (Math.max(0.2, pl.getConfig().getDouble("furniture.hit-gap-seconds", 1.5)) * 1000);
-        int need = rightTool(kind, p.getInventory().getItemInMainHand().getType())
-                ? pl.getConfig().getInt("furniture.tool-hits", 3) : pl.getConfig().getInt("furniture.break-hits", 7);
-        if (need <= 1) {
-            return true;
-        }
-        long[] h = hits.get(p.getUniqueId());
-        if (h == null || h[0] != pos || now - h[2] > gap) {
-            h = new long[]{pos, 0, now};
-            hits.put(p.getUniqueId(), h);
-        }
-        h[1]++;
-        h[2] = now;
-        Location c = b.getLocation().add(0.5, 0.5, 0.5);
-        if (h[1] >= need) {
-            hits.remove(p.getUniqueId());
-            p.sendBlockDamage(b.getLocation(), 0f);
-            return true;
-        }
-        p.sendBlockDamage(b.getLocation(), Math.min(0.95f, (float) h[1] / need));
-        p.swingMainHand();
-        c.getWorld().spawnParticle(Particle.BLOCK, c, 6, 0.3, 0.3, 0.3, 0, kind.breakParticle.createBlockData());
-        c.getWorld().playSound(c, kind.breakParticle.createBlockData().getSoundGroup().getHitSound(), 0.8f, 0.8f);
-        long[] mine = h;
-        Bukkit.getScheduler().runTaskLater(pl, () -> {
-            // ніхто не бив далі: тріщини зникають
-            if (hits.get(p.getUniqueId()) == mine && System.currentTimeMillis() - mine[2] >= gap && p.isOnline()) {
-                hits.remove(p.getUniqueId());
-                p.sendBlockDamage(b.getLocation(), 0f);
+        String n = tool.getType().name();
+        float sp = n.startsWith("WOODEN") ? 2 : n.startsWith("STONE") ? 4 : n.startsWith("IRON") ? 6
+                : n.startsWith("DIAMOND") ? 8 : n.startsWith("NETHERITE") ? 9 : n.startsWith("GOLDEN") ? 12 : n.startsWith("COPPER") ? 5 : 2;
+        int eff = tool.getEnchantmentLevel(org.bukkit.enchantments.Enchantment.EFFICIENCY);
+        return eff > 0 ? sp + eff * eff + 1 : sp;
+    }
+
+    /** Твердість: столи й шкатулка як верстак, станції як мідний блок (furniture.hardness-wood / hardness-station). */
+    private float hardness(Kind kind) {
+        boolean wooden = kind == Kind.GLYPH_TABLE || kind == Kind.SPELL_TABLE || kind == Kind.CASKET;
+        return (float) Math.max(0.05, pl.getConfig().getDouble(wooden ? "furniture.hardness-wood" : "furniture.hardness-station", wooden ? 2.5 : 3.5));
+    }
+
+    /** Початок копання: доки гравець тримає кнопку й дивиться на блок, тріщини ростуть, як на звичайному блоці. */
+    private void startDig(Player p, Block b, ItemDisplay d, Kind kind) {
+        Dig old = digs.get(p.getUniqueId());
+        if (old != null) {
+            if (old.block.equals(b)) {
+                return;
             }
-        }, gap / 50 + 2);
-        return false;
+            stopDig(p);
+        }
+        Dig dig = new Dig();
+        dig.block = b;
+        digs.put(p.getUniqueId(), dig);
+        Location c = b.getLocation().add(0.5, 0.5, 0.5);
+        org.bukkit.block.data.BlockData look = kind.breakParticle.createBlockData();
+        int[] tick = {0};
+        dig.task = Bukkit.getScheduler().runTaskTimer(pl, () -> {
+            Block target = p.isOnline() ? p.getTargetBlockExact(6) : null;
+            if (!b.equals(target) || !d.isValid() || b.getType() != base()) {
+                stopDig(p);
+                return;
+            }
+            float per = toolSpeed(kind, p.getInventory().getItemInMainHand()) / hardness(kind) / 30f;
+            if (!p.isOnGround()) {
+                per /= 5f;
+            }
+            dig.progress += per;
+            if (dig.progress >= 1f) {
+                stopDig(p);
+                breakAt(p, b, d, kind);
+                return;
+            }
+            p.sendBlockDamage(b.getLocation(), Math.min(0.99f, dig.progress));
+            if (tick[0]++ % 4 == 0) {
+                c.getWorld().playSound(c, look.getSoundGroup().getHitSound(), 0.5f, 0.6f);
+                c.getWorld().spawnParticle(Particle.BLOCK, c, 3, 0.3, 0.3, 0.3, 0, look);
+            }
+        }, 0L, 1L);
+    }
+
+    private void stopDig(Player p) {
+        Dig dig = digs.remove(p.getUniqueId());
+        if (dig != null) {
+            dig.task.cancel();
+            if (p.isOnline()) {
+                p.sendBlockDamage(dig.block.getLocation(), 0f);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onAbort(org.bukkit.event.block.BlockDamageAbortEvent e) {
+        Dig dig = digs.get(e.getPlayer().getUniqueId());
+        if (dig != null && dig.block.equals(e.getBlock())) {
+            stopDig(e.getPlayer());
+        }
+    }
+
+    @EventHandler
+    public void onQuit(org.bukkit.event.player.PlayerQuitEvent e) {
+        stopDig(e.getPlayer());
     }
 
     private void breakAt(Player p, Block b, ItemDisplay d, Kind kind) {
