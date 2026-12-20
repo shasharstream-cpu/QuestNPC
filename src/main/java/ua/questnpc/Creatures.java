@@ -154,6 +154,8 @@ final class Creatures implements Listener {
         int repGain = 0;
         /** 0.25: модель BetterModel (назва .bbmodel без розширення; порожньо = ванільний вигляд). */
         String model = "";
+        /** 0.25: власні звуки замість ванільних: "ambient=entity.ravager.ambient:0.6;hurt=...;death=..." */
+        String voice = "";
         /** 0.25: постійні ефекти істоти, напр. DOLPHINS_GRACE:0, WATER_BREATHING:0 (через кому). */
         String effects = "";
         /** 0.25: водяна істота - швидка у воді, висихає на суші, мститься за вбитих водяних тварин. */
@@ -238,6 +240,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickFiery, 41L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickTroll, 43L, 10L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickWhirl, 44L, 2L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickVoice, 45L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
@@ -406,6 +409,7 @@ final class Creatures implements Listener {
                 d.repGain = s.getInt("rep-gain", 0);
                 d.hitEffect = s.getString("hit-effect", "");
                 d.model = s.getString("model", "");
+                d.voice = s.getString("voice", "");
                 d.effects = s.getString("effects", "");
                 d.aquatic = s.getBoolean("aquatic", false);
                 d.fiery = s.getBoolean("fiery", false);
@@ -528,6 +532,7 @@ final class Creatures implements Listener {
             y.set(b + "rep-gain", d.repGain);
             y.set(b + "hit-effect", d.hitEffect);
             y.set(b + "model", d.model.isEmpty() ? null : d.model);
+            y.set(b + "voice", d.voice.isEmpty() ? null : d.voice);
             y.set(b + "effects", d.effects.isEmpty() ? null : d.effects);
             y.set(b + "aquatic", d.aquatic ? Boolean.TRUE : null);
             y.set(b + "fiery", d.fiery ? Boolean.TRUE : null);
@@ -699,6 +704,9 @@ final class Creatures implements Listener {
         }
         if (!d.model.isBlank()) {
             applyModel(le, d.model);
+        }
+        if (!d.voice.isBlank()) {
+            le.setSilent(true);
         }
         if (!d.ally) {
             live.add(le.getUniqueId());
@@ -1246,6 +1254,7 @@ final class Creatures implements Listener {
         mob.setTarget(null);
         mob.setAI(false);
         mob.setSilent(true);
+        stopAnimation(mob, "idle");
         animate(mob, "stone");
         Location l = mob.getLocation().add(0, 1.2, 0);
         l.getWorld().spawnParticle(Particle.BLOCK, l, 60, 0.6, 1.0, 0.6, Material.STONE.createBlockData());
@@ -1256,8 +1265,9 @@ final class Creatures implements Listener {
     private void revive(org.bukkit.entity.Mob mob) {
         petrified.remove(mob.getUniqueId());
         mob.setAI(true);
-        mob.setSilent(false);
+        mob.setSilent(isDef(mob, d -> !d.voice.isBlank()));
         stopAnimation(mob, "stone");
+        animate(mob, "idle");
         Location l = mob.getLocation().add(0, 1.2, 0);
         l.getWorld().spawnParticle(Particle.BLOCK, l, 40, 0.6, 1.0, 0.6, Material.STONE.createBlockData());
         l.getWorld().playSound(l, Sound.ENTITY_RAVAGER_ROAR, 1.0f, 0.5f);
@@ -1407,6 +1417,79 @@ final class Creatures implements Listener {
         }, 1L, 1L);
     }
 
+    // ======================= 0.25: власні звуки істот =======================
+
+    private static String voiceOf(Def d, String key) {
+        for (String part : d.voice.split(";")) {
+            int i = part.indexOf('=');
+            if (i > 0 && part.substring(0, i).trim().equals(key)) {
+                return part.substring(i + 1).trim();
+            }
+        }
+        return null;
+    }
+
+    private void voice(Entity en, Def d, String key, float vol) {
+        String v = voiceOf(d, key);
+        if (v == null || v.isEmpty()) {
+            return;
+        }
+        float pitch = 1.0f;
+        int c = v.lastIndexOf(':');
+        if (c > 0 && v.indexOf('.') < c) {
+            try {
+                pitch = Float.parseFloat(v.substring(c + 1));
+                v = v.substring(0, c);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        en.getWorld().playSound(en.getLocation(), v, org.bukkit.SoundCategory.HOSTILE, vol, pitch);
+    }
+
+    private void tickVoice() {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        for (UUID u : live) {
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid() || petrified.containsKey(u)) {
+                continue;
+            }
+            Def d = defs.get(String.valueOf(defIdOf(mob)));
+            if (d == null || d.voice.isBlank()) {
+                continue;
+            }
+            if (!mob.isSilent()) {
+                mob.setSilent(true);
+            }
+            if (r.nextInt(8) == 0) {
+                voice(mob, d, "ambient", 1.0f);
+            }
+            if (mob.getVelocity().setY(0).lengthSquared() > 0.002 && mob.isOnGround()) {
+                voice(mob, d, "step", 0.8f);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onVoiceHurt(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (e.getFinalDamage() <= 0.01 || petrified.containsKey(e.getEntity().getUniqueId())) {
+            return;
+        }
+        String did = defIdOf(e.getEntity());
+        Def d = did == null ? null : defs.get(did);
+        if (d != null && !d.voice.isBlank()) {
+            voice(e.getEntity(), d, "hurt", 1.0f);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onVoiceDeath(EntityDeathEvent e) {
+        String did = defIdOf(e.getEntity());
+        Def d = did == null ? null : defs.get(did);
+        if (d != null && !d.voice.isBlank()) {
+            voice(e.getEntity(), d, "death", 1.2f);
+        }
+    }
+
     // ======================= 0.25: вихор =======================
 
     /** Що підхопив кожен вихор (падає, коли його вбʼють). */
@@ -1445,6 +1528,7 @@ final class Creatures implements Listener {
                 whirlHits.remove(u);
                 mob.setAI(true);
                 stopAnimation(mob, "fall");
+                animate(mob, "idle");
                 w.playSound(c, Sound.ENTITY_BREEZE_IDLE_GROUND, 1.2f, 0.6f);
             }
             // пиловий стовп
@@ -1483,6 +1567,10 @@ final class Creatures implements Listener {
                         tossed.put(p.getUniqueId(), now + 3500);
                         p.setVelocity(tan.multiply(0.6).setY(pl.getConfig().getDouble("creatures.whirl.toss", 1.25)));
                         p.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 80, 0, false, false));
+                        Def wd = defs.get(String.valueOf(defIdOf(mob)));
+                        if (wd != null) {
+                            voice(mob, wd, "laugh", 1.0f);
+                        }
                         w.playSound(p.getLocation(), Sound.ENTITY_BREEZE_JUMP, 1.0f, 0.6f);
                     }
                 } else if (near instanceof org.bukkit.entity.Animals || near instanceof org.bukkit.entity.Ambient) {
@@ -1500,6 +1588,7 @@ final class Creatures implements Listener {
         whirlDown.put(mob.getUniqueId(), System.currentTimeMillis() + secs * 1000);
         mob.setAI(false);
         mob.setTarget(null);
+        stopAnimation(mob, "idle");
         animate(mob, "fall");
         Location l = mob.getLocation().add(0, 1, 0);
         l.getWorld().spawnParticle(Particle.CLOUD, l, 50, 0.8, 1.0, 0.8, 0.05);
@@ -1530,16 +1619,9 @@ final class Creatures implements Listener {
             return;
         }
         if (e instanceof EntityDamageByEntityEvent be && be.getDamager() instanceof Projectile) {
-            int h = whirlHits.merge(u, 1, Integer::sum);
-            Location l = mob.getLocation().add(0, 1.2, 0);
-            l.getWorld().spawnParticle(Particle.CLOUD, l, 15, 0.4, 0.6, 0.4, 0.03);
-            if (h >= pl.getConfig().getInt("creatures.whirl.hits-to-fall", 3)) {
-                Bukkit.getScheduler().runTask(pl, () -> {
-                    if (mob.isValid()) {
-                        whirlFall(mob);
-                    }
-                });
-            }
+            return;
+        }
+        if (e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM) {
             return;
         }
         if (e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK
@@ -1555,14 +1637,53 @@ final class Creatures implements Listener {
         }
     }
 
-    /** Сніжка чи яйце теж шкодять вихору (ваніль дає їм 0). */
+    /**
+     * Влучання кинутим. Стріла часто влучає не в самого моба, а в хітбокс моделі BetterModel,
+     * тож шукаємо вихор поруч із місцем влучання.
+     */
     @EventHandler(ignoreCancelled = true)
-    public void onWhirlSnow(org.bukkit.event.entity.ProjectileHitEvent e) {
-        if (!(e.getHitEntity() instanceof LivingEntity le) || !isDef(le, d -> d.whirl)) {
+    public void onWhirlProjectile(org.bukkit.event.entity.ProjectileHitEvent e) {
+        Location at = e.getHitEntity() != null ? e.getHitEntity().getLocation() : e.getEntity().getLocation();
+        org.bukkit.entity.Mob whirl = null;
+        if (e.getHitEntity() instanceof org.bukkit.entity.Mob m0 && isDef(m0, d -> d.whirl)) {
+            whirl = m0;
+        } else {
+            for (Entity near : at.getWorld().getNearbyEntities(at, 1.8, 3.0, 1.8)) {
+                if (near instanceof org.bukkit.entity.Mob m1 && isDef(m1, d -> d.whirl)) {
+                    whirl = m1;
+                    break;
+                }
+            }
+        }
+        if (whirl == null || whirlFallen(whirl.getUniqueId())) {
             return;
         }
+        org.bukkit.entity.Mob mob = whirl;
+        UUID u = mob.getUniqueId();
+        int h = whirlHits.merge(u, 1, Integer::sum);
+        int need = pl.getConfig().getInt("creatures.whirl.hits-to-fall", 3);
+        Location l = mob.getLocation().add(0, 1.2, 0);
+        l.getWorld().spawnParticle(Particle.CLOUD, l, 20, 0.4, 0.6, 0.4, 0.04);
+        l.getWorld().playSound(l, Sound.ENTITY_BREEZE_HURT, 1.0f, 0.7f);
+        if (e.getEntity().getShooter() instanceof Player p && h < need) {
+            p.sendActionBar(pl.text("&eВлучив у вихор: &f" + h + "/" + need));
+        }
         if (e.getEntity() instanceof org.bukkit.entity.Snowball || e.getEntity() instanceof org.bukkit.entity.Egg) {
-            le.damage(3.0, e.getEntity());
+            Bukkit.getScheduler().runTask(pl, () -> {
+                if (mob.isValid()) {
+                    mob.damage(2.0);
+                }
+            });
+        }
+        if (h >= need) {
+            Bukkit.getScheduler().runTask(pl, () -> {
+                if (mob.isValid() && !whirlFallen(u)) {
+                    whirlFall(mob);
+                    if (e.getEntity().getShooter() instanceof Player p) {
+                        p.sendActionBar(pl.text("&eВихор стих! Бий чортика, поки він на землі."));
+                    }
+                }
+            });
         }
     }
 
@@ -1949,6 +2070,7 @@ final class Creatures implements Listener {
             d.noBurn = true;
             d.whirl = true;
             d.model = "whirlwind";
+            d.voice = "ambient=entity.breeze.idle_air:0.6;hurt=entity.breeze.hurt:0.7;death=entity.breeze.death:0.6;laugh=entity.witch.celebrate:1.9";
             d.naturalBiomes = "plains,savanna,desert,badlands,meadow,sunflower";
             d.naturalChance = 3.0;
             d.naturalMax = 1;
@@ -1974,6 +2096,7 @@ final class Creatures implements Listener {
             d.noBurn = true;
             d.troll = true;
             d.model = "stone_troll";
+            d.voice = "ambient=entity.ravager.ambient:0.55;hurt=entity.iron_golem.hurt:0.5;death=entity.iron_golem.death:0.45;step=entity.iron_golem.step:0.6";
             d.abilities = "boulder,smash";
             d.abilityCd = 7;
             d.naturalBiomes = "peak,slope,windswept,stony,grove,meadow,badlands";
@@ -2002,6 +2125,7 @@ final class Creatures implements Listener {
             d.fiery = true;
             d.thief = true;
             d.model = "fire_imp";
+            d.voice = "ambient=entity.blaze.ambient:1.9;hurt=entity.blaze.hurt:1.9;death=entity.blaze.death:1.9";
             d.effects = "FIRE_RESISTANCE:0";
             d.abilities = "leap";
             d.abilityCd = 4;
