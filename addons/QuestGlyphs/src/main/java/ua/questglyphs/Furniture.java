@@ -183,7 +183,9 @@ final class Furniture implements Listener {
         Kind kind = kindOf(d);
         if (e.getAction() == Action.LEFT_CLICK_BLOCK && kind != null) {
             e.setCancelled(true);
-            breakAt(p, b, d, kind);
+            if (hit(p, b, kind)) {
+                breakAt(p, b, d, kind);
+            }
             return;
         }
         if (e.getAction() != Action.RIGHT_CLICK_BLOCK) {
@@ -246,6 +248,60 @@ final class Furniture implements Listener {
         p.swingMainHand();
         target.getWorld().playSound(c, kind == Kind.CATCHER ? Sound.BLOCK_COPPER_PLACE : Sound.BLOCK_WOOD_PLACE, 1f, 0.9f);
         target.getWorld().playSound(c, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.8f, 1.2f);
+    }
+
+    /** Скільки ударів уже по блоку: гравець -> (блок, удари, час останнього удару). */
+    private final java.util.Map<java.util.UUID, long[]> hits = new java.util.HashMap<>();
+
+    /** Дерев'яні меблі краще рубати сокирою, станції - кайлом. */
+    private static boolean rightTool(Kind kind, Material tool) {
+        String n = tool.name();
+        boolean wooden = kind == Kind.GLYPH_TABLE || kind == Kind.SPELL_TABLE || kind == Kind.CASKET;
+        return wooden ? n.endsWith("_AXE") : n.endsWith("_PICKAXE");
+    }
+
+    /**
+     * Один удар по меблям. Ламаються не з першого кліку: furniture.break-hits ударів (з правильним
+     * інструментом furniture.tool-hits), між ударами не довше furniture.hit-gap-seconds. true - зламано.
+     */
+    private boolean hit(Player p, Block b, Kind kind) {
+        if (p.getGameMode() == GameMode.CREATIVE) {
+            return true;
+        }
+        long now = System.currentTimeMillis();
+        long pos = b.getBlockKey();
+        long gap = (long) (Math.max(0.2, pl.getConfig().getDouble("furniture.hit-gap-seconds", 1.5)) * 1000);
+        int need = rightTool(kind, p.getInventory().getItemInMainHand().getType())
+                ? pl.getConfig().getInt("furniture.tool-hits", 3) : pl.getConfig().getInt("furniture.break-hits", 7);
+        if (need <= 1) {
+            return true;
+        }
+        long[] h = hits.get(p.getUniqueId());
+        if (h == null || h[0] != pos || now - h[2] > gap) {
+            h = new long[]{pos, 0, now};
+            hits.put(p.getUniqueId(), h);
+        }
+        h[1]++;
+        h[2] = now;
+        Location c = b.getLocation().add(0.5, 0.5, 0.5);
+        if (h[1] >= need) {
+            hits.remove(p.getUniqueId());
+            p.sendBlockDamage(b.getLocation(), 0f);
+            return true;
+        }
+        p.sendBlockDamage(b.getLocation(), Math.min(0.95f, (float) h[1] / need));
+        p.swingMainHand();
+        c.getWorld().spawnParticle(Particle.BLOCK, c, 6, 0.3, 0.3, 0.3, 0, kind.breakParticle.createBlockData());
+        c.getWorld().playSound(c, kind.breakParticle.createBlockData().getSoundGroup().getHitSound(), 0.8f, 0.8f);
+        long[] mine = h;
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            // ніхто не бив далі: тріщини зникають
+            if (hits.get(p.getUniqueId()) == mine && System.currentTimeMillis() - mine[2] >= gap && p.isOnline()) {
+                hits.remove(p.getUniqueId());
+                p.sendBlockDamage(b.getLocation(), 0f);
+            }
+        }, gap / 50 + 2);
+        return false;
     }
 
     private void breakAt(Player p, Block b, ItemDisplay d, Kind kind) {

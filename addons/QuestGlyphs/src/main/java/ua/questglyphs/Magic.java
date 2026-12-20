@@ -113,8 +113,8 @@ final class Magic implements org.bukkit.command.TabExecutor {
 
         ShapelessRecipe parch = new ShapelessRecipe(key("parchment"), items.parchment());
         parch.addIngredient(Material.PAPER);
-        parch.addIngredient(Material.INK_SAC);
-        parch.addIngredient(Material.AMETHYST_SHARD);
+        parch.addIngredient(Material.LEATHER);
+        parch.addIngredient(Material.GOLD_NUGGET);
         add(parch);
 
         ShapedRecipe stylus = new ShapedRecipe(key("stylus"), items.stylus());
