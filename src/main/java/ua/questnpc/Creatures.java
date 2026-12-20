@@ -1060,6 +1060,24 @@ final class Creatures implements Listener {
         }
     }
 
+    /**
+     * Що злодій може вкрасти. Не чіпає наплічники й контейнери (голови гравців, шалкери, торбинки)
+     * і предмети інших плагінів (з прихованими даними), а також усе зі списку creatures.thief.never-steal.
+     */
+    private boolean stealable(ItemStack it) {
+        String n = it.getType().name();
+        if (n.equals("PLAYER_HEAD") || n.endsWith("SHULKER_BOX") || n.endsWith("BUNDLE") || n.equals("ENDER_CHEST")) {
+            return false;
+        }
+        for (String x : pl.getConfig().getStringList("creatures.thief.never-steal")) {
+            if (n.equalsIgnoreCase(x.trim())) {
+                return false;
+            }
+        }
+        return !pl.getConfig().getBoolean("creatures.thief.skip-plugin-items", true)
+                || !it.hasItemMeta() || it.getItemMeta().getPersistentDataContainer().isEmpty();
+    }
+
     /** Удар злодія: хапає випадкову річ з інвентаря (не броню й не те, що в руках) і тікає. */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onSteal(EntityDamageByEntityEvent e) {
@@ -1071,7 +1089,7 @@ final class Creatures implements Listener {
         List<Integer> slots = new ArrayList<>();
         for (int i = 0; i < 36; i++) {
             ItemStack it = inv.getItem(i);
-            if (it != null && !it.getType().isAir() && i != inv.getHeldItemSlot()) {
+            if (it != null && !it.getType().isAir() && i != inv.getHeldItemSlot() && stealable(it)) {
                 slots.add(i);
             }
         }
