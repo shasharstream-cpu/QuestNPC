@@ -26,6 +26,17 @@ table:
 stations:
   concentrator:
     per-hour: 12               # +заряду кожному аметисту за годину (без палива)
+    life:                      # «життя» довкола змінює швидкість (множник від 0.25 до 3)
+      enabled: true
+      radius: 8
+      crop: 0.02               # виріс урожай поруч
+      tree: 0.1                # виросло дерево
+      breed: 0.25              # тварини дали приплід
+      death: -0.15             # хтось помер поруч
+      player-death: -0.5
+      max: 2.0                 # межі добавки до множника
+      min: -0.75
+      half-life-minutes: 20    # за скільки ефект згасає вдвічі
   infuser:
     per-second: 2              # швидкість заряду кожного аметиста
     cap-percent: 75            # вище цього Наповнювальна не заряджає
@@ -36,6 +47,8 @@ stations:
       LAPIS_BLOCK: 54
   lightning_catcher:
     per-strike: 1              # скільки аметистів стають Сяючими від однієї блискавки
+    allow-trident: false       # чи рахувати блискавки з тризуба з Каналізацією (на замовлення - імбаланс)
+    cooldown-minutes: 10       # одна станція спрацьовує не частіше
 
 furniture:
   base: BARRIER                # невидима тверда основа під моделлю (для Bedrock можна видимий блок)
@@ -44,9 +57,6 @@ recipes:
 
 # ---- Вигляд
 icon-runes: true               # руна Потоку в кутку іконки зброї (custom_model_data, ресурс-пак)
-armor-trims:
-  enabled: true                # руна на броні як ковальська обробка
-  install-datapack: true       # покласти датапак обробок у світ (потрібен перезапуск сервера)
 visuals:
   aura: true                   # частинки кольору Потоку навколо зброї й броні
   holograms: true              # руна спалахує над ціллю, коли гліф спрацьовує
@@ -103,3 +113,51 @@ flows:
 bedrock:
   enabled: true
   name-prefix: "."             # префікс ніків Bedrock у Floodgate (UUID 00000000-... визначається й так)
+
+# ---- Магія (Гліфи Сили, з 1.1.0). Команда /magic, право questmagic.admin.
+magic:
+  # Зосередження: під напоями BreweryX магія сигілів не кастується (гліфи на спорядженні працюють).
+  concentration:
+    enabled: true
+    max-drunkenness: 0        # з якого рівня спʼяніння (%) ще можна кастувати; 0 = лише тверезим
+    after-drink-seconds: 10   # скільки секунд після ковтка не можна кастувати навіть без ефектів
+  # Сигіли з істот QuestNPC (лише коли вбив гравець). Ключ - id ворога з /mizkoprav.
+  creature-drops:
+    water_elemental:
+      sigil: laguz
+      chance: 5
+      revenge-chance: 15      # елементаль, що прийшов помститися за вбитих риб
+    fire_imp:
+      sigil: kenaz
+      chance: 6
+    stone_troll:
+      sigil: algiz
+      chance: 8
+    whirlwind:
+      sigil: raidho
+      chance: 7
+  inscribe-cost: 25            # енергії за кожен сигіл сувою (береться з зарядженого аметиста в руці на Столі Заклинача)
+  # Коли комірки рівня вичерпано, каст бере енергію із заряджених аметистів: ціна за рівні 1, 2, 3.
+  # 0 - для цього рівня аметисти не допомагають. Фокус, що не тягне рівень, аметисти не рятують.
+  amethyst-slot-cost: [35, 70, 120]
+  # Предмети отримують item_model з ресурс-паку (questmagic:...). false - звичайний вигляд базових предметів.
+  use-item-models: true
+
+  # Чи б'ють заклинання інших гравців (лікування працює завжди).
+  pvp: false
+
+  # Довгий відпочинок: комірки відновлюються, коли гравець прокидається вранці після сну (ніч пропущено).
+  # false - достатньо просто поспати в ліжку (глибокий сон), навіть якщо ніч не минула.
+  rest-requires-morning: true
+
+  # Дроп трофеїв іллагерів (вбивця - гравець). mob: тип сутності, chance: 0..1,
+  # captain: лише капітан зі зловісним прапором, biome: підрядок id біому, thunder: лише під час грози (необов'язково).
+  # Стихійні компоненти - звичайні ванільні предмети (блейз-порох, синій лід, мідь...), їх не треба дропати.
+  drops:
+    - {mob: PILLAGER, chance: 0.10, component: banner_shred}
+    - {mob: PILLAGER, chance: 1.0, component: banner_shred, captain: true}
+    - {mob: VINDICATOR, chance: 0.08, component: vindicator_blood}
+    - {mob: WITCH, chance: 0.10, component: witch_brew}
+    - {mob: VEX, chance: 0.12, component: vex_wing}
+    - {mob: EVOKER, chance: 0.60, component: evoker_fang}
+    - {mob: RAVAGER, chance: 0.30, component: ravager_horn}

@@ -173,7 +173,9 @@ TabExecutor {
     Boards boards;
     private boolean npcsDirty;
     Places places;
+    BreweryZones brewery;
     Party party;
+    Menhir menhir;
     private boolean partySync;
     private NamespacedKey wandKey;
     private NamespacedKey npcKey;
@@ -236,7 +238,12 @@ TabExecutor {
         this.reputation.start();
         this.places = new Places(this);
         this.places.start();
+        this.brewery = new BreweryZones(this, this.places);
+        this.brewery.start();
         this.party = new Party(this);
+        new RecipeBook(this).start();
+        this.menhir = new Menhir(this);
+        this.menhir.start();
         PluginCommand pcmd = this.getCommand("party");
         if (pcmd != null) {
             pcmd.setExecutor((CommandExecutor)this);
@@ -306,6 +313,9 @@ TabExecutor {
             }
             if (this.places != null) {
                 this.places.stop();
+            }
+            if (this.menhir != null) {
+                this.menhir.stop();
             }
         }
         if (this.customItems != null) {
@@ -1346,6 +1356,44 @@ TabExecutor {
         }
     }
 
+    /**
+     * Спільний лічильник вбивств у групі: учасники з тим самим квестом на тому самому етапі мають один лічильник
+     * (найбільший серед них), тож у рейді нікому не треба добивати «своїх» мобів окремо.
+     */
+    private void shareKills(Player p, Quest q, QState st) {
+        if (this.party == null || !this.party.inParty(p) || !this.getConfig().getBoolean("party.shared-kills", true)) {
+            return;
+        }
+        List<QState> same = new ArrayList<>();
+        int max = st.count;
+        for (Player m : this.party.others(p)) {
+            QState ms = this.stateOf(m, q.id);
+            if (ms != null && "ACTIVE".equals(ms.status) && ms.stage == st.stage) {
+                same.add(ms);
+                max = Math.max(max, ms.count);
+            }
+        }
+        if (same.isEmpty()) {
+            return;
+        }
+        st.count = max;
+        Stage sg = q.stages.get(st.stage);
+        for (Player m : this.party.others(p)) {
+            QState ms = this.stateOf(m, q.id);
+            if (ms != null && same.contains(ms)) {
+                ms.count = max;
+                if (max < sg.amount) {
+                    m.sendActionBar(this.text("&d[група] &6" + q.name + ": &f" + max + "/" + sg.amount));
+                } else if (!q.party) {
+                    // партійний квест просуне всю групу сам (advance), а звичайний - просуваємо тут
+                    m.sendMessage(this.text("&d" + p.getName() + " &7добив останнього - етап зараховано й тобі."));
+                    this.advance0(m, q, ms);
+                }
+            }
+        }
+        this.progressDirty = true;
+    }
+
     private void advance(Player p, Quest q, QState st) {
         int from = st.stage;
         this.advance0(p, q, st);
@@ -1519,6 +1567,7 @@ TabExecutor {
             Stage sg = q.stages.get(st.stage);
             if (!sg.type.equals("kill") || sg.entity != e.getEntityType()) continue;
             ++st.count;
+            this.shareKills(p, q, st);
             if (st.count >= sg.amount) {
                 this.advance(p, q, st);
                 continue;
@@ -2209,6 +2258,9 @@ TabExecutor {
             case "npcsay": {
                 return this.npcSay(s, a);
             }
+            case "menhir": {
+                return this.menhir.admin(s, a);
+            }
             case "give": {
                 final Player target = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : (s instanceof Player pl ? pl : null);
                 if (target == null) {
@@ -2795,6 +2847,7 @@ TabExecutor {
         })));
         buttons.add(this.btn("&bЛінійки квестів", v -> this.sync(() -> this.openLineAdmin(p))));
         buttons.add(this.btn("&5Вороги й найманці", v -> this.sync(() -> this.creatures.openList(p))));
+        buttons.add(this.btn("&cГрупи гравців і адмін-група", v -> this.sync(() -> this.party.openAdmin(p))));
         buttons.add(this.btn("&5Квестові об'єкти й трупи", v -> this.sync(() -> this.objects.openList(p))));
         buttons.add(this.btn("&6Досягнення", v -> this.sync(() -> this.achievements.openList(p))));
         buttons.add(this.btn("&7Скопіювати id квесту...", v -> this.sync(() -> this.openQuestIds(p, () -> this.openQuestList(p)))));
@@ -3212,6 +3265,11 @@ TabExecutor {
         buttons.add(this.copyBtn("&7Скопіювати id: &f" + q.id, q.id));
         buttons.add(this.copyBtn("&7Скопіювати дію «взяти»: &fquest:" + q.id, "quest:" + q.id));
         buttons.add(this.copyBtn("&7Скопіювати дію «здати»: &fturnin:" + q.id, "turnin:" + q.id));
+        buttons.add(this.btn("&cСкинути цей квест у всіх гравців", v -> this.sync(() -> {
+            this.applyQuestAdvanced(p, q, v);
+            this.saveQuests();
+            this.confirmReset(p, "квест «" + q.name + "»", List.of(q.id), null, () -> this.openQuestAdvanced(p, q));
+        })));
         p.showDialog((DialogLike) this.dialog("&5Додатково: " + q.name,
             List.of(this.para("Рідкісні налаштування. У діалозі NPC: дія &equest:" + q.id + "&r - взяти, &eturnin:" + q.id + "&r - здати.")),
             inputs,
@@ -4778,6 +4836,12 @@ TabExecutor {
             this.saveQuests();
             this.openLineQuests(p, ln);
         })));
+        buttons.add(this.btn("&cСкинути всю лінійку в усіх гравців", v -> this.sync(() -> {
+            this.applyLine(p, ln, v);
+            this.saveQuests();
+            this.confirmReset(p, "лінійку «" + ln.name + "» (" + ln.quests.size() + " кв.)", new ArrayList<>(ln.quests), ln.id,
+                () -> this.openLineEditor(p, ln));
+        })));
         buttons.add(this.btn("&cВидалити лінійку", v -> this.sync(() -> {
             ConfirmationType type = DialogType.confirmation(
                 (ActionButton) this.btn("&cТак, видалити", v2 -> this.sync(() -> {
@@ -4794,6 +4858,47 @@ TabExecutor {
         p.showDialog((DialogLike) this.dialog("&bЛінійка: " + ln.id, List.of(this.para("Порядок квестів у лінійці такий, в якому ти їх додаєш. Щоб змінити порядок, прибери й додай квест знову. Обмеження \"хто за ким\" задаються у вимогах самого квесту.")),
             inputs,
             (DialogType) DialogType.multiAction(buttons, (ActionButton) this.btn("&7Назад", v -> this.sync(() -> this.openLineAdmin(p))), (int) 1)));
+    }
+
+    /** Підтвердження і скидання квестів (і, якщо line != null, позначки про пройдену лінійку) в усіх гравців. */
+    private void confirmReset(Player p, String what, List<String> ids, String line, Runnable back) {
+        ConfirmationType type = DialogType.confirmation(
+            (ActionButton) this.btn("&cТак, скинути", v -> this.sync(() -> {
+                int n = this.resetForAll(ids, line);
+                p.sendMessage(this.text("&aСкинуто " + what + ": записів &f" + n + "&a. Гравці можуть пройти заново."));
+                back.run();
+            })),
+            (ActionButton) this.btn("&7Ні", v -> this.sync(back)));
+        p.showDialog((DialogLike) this.dialog("&cСкинути " + what + "?",
+            List.of(this.para("Прогрес (активний і виконаний) зникне в УСІХ гравців, онлайн і офлайн. Нагороди не забираються.")),
+            List.of(), (DialogType) type));
+    }
+
+    int resetForAll(java.util.Collection<String> ids, String line) {
+        int n = 0;
+        for (Map.Entry<UUID, Map<String, QState>> en : this.progress.entrySet()) {
+            for (String id : ids) {
+                if (en.getValue().remove(id) != null) {
+                    n++;
+                }
+                if (id.equals(this.tracked.get(en.getKey()))) {
+                    this.tracked.remove(en.getKey());
+                }
+            }
+        }
+        if (line != null) {
+            for (java.util.Set<String> done : this.linesDone.values()) {
+                if (done.remove(line)) {
+                    n++;
+                }
+            }
+        }
+        this.progressDirty = true;
+        this.saveProgress();
+        for (Player o : Bukkit.getOnlinePlayers()) {
+            this.updateTracker(o);
+        }
+        return n;
     }
 
     private void openLineQuests(Player p, Line ln) {
@@ -6059,6 +6164,9 @@ TabExecutor {
             }
             st.count += n;
             this.progressDirty = true;
+            if (type.startsWith("kill")) {
+                this.shareKills(p, q, st);
+            }
             if (st.count >= Math.max(1, sg.amount)) {
                 this.advance(p, q, st);
             } else {
@@ -7341,11 +7449,14 @@ TabExecutor {
         if (a.length >= 2 && a[0].equalsIgnoreCase("party")) {
             return this.party.adminTab(a);
         }
+        if (a.length >= 2 && a[0].equalsIgnoreCase("menhir")) {
+            return this.menhir.tab(a);
+        }
         if (a.length == 2 && a[0].equalsIgnoreCase("npcsay")) {
             return this.npcs.keySet().stream().map(String::valueOf).filter(x -> x.startsWith(a[1])).toList();
         }
         if (a.length == 1) {
-            return List.of("party", "npcsay", "give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+            return List.of("party", "npcsay", "menhir", "give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("item")) {
             List<String> ids = new ArrayList<>(this.customItems.ids());

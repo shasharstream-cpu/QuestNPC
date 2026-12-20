@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Адмін-меню /glyphs menu: усі предмети аддона на трьох вкладках. ЛКМ - взяти один, Шифт+ЛКМ - 16
+ * Адмін-меню /glyphs menu: усі предмети аддона на чотирьох вкладках (зброя, броня, аметисти, магія). ЛКМ - взяти один, Шифт+ЛКМ - 16
  * (для гліфів), кнопка «Тестовий набір» видає готове спорядження, щоб одразу спробувати систему.
  */
 final class AdminMenu implements Listener {
@@ -28,6 +28,7 @@ final class AdminMenu implements Listener {
     private static final int TAB_WEAPON = 45;
     private static final int TAB_ARMOR = 46;
     private static final int TAB_ITEMS = 47;
+    private static final int TAB_MAGIC = 48;
     private static final int KIT = 49;
     private static final int CLOSE = 53;
 
@@ -78,6 +79,8 @@ final class AdminMenu implements Listener {
             }
             m.inv.setItem(36, pl.stations.gui(Material.BOOK, "&7Рядки: рівні I, II, III",
                     "&7ЛКМ - взяти гліф, Шифт+ЛКМ - 16 штук."));
+        } else if (m.tab == 3) {
+            fillMagic(m);
         } else {
             int s = 0;
             put(m, s++, pl.energy.make(false, pl.energy.capacity()));
@@ -103,10 +106,62 @@ final class AdminMenu implements Listener {
         m.inv.setItem(TAB_WEAPON, tab(Material.IRON_SWORD, "&cГліфи зброї", m.tab == 0));
         m.inv.setItem(TAB_ARMOR, tab(Material.IRON_CHESTPLATE, "&bГліфи броні", m.tab == 1));
         m.inv.setItem(TAB_ITEMS, tab(Material.AMETHYST_SHARD, "&dАметисти й станції", m.tab == 2));
-        m.inv.setItem(KIT, pl.stations.gui(Material.CHEST, "&6&lТестовий набір",
-                "&7Незеритовий меч (2 гнізда), незеритова броня,", "&7повна шкатулка, Стіл гліфів і по гліфу",
-                "&7кожного Потоку рівня II."));
+        m.inv.setItem(TAB_MAGIC, tab(Material.BLAZE_ROD, "&#b07affГліфи Сили (магія)", m.tab == 3));
+        if (m.tab == 3) {
+            m.inv.setItem(KIT, pl.stations.gui(Material.CHEST, "&6&lТестовий набір магії",
+                    "&7Стіл Заклинача, фокус Майстра, 3 пергаменти,", "&7сумочка з компонентами і всі 24 сигіли."));
+        } else {
+            m.inv.setItem(KIT, pl.stations.gui(Material.CHEST, "&6&lТестовий набір",
+                    "&7Незеритовий меч (2 гнізда), незеритова броня,", "&7повна шкатулка, Стіл гліфів і по гліфу",
+                    "&7кожного Потоку рівня II."));
+        }
         m.inv.setItem(CLOSE, pl.stations.gui(Material.BARRIER, "&cЗакрити"));
+    }
+
+    /** Вкладка магії: ряди - Стихії, Форми, Сили; праворуч пергамент, сумочка, стіл; далі фокуси й компоненти. */
+    private void fillMagic(Menu m) {
+        MagicItems items = pl.magic.items;
+        int[] row = new int[3];
+        for (Sigil g : Sigil.values()) {
+            int r = g.role.ordinal();
+            put(m, r * 9 + row[r]++, items.sigil(g));
+        }
+        put(m, 8, items.parchment());
+        put(m, 17, pl.magic.fullPouch(8));
+        put(m, 26, pl.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
+        int s = 27;
+        for (Focus f : Focus.values()) {
+            put(m, s++, items.focus(f));
+        }
+        s = 37;
+        List<String> elem = new ArrayList<>();
+        elem.add("&7Звичайні ванільні предмети: з Сумочки або з інвентаря.");
+        for (Sigil g : Sigil.values()) {
+            if (g.role == Sigil.Role.ELEMENT) {
+                elem.add(g.tag() + g.title + " &8- " + g.comp.color + g.comp.title);
+            }
+        }
+        elem.add("&8Усі заклинання 2+ рівня: " + Comp.AMETHYST.color + Comp.AMETHYST.title);
+        elem.add("&8Сильний призов (Уруз): " + Comp.VEX_WING.color + Comp.VEX_WING.title);
+        for (Comp c : Comp.values()) {
+            if (c.trophy()) {
+                put(m, s++, items.comp(c, 8));
+            }
+        }
+        m.inv.setItem(44, pl.stations.gui(Material.BLAZE_POWDER, "&6Стихійні компоненти", elem.toArray(new String[0])));
+        List<String> book = new ArrayList<>();
+        book.add("&7Секретні поєднання сигілів:");
+        for (Spell sp : Spell.values()) {
+            book.add("&" + sp.hex + sp.title + " &8= &7" + sp.recipeText());
+        }
+        book.add("");
+        book.add("&7Отала + Стихія = призов духа (з Урузом - сильного).");
+        book.add("");
+        book.add("&8Ряд 1: Стихії, ряд 2: Форми, ряд 3: Сили.");
+        book.add("&8Праворуч: пергамент, сумочка, Стіл Заклинача.");
+        book.add("&8Ряд 4: фокуси, ряд 5: компоненти.");
+        book.add("&8ЛКМ - взяти, Шифт+ЛКМ - 16 штук.");
+        m.inv.setItem(36, pl.stations.gui(Material.ENCHANTED_BOOK, "&dІменні заклинання", book.toArray(new String[0])));
     }
 
     private ItemStack tab(Material mat, String name, boolean active) {
@@ -165,8 +220,19 @@ final class AdminMenu implements Listener {
                 p.playSound(p.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.8f, 1f);
                 return;
             }
+            case TAB_MAGIC -> {
+                m.tab = 3;
+                fill(m);
+                p.playSound(p.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.8f, 1f);
+                return;
+            }
             case KIT -> {
-                kit(p);
+                if (m.tab == 3) {
+                    pl.magic.kit().forEach(it -> give(p, it));
+                    p.sendMessage(pl.text("&aНабір магії видано. Постав Стіл Заклинача і впиши сигіли в пергамент."));
+                } else {
+                    kit(p);
+                }
                 p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.6f, 1.4f);
                 return;
             }

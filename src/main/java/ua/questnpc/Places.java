@@ -70,6 +70,8 @@ final class Places implements Listener {
         String leave = "";
         String potion = "";
         boolean pvpOff;
+        /** 0.25: вимкнені в зоні ефекти BreweryX (коди з BreweryZones.FLAGS і effect:NAUSEA тощо). */
+        List<String> brew = new ArrayList<>();
     }
 
     static final class Point {
@@ -191,6 +193,7 @@ final class Places implements Listener {
                 z.leave = s.getString("leave", "");
                 z.potion = s.getString("potion", "");
                 z.pvpOff = s.getBoolean("pvp-off", false);
+                z.brew = new ArrayList<>(s.getStringList("brewery-off"));
                 zones.put(id, z);
             }
         }
@@ -243,6 +246,7 @@ final class Places implements Listener {
             y.set(b + "leave", z.leave);
             y.set(b + "potion", z.potion);
             y.set(b + "pvp-off", z.pvpOff);
+            y.set(b + "brewery-off", z.brew.isEmpty() ? null : z.brew);
         }
         for (Point pt : points.values()) {
             String b = "points." + pt.id + ".";
@@ -446,6 +450,17 @@ final class Places implements Listener {
 
     private boolean in(Zone z, Location l) {
         return l.getWorld() == z.loc.getWorld() && l.distanceSquared(z.loc) <= z.radius * z.radius;
+    }
+
+    /** Усі ефекти BreweryX, вимкнені в зонах, що покривають це місце. */
+    Set<String> breweryBlocked(Location l) {
+        Set<String> out = new HashSet<>();
+        for (Zone z : zones.values()) {
+            if (!z.brew.isEmpty() && in(z, l)) {
+                out.addAll(z.brew);
+            }
+        }
+        return out;
     }
 
     private void tickZones() {
@@ -762,6 +777,10 @@ final class Places implements Listener {
             save();
             openZoneEditor(p, z);
         })));
+        b.add(pl.btn("&6BreweryX: вимкнено " + z.brew.size() + (pl.brewery != null && pl.brewery.present() ? "" : " &8(плагін не знайдено)"), v -> pl.sync(() -> {
+            applyZone(p, z, v);
+            openBrewery(p, z);
+        })));
         b.add(pl.btn("&eПеренести центр сюди", v -> pl.sync(() -> {
             applyZone(p, z, v);
             z.loc = p.getLocation();
@@ -779,6 +798,46 @@ final class Places implements Listener {
             openZones(p);
         })));
         pl.showMenu(p, "&bЗона: " + z.name, "Центр: " + z.loc.getBlockX() + ", " + z.loc.getBlockY() + ", " + z.loc.getBlockZ(), in, b, () -> openZones(p));
+    }
+
+    private void openBrewery(Player p, Zone z) {
+        StringBuilder body = new StringBuilder("Що з BreweryX не діє в зоні «" + z.name + "». Натискай, щоб перемкнути.\n");
+        List<ActionButton> b = new ArrayList<>();
+        for (Map.Entry<String, String[]> f : BreweryZones.FLAGS.entrySet()) {
+            boolean off = z.brew.contains(f.getKey());
+            body.append("\n").append(off ? "&c■ " : "&8□ ").append("&f").append(f.getValue()[0]).append(" &7- ").append(f.getValue()[1]);
+            b.add(pl.btn((off ? "&c✔ " : "&7✘ ") + f.getValue()[0], v -> pl.sync(() -> {
+                if (!z.brew.remove(f.getKey())) {
+                    z.brew.add(f.getKey());
+                }
+                save();
+                openBrewery(p, z);
+            })));
+        }
+        StringBuilder only = new StringBuilder();
+        for (String x : z.brew) {
+            if (x.startsWith("effect:")) {
+                only.append(only.length() == 0 ? "" : ", ").append(x.substring(7));
+            }
+        }
+        body.append("\n\n&7Окремі ефекти (прибираються з будь-якого типу вище, решта лишається). Напр.: NAUSEA, BLINDNESS, SLOWNESS");
+        List<DialogInput> in = List.of(pl.line("eff", "Окремі ефекти через кому", only.toString(), 200));
+        b.add(0, pl.btn("&aЗберегти окремі ефекти", v -> pl.sync(() -> {
+            z.brew.removeIf(x -> x.startsWith("effect:"));
+            for (String e : QuestNPC.clean(v.apply("eff"), "").split("[,;\\s]+")) {
+                if (e.isBlank()) {
+                    continue;
+                }
+                if (potionType(e) == null) {
+                    p.sendMessage(pl.text("&cНевідомий ефект: " + e));
+                    continue;
+                }
+                z.brew.add("effect:" + e.trim().toUpperCase(Locale.ROOT));
+            }
+            save();
+            openBrewery(p, z);
+        })));
+        pl.showMenu(p, "&6BreweryX у зоні", body.toString(), in, b, () -> openZoneEditor(p, z));
     }
 
     private void applyZone(Player p, Zone z, java.util.function.Function<String, String> v) {
