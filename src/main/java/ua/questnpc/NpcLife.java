@@ -921,4 +921,26 @@ final class NpcLife implements org.bukkit.event.Listener {
             }
         }
     }
+
+    // ------------------------------------------------------------ API для аддонів
+
+    /** Налаштування «Живого NPC» з секції у форматі npclife.yml (look-at, work-item, route, schedule...). */
+    void apiSet(int id, ConfigurationSection s) {
+        Cfg c = new Cfg();
+        c.lookAt = s.getBoolean("look-at");
+        c.lookRange = s.getDouble("look-range", 6.0);
+        c.workItem = s.getString("work-item", "");
+        c.workEvery = s.getInt("work-every", 3);
+        c.greet = s.getBoolean("greet");
+        c.react = s.getBoolean("react");
+        c.route = new ArrayList<>(s.getStringList("route"));
+        c.routeWait = s.getInt("route-wait", 3);
+        c.routeSpeed = s.getDouble("route-speed", 0.1);
+        c.routeMode = s.getString("route-mode", "loop");
+        c.pauseNear = s.getBoolean("pause-near", true);
+        c.schedule = new ArrayList<>(s.getStringList("schedule"));
+        cfg.put(id, c);
+        rts.remove(id);
+        save();
+    }
 }

@@ -924,4 +924,29 @@ final class Places implements Listener {
         pt.cost = Math.max(0, intOf(v.apply("cost"), pt.cost));
         save();
     }
+
+    // ============================================================ API для аддонів
+
+    /** Нова зона (коло). Повертає її id. */
+    String apiCreateZone(String name, Location center, double radius, String title, String sub, String leave) {
+        Zone z = new Zone();
+        z.id = newId(name, zones);
+        z.name = name;
+        z.loc = center.clone();
+        z.radius = Math.max(1.0, radius);
+        z.title = title == null ? "" : title;
+        z.sub = sub == null ? "" : sub;
+        z.leave = leave == null ? "" : leave;
+        zones.put(z.id, z);
+        save();
+        return z.id;
+    }
+
+    boolean apiRemoveZone(String id) {
+        if (zones.remove(id) == null) {
+            return false;
+        }
+        save();
+        return true;
+    }
 }
