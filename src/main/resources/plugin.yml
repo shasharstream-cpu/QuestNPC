@@ -1,8 +1,8 @@
 name: QuestNPC
-version: 0.24.0
+version: 0.25.0
 main: ua.questnpc.QuestNPC
 api-version: "26.3"
-softdepend: [PlaceholderAPI, CMI, Shopkeepers, floodgate, QuestTP, AxGraves]
+softdepend: [PlaceholderAPI, CMI, Shopkeepers, floodgate, QuestTP, AxGraves, BreweryX]
 description: NPC with skins and native dialogs, edited in-game with the Mizkoprav wand.
 commands:
   mizkoprav:

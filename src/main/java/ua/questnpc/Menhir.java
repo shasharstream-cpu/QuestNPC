@@ -54,6 +54,8 @@ final class Menhir implements Listener {
         /** Менгір з моделлю: два бар'єри (loc і loc+1) і ItemDisplay з моделлю questnpc:menhir. */
         boolean model;
         UUID display;
+        /** 0.25: чекпоїнти менгіра. Прив'язаний гравець, проходячи поруч, відроджується вже біля останнього з них. */
+        List<Location> cps = new ArrayList<>();
     }
 
     /** Стан jigsaw, який Bedrock-гравцям малюється моделлю менгіра (мапінг Geyser з пака QuestGlyphs). */
@@ -70,6 +72,8 @@ final class Menhir implements Listener {
     private final Map<UUID, String> pending = new HashMap<>();
     private final Map<UUID, Long> hinted = new HashMap<>();
     private final Set<UUID> warned = new HashSet<>();
+    /** Останній чекпоїнт, якого торкнувся прив'язаний гравець (лише для його поточного менгіра). */
+    private final Map<UUID, Location> cpOf = new HashMap<>();
     private boolean dirty;
     private long tick;
 
@@ -151,6 +155,11 @@ final class Menhir implements Listener {
                     st.display = du == null ? null : UUID.fromString(du);
                 } catch (IllegalArgumentException ignored) {
                 }
+                for (Object o : s.getList("checkpoints", List.of())) {
+                    if (o instanceof Location cl && cl.getWorld() != null) {
+                        st.cps.add(cl);
+                    }
+                }
                 stones.put(id, st);
             }
         }
@@ -163,6 +172,10 @@ final class Menhir implements Listener {
                     long until = bs.getLong(k + ".until", 0L);
                     if (until > now && stones.containsKey(stone)) {
                         binds.put(UUID.fromString(k), new Bind(stone, until));
+                        Location cl = bs.getLocation(k + ".cp");
+                        if (cl != null && cl.getWorld() != null) {
+                            cpOf.put(UUID.fromString(k), cl);
+                        }
                     }
                 } catch (IllegalArgumentException ignored) {
                 }
@@ -182,12 +195,19 @@ final class Menhir implements Listener {
                 y.set(b + "model", true);
                 y.set(b + "display", st.display == null ? null : st.display.toString());
             }
+            if (!st.cps.isEmpty()) {
+                y.set(b + "checkpoints", st.cps);
+            }
         }
         long now = System.currentTimeMillis();
         for (Map.Entry<UUID, Bind> e : binds.entrySet()) {
             if (e.getValue().until() > now) {
                 y.set("binds." + e.getKey() + ".stone", e.getValue().stone());
                 y.set("binds." + e.getKey() + ".until", e.getValue().until());
+                Location cl = cpOf.get(e.getKey());
+                if (cl != null) {
+                    y.set("binds." + e.getKey() + ".cp", cl);
+                }
             }
         }
         try {
@@ -320,6 +340,9 @@ final class Menhir implements Listener {
         long base = cur != null && cur.stone().equals(st.id) ? cur.until() : now;
         long until = base + st.minutes * 60_000L;
         binds.put(p.getUniqueId(), new Bind(st.id, until));
+        if (cur == null || !cur.stone().equals(st.id)) {
+            cpOf.remove(p.getUniqueId());
+        }
         warned.remove(p.getUniqueId());
         dirty = true;
         Location c = st.loc.clone().add(0.5, st.model ? 1.9 : 1.2, 0.5);
@@ -357,7 +380,9 @@ final class Menhir implements Listener {
         if (st == null) {
             return;
         }
-        Location spot = spawnSpot(st);
+        Location cp = cpOf.get(p.getUniqueId());
+        boolean atCp = cp != null && st.cps.stream().anyMatch(x -> same(x, cp));
+        Location spot = atCp ? cpSpot(cp) : spawnSpot(st);
         e.setRespawnLocation(spot);
         Bind b = binds.get(p.getUniqueId());
         long rest = b == null ? 0 : b.until() - System.currentTimeMillis();
@@ -368,7 +393,7 @@ final class Menhir implements Listener {
             p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 60, 4, false, false, true));
             p.getWorld().spawnParticle(Particle.REVERSE_PORTAL, p.getLocation().add(0, 1, 0), 60, 0.4, 0.8, 0.4, 0.05);
             p.playSound(p.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_SET_SPAWN, 1f, 1f);
-            p.sendMessage(pl.text("&5Менгір повернув тебе." + (rest > 0 ? " &7Його сила триматиме ще &f" + left(rest) + "&7." : "")));
+            p.sendMessage(pl.text((atCp ? "&5Менгір повернув тебе до чекпоїнта." : "&5Менгір повернув тебе.") + (rest > 0 ? " &7Його сила триматиме ще &f" + left(rest) + "&7." : "")));
         });
     }
 
@@ -382,6 +407,7 @@ final class Menhir implements Listener {
                 if (rest <= 0 || !stones.containsKey(b.stone())) {
                     binds.remove(p.getUniqueId());
                     warned.remove(p.getUniqueId());
+                    cpOf.remove(p.getUniqueId());
                     dirty = true;
                     p.sendMessage(pl.text("&5Сила менгіра згасла. &7Тепер смерть знову забирає речі."));
                     p.playSound(p.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.8f, 1f);
@@ -390,6 +416,9 @@ final class Menhir implements Listener {
                 } else if (rest > 60_000L) {
                     warned.remove(p.getUniqueId());
                 }
+            }
+            if (b != null && !p.isDead()) {
+                touchCheckpoint(p, b);
             }
             Stone near = nearest(p.getLocation(), 4.5);
             if (near != null && (b == null || !b.stone().equals(near.id))) {
@@ -422,12 +451,77 @@ final class Menhir implements Listener {
                 w.spawnParticle(Particle.END_ROD, c.clone().add(0, 0.4, 0), 2, 0.2, 0.3, 0.2, 0.01);
             }
         }
+        // чекпоїнти: тихе фіолетове полумʼя; свій (активний) - яскравіший стовпчик, видно лише власнику
+        if (tick % 2 == 0) {
+            for (Stone st : stones.values()) {
+                for (Location cl : st.cps) {
+                    World w = cl.getWorld();
+                    if (w == null || !w.isChunkLoaded(cl.getBlockX() >> 4, cl.getBlockZ() >> 4)) {
+                        continue;
+                    }
+                    Location c = cl.clone().add(0.5, 0.2, 0.5);
+                    for (Player p : w.getPlayers()) {
+                        if (p.getLocation().distanceSquared(c) > 24 * 24) {
+                            continue;
+                        }
+                        Location mine = cpOf.get(p.getUniqueId());
+                        Bind b = binds.get(p.getUniqueId());
+                        if (mine != null && same(mine, cl)) {
+                            p.spawnParticle(Particle.END_ROD, c.clone().add(0, 0.6, 0), 3, 0.05, 0.6, 0.05, 0.0);
+                        } else if (b != null && b.stone().equals(st.id)) {
+                            p.spawnParticle(Particle.SOUL_FIRE_FLAME, c, 4, 0.15, 0.25, 0.15, 0.01);
+                        } else {
+                            p.spawnParticle(Particle.WITCH, c, 2, 0.2, 0.2, 0.2, 0.0);
+                        }
+                    }
+                }
+            }
+        }
         if (tick % 2 == 0) {
             sendFakes();
         }
         if (dirty && tick % 10 == 0) {
             save();
         }
+    }
+
+    // ============================================================ чекпоїнти
+
+    private void touchCheckpoint(Player p, Bind b) {
+        Stone st = stones.get(b.stone());
+        if (st == null || st.cps.isEmpty()) {
+            return;
+        }
+        Location pl0 = p.getLocation();
+        for (Location cl : st.cps) {
+            if (cl.getWorld() != pl0.getWorld() || cl.clone().add(0.5, 0, 0.5).distanceSquared(pl0) > 3.0 * 3.0) {
+                continue;
+            }
+            Location cur = cpOf.get(p.getUniqueId());
+            if (cur != null && same(cur, cl)) {
+                return;
+            }
+            cpOf.put(p.getUniqueId(), cl);
+            dirty = true;
+            Location c = cl.clone().add(0.5, 1.0, 0.5);
+            p.spawnParticle(Particle.TOTEM_OF_UNDYING, c, 25, 0.3, 0.6, 0.3, 0.15);
+            p.playSound(c, Sound.BLOCK_RESPAWN_ANCHOR_SET_SPAWN, 0.7f, 1.4f);
+            p.sendActionBar(pl.text("&5✦ Чекпоїнт менгіра &f" + st.id + "&5: тепер відродишся тут"));
+            return;
+        }
+    }
+
+    private static Location cpSpot(Location cl) {
+        Block b = cl.getBlock();
+        for (int dy = 0; dy <= 3; dy++) {
+            Block feet = b.getRelative(0, dy, 0);
+            if (feet.isPassable() && !feet.isLiquid() && feet.getRelative(0, 1, 0).isPassable()) {
+                Location l = feet.getLocation().add(0.5, 0, 0.5);
+                l.setYaw(cl.getYaw());
+                return l;
+            }
+        }
+        return cl.clone().add(0.5, 1, 0.5);
     }
 
     // ============================================================ модель і Bedrock
@@ -539,7 +633,9 @@ final class Menhir implements Listener {
     private static final String USAGE = "&d/mizkoprav menhir place [хвилини] [предмет] [кількість] &7- поставити менгір з моделлю на блок, на який дивишся"
         + "\n&d/mizkoprav menhir set [хвилини] [предмет] [кількість] &7- блок, на який дивишся, стає менгіром"
         + "\n&d/mizkoprav menhir remove &7- прибрати менгір, на який дивишся"
-        + "\n&d/mizkoprav menhir list &7| &dtp <id> &7| &dclear <нік> &7- зняти прив'язку гравця";
+        + "\n&d/mizkoprav menhir list &7| &dtp <id> &7| &dclear <нік> &7- зняти прив'язку гравця"
+        + "\n&d/mizkoprav menhir cp [id менгіра] &7- чекпоїнт там, де стоїш (без id - для найближчого менгіра)"
+        + "\n&d/mizkoprav menhir cpremove &7- прибрати найближчий чекпоїнт (до 5 блоків) &7| &dcplist [id]";
 
     boolean admin(CommandSender s, String[] a) {
         String sub = a.length < 2 ? "" : a[1].toLowerCase(Locale.ROOT);
@@ -691,6 +787,63 @@ final class Menhir implements Listener {
                 }
                 p.teleport(spawnSpot(st));
             }
+            case "cp", "checkpoint" -> {
+                if (!(s instanceof Player p)) {
+                    s.sendMessage("Лише з гри.");
+                    return true;
+                }
+                Stone st = a.length > 2 ? stones.get(a[2]) : nearest(p.getLocation(), 100000);
+                if (st == null) {
+                    s.sendMessage(pl.text("&cМенгір не знайдено. Вкажи id з /mizkoprav menhir list"));
+                    return true;
+                }
+                Location l = p.getLocation().getBlock().getLocation();
+                l.setYaw(p.getLocation().getYaw());
+                st.cps.add(l);
+                save();
+                p.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, l.clone().add(0.5, 1, 0.5), 20, 0.3, 0.5, 0.3, 0.15);
+                s.sendMessage(pl.text("&aЧекпоїнт #" + st.cps.size() + " додано до менгіра &f" + st.id
+                    + "&7. Прив'язані до нього гравці, пройшовши тут, відроджуватимуться тут."));
+            }
+            case "cpremove", "cpdel" -> {
+                if (!(s instanceof Player p)) {
+                    s.sendMessage("Лише з гри.");
+                    return true;
+                }
+                Stone found = null;
+                Location best = null;
+                double bd = 25;
+                for (Stone st : stones.values()) {
+                    for (Location cl : st.cps) {
+                        if (cl.getWorld() == p.getWorld() && cl.clone().add(0.5, 0, 0.5).distanceSquared(p.getLocation()) < bd) {
+                            bd = cl.clone().add(0.5, 0, 0.5).distanceSquared(p.getLocation());
+                            best = cl;
+                            found = st;
+                        }
+                    }
+                }
+                if (found == null) {
+                    s.sendMessage(pl.text("&cПоруч (до 5 блоків) чекпоїнтів немає."));
+                    return true;
+                }
+                found.cps.remove(best);
+                Location gone = best;
+                cpOf.values().removeIf(x -> same(x, gone));
+                save();
+                s.sendMessage(pl.text("&aЧекпоїнт менгіра &f" + found.id + "&a прибрано."));
+            }
+            case "cplist" -> {
+                for (Stone st : stones.values()) {
+                    if (a.length > 2 && !st.id.equals(a[2])) {
+                        continue;
+                    }
+                    s.sendMessage(pl.text("&d" + st.id + "&7: чекпоїнтів " + st.cps.size()));
+                    for (int i = 0; i < st.cps.size(); i++) {
+                        Location cl = st.cps.get(i);
+                        s.sendMessage(pl.text("&7  #" + (i + 1) + " " + cl.getWorld().getName() + " " + cl.getBlockX() + " " + cl.getBlockY() + " " + cl.getBlockZ()));
+                    }
+                }
+            }
             case "clear" -> {
                 Player t = a.length > 2 ? Bukkit.getPlayerExact(a[2]) : null;
                 if (t == null) {
@@ -698,6 +851,7 @@ final class Menhir implements Listener {
                     return true;
                 }
                 binds.remove(t.getUniqueId());
+                cpOf.remove(t.getUniqueId());
                 dirty = true;
                 s.sendMessage(pl.text("&aПрив'язку &f" + t.getName() + "&a знято."));
             }
@@ -712,10 +866,10 @@ final class Menhir implements Listener {
 
     List<String> tab(String[] a) {
         if (a.length == 2) {
-            return filter(List.of("place", "set", "remove", "list", "tp", "clear"), a[1]);
+            return filter(List.of("place", "set", "remove", "list", "tp", "clear", "cp", "cpremove", "cplist"), a[1]);
         }
         String sub = a[1].toLowerCase(Locale.ROOT);
-        if (a.length == 3 && (sub.equals("tp") || sub.equals("remove"))) {
+        if (a.length == 3 && (sub.equals("tp") || sub.equals("remove") || sub.equals("cp") || sub.equals("cplist"))) {
             return filter(new ArrayList<>(stones.keySet()), a[2]);
         }
         if (a.length == 3 && (sub.equals("set") || sub.equals("place"))) {

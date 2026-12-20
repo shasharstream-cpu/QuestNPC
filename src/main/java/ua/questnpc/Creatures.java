@@ -761,6 +761,9 @@ final class Creatures implements Listener {
                 continue;
             }
             runPhases(mob, d);
+            if ((d.boss || bars.containsKey(id)) && pl.getConfig().getBoolean("creatures.boss-ai.enabled", true)) {
+                bossBrain(mob, d);
+            }
             String abil = abilOverride.getOrDefault(id, d.abilities);
             if (abil.isEmpty()) {
                 continue;
@@ -841,6 +844,173 @@ final class Creatures implements Listener {
         abilityReady.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
         phaseDone.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
         abilOverride.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+        stuck.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+    }
+
+    // ======================= 0.25: розумніший бос (не застрягає, не «тупить») =======================
+
+    private static final class StuckState {
+        Location last;
+        int still;
+        int noPath;
+    }
+
+    private final Map<UUID, StuckState> stuck = new HashMap<>();
+
+    private static boolean fair(Player p) {
+        return p.isOnline() && !p.isDead() && (p.getGameMode() == org.bukkit.GameMode.SURVIVAL || p.getGameMode() == org.bukkit.GameMode.ADVENTURE)
+                && !p.isInvisible();
+    }
+
+    /** Раз на секунду: шукає ціль, обходить перешкоди, а якщо бос довго стоїть або не може дійти - переносить його до гравця. */
+    private void bossBrain(org.bukkit.entity.Mob mob, Def d) {
+        StuckState st = stuck.computeIfAbsent(mob.getUniqueId(), k -> new StuckState());
+        Location ml = mob.getLocation();
+        // 1. Застряг у блоці або в лаві - одразу виходимо.
+        Block feet = ml.getBlock();
+        Block head = mob.getEyeLocation().getBlock();
+        if (feet.getType().isOccluding() || head.getType().isOccluding() || mob.isInLava()) {
+            Location out = spotAround(ml, 4);
+            if (out != null) {
+                mob.teleport(out);
+                ml.getWorld().spawnParticle(Particle.LARGE_SMOKE, out.clone().add(0, 1, 0), 15, 0.4, 0.6, 0.4, 0.01);
+                st.still = 0;
+                st.last = out;
+                return;
+            }
+        }
+        // 2. Ціль: якщо немає або вона нечесна (креатив, спектатор, мертва, далеко) - найближчий гравець, якого бачить.
+        LivingEntity tg = mob.getTarget();
+        boolean badTarget = !(tg instanceof Player tp) || !fair(tp) || tp.getWorld() != mob.getWorld()
+                || tp.getLocation().distanceSquared(ml) > 40.0 * 40.0;
+        if (badTarget && !"neutral".equals(d.behavior) && !"coward".equals(d.behavior)) {
+            double range = pl.getConfig().getDouble("creatures.boss-ai.aggro-range", 16.0);
+            Player best = null;
+            double bd = range * range;
+            for (Player p : mob.getWorld().getPlayers()) {
+                double dd = p.getLocation().distanceSquared(ml);
+                if (dd < bd && fair(p) && mob.hasLineOfSight(p)) {
+                    bd = dd;
+                    best = p;
+                }
+            }
+            if (best != null) {
+                mob.setTarget(best);
+                tg = best;
+            } else if (tg instanceof Player) {
+                mob.setTarget(null);
+                tg = null;
+            }
+        }
+        if (!(tg instanceof Player target) || target.getWorld() != mob.getWorld()) {
+            st.still = 0;
+            st.noPath = 0;
+            st.last = ml;
+            return;
+        }
+        Location tl = target.getLocation();
+        double dist = tl.distance(ml);
+        boolean moved = st.last == null || st.last.getWorld() != ml.getWorld() || st.last.distanceSquared(ml) > 0.5 * 0.5;
+        st.last = ml;
+        if (dist <= 2.8) {
+            st.still = 0;
+            st.noPath = 0;
+            return;
+        }
+        st.still = moved ? 0 : st.still + 1;
+        // 3. Чи взагалі можна дійти? Рахуємо шлях не щосекунди, а коли бос стоїть або раз на 3 с.
+        if (st.still >= 2 || ThreadLocalRandom.current().nextInt(3) == 0) {
+            com.destroystokyo.paper.entity.Pathfinder.PathResult path = mob.getPathfinder().findPath(target);
+            Location fin = path == null ? null : path.getFinalPoint();
+            boolean reach = fin != null && fin.distanceSquared(tl) <= 3.0 * 3.0;
+            st.noPath = reach ? 0 : st.noPath + 1;
+            if (reach && st.still >= 2) {
+                mob.getPathfinder().moveTo(path, 1.15);
+            }
+        }
+        // 4. Маленька перешкода попереду - підстрибнути.
+        if (st.still >= 2 && mob.isOnGround()) {
+            org.bukkit.util.Vector dir = tl.toVector().subtract(ml.toVector()).setY(0);
+            if (dir.lengthSquared() > 0.01) {
+                dir.normalize();
+                Block ahead = ml.clone().add(dir.clone().multiply(1.0)).getBlock();
+                if (ahead.getType().isSolid() && ahead.getRelative(0, 1, 0).isPassable() && ahead.getRelative(0, 2, 0).isPassable()) {
+                    mob.setVelocity(dir.multiply(0.3).setY(0.5));
+                }
+            }
+        }
+        // 5. Довго стоїть або шляху немає (гравець на стовпі, за стіною, через ущелину) - переносимо поруч із ціллю.
+        int maxStill = Math.max(3, pl.getConfig().getInt("creatures.boss-ai.stuck-seconds", 6));
+        if ((st.still >= maxStill || st.noPath >= maxStill) && dist <= pl.getConfig().getDouble("creatures.boss-ai.follow-range", 40.0)) {
+            Location to = spotAround(tl, 3);
+            if (to != null) {
+                ml.getWorld().spawnParticle(Particle.LARGE_SMOKE, ml.clone().add(0, 1, 0), 20, 0.4, 0.8, 0.4, 0.02);
+                mob.teleport(to);
+                to.getWorld().spawnParticle(Particle.LARGE_SMOKE, to.clone().add(0, 1, 0), 20, 0.4, 0.8, 0.4, 0.02);
+                to.getWorld().playSound(to, Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 0.6f);
+                mob.setTarget(target);
+            }
+            st.still = 0;
+            st.noPath = 0;
+            st.last = mob.getLocation();
+        }
+    }
+
+    // ======================= 0.25: меню вибору здібностей =======================
+
+    static final String[][] ABILITY_INFO = {
+        {"push", "Відштовхування", "відкидає ціль назад, якщо вона ближче 6 блоків"},
+        {"pull", "Притягування", "підтягує ціль до боса (проти лучників)"},
+        {"smash", "Удар об землю", "вибух: шкода й підкидання всім гравцям у 4 блоках"},
+        {"teleport", "Телепорт", "бос зʼявляється в цілі за спиною"},
+        {"snare", "Пастка", "сильне сповільнення цілі на 4 секунди"},
+        {"leap", "Стрибок", "бос стрибає до цілі"},
+        {"heal", "Зцілення", "бос відновлює 10% здоровʼя"},
+        {"shield", "Щит", "3 секунди невразливості"},
+        {"bolt", "Блискавка", "удар блискавкою по цілі зі шкодою боса"},
+    };
+
+    static String abilityLabel(String code) {
+        for (String[] a : ABILITY_INFO) {
+            if (a[0].equals(code)) {
+                return a[1];
+            }
+        }
+        return code;
+    }
+
+    void openAbilities(Player p, Def d) {
+        List<String> on = new ArrayList<>(List.of(d.abilities.isEmpty() ? new String[0] : d.abilities.split(",")));
+        StringBuilder body = new StringBuilder("Натискай, щоб увімкнути або вимкнути. Раз на &f" + d.abilityCd
+                + " с&r бос випадково бере одну з увімкнених, якщо ціль ближче 14 блоків.\n");
+        List<ActionButton> b = new ArrayList<>();
+        for (String[] a : ABILITY_INFO) {
+            boolean has = on.contains(a[0]);
+            body.append("\n").append(has ? "&a■ " : "&8□ ").append("&f").append(a[1]).append(" &7(").append(a[0]).append(") - ").append(a[2]);
+            b.add(pl.btn((has ? "&a✔ " : "&7✘ ") + a[1] + " &8" + a[0], v -> pl.sync(() -> {
+                List<String> cur = new ArrayList<>(List.of(d.abilities.isEmpty() ? new String[0] : d.abilities.split(",")));
+                if (!cur.remove(a[0])) {
+                    cur.add(a[0]);
+                }
+                d.abilities = abilitiesClean(String.join(",", cur));
+                save();
+                openAbilities(p, d);
+            })));
+        }
+        int[] cds = {4, 6, 8, 12, 20};
+        for (int c : cds) {
+            b.add(pl.btn((d.abilityCd == c ? "&e▶ " : "&7") + "Перезарядка " + c + " с", v -> pl.sync(() -> {
+                d.abilityCd = c;
+                save();
+                openAbilities(p, d);
+            })));
+        }
+        b.add(pl.btn("&cВимкнути всі", v -> pl.sync(() -> {
+            d.abilities = "";
+            save();
+            openAbilities(p, d);
+        })));
+        pl.showMenu(p, "&5Здібності: " + stripName(d), body.toString(), List.of(), b, () -> openEditor(p, d));
     }
 
     private void tickSpawners() {
@@ -2169,7 +2339,12 @@ final class Creatures implements Listener {
         d.name = QuestNPC.clean(v.apply("cname"), d.name);
         d.type = t;
         d.behavior = beh;
-        d.health = Math.max(1.0, Math.min(1024.0, dbl(v.apply("hp"), d.health)));
+        d.health = Math.max(1.0, Math.min(1_000_000.0, dbl(v.apply("hp"), d.health)));
+        double cap = Bukkit.spigot().getConfig().getDouble("settings.attribute.maxHealth.max", 1024.0);
+        if (d.health > cap) {
+            p.sendMessage(pl.text("&eУвага: сервер обмежує здоровʼя до &f" + fmt(cap) + "&e (spigot.yml → settings.attribute.maxHealth.max)."
+                    + " Підніми там ліміт, інакше бос матиме лише " + fmt(cap) + "."));
+        }
         d.damage = dbl(v.apply("dmg"), -1.0);
         d.speed = dbl(v.apply("spd"), -1.0);
         d.armor = dbl(v.apply("arm"), -1.0);
@@ -2218,7 +2393,7 @@ final class Creatures implements Listener {
         in.add(pl.line("cname", "Назва (кольори &, hex, градієнт)", d.name, 80));
         in.add(pl.line("ctype", "Тип істоти (ZOMBIE, SKELETON, SPIDER, VINDICATOR...)", d.type, 40));
         in.add(pl.line("cskin", "Скін: нік гравця (голова на моба; порожньо = без голови)", d.skin, 16));
-        in.add(pl.line("hp", "Здоров'я", fmt(d.health), 8));
+        in.add(pl.line("hp", "Здоров'я (до 1 000 000)", fmt(d.health), 9));
         in.add(pl.line("dmg", "Шкода (порожньо = стандартна)", d.damage < 0 ? "" : fmt(d.damage), 8));
         in.add(pl.line("spd", "Швидкість (порожньо = стандартна, звичайна ~0.23)", d.speed < 0 ? "" : fmt(d.speed), 8));
         in.add(pl.line("arm", "Броня (порожньо = стандартна)", d.armor < 0 ? "" : fmt(d.armor), 8));
@@ -2226,7 +2401,7 @@ final class Creatures implements Listener {
         in.add(pl.line("beh", "Поведінка: aggressive / guard / neutral / coward", d.behavior, 12));
         in.add(pl.line("xp", "Досвід за вбивство", String.valueOf(d.xp), 6));
         in.add(pl.line("hit", "Ефект при ударі (напр. POISON:5:0 = отрута 5 с, рівень 1)", d.hitEffect, 40));
-        in.add(pl.line("abil", "Здібності боса через кому: push, pull, smash, teleport, snare, leap (стрибок), heal (зцілення), shield (щит), bolt (блискавка)", d.abilities, 60));
+        in.add(pl.line("abil", "Здібності (зручніше - кнопкою «Здібності боса»): push відштовх., pull притяг., smash удар, teleport, snare пастка, leap стрибок, heal, shield щит, bolt блискавка", d.abilities, 60));
         in.add(pl.block("phases", "Фази боса, по рядку: % здоров'я|дія|значення. Дії: summon (id ворога:кількість), say (текст), abilities (список), speed (множник), heal (% здоров'я), shield (секунди). Приклад: 50|summon|zombie_guard:2", String.join("\n", d.phases), 600));
         in.add(pl.line("abilcd", "Перезарядка здібностей, секунди", String.valueOf(d.abilityCd), 4));
         in.add(pl.line("repf", "Репутація за вбивство: фракція (порожньо = без)", d.repFaction, 30));
@@ -2302,6 +2477,13 @@ final class Creatures implements Listener {
             save();
             openSay(p, d);
         })));
+        if (!d.ally) {
+            b.add(pl.btn("&dЗдібності боса (" + (d.abilities.isEmpty() ? "немає" : d.abilities.split(",").length + "") + ")", v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                save();
+                openAbilities(p, d);
+            })));
+        }
         b.add(pl.btn("&dОдяг і зброя", v -> pl.sync(() -> {
             applyFields(p, d, v);
             save();
@@ -2726,7 +2908,7 @@ final class Creatures implements Listener {
             }
             case "spawn" -> {
                 if (!(s instanceof Player p) || a.length < 2) {
-                    s.sendMessage("§e/mizkoprav spawn <id ворога> (з гри)");
+                    s.sendMessage("§e/mizkoprav spawn <id ворога> [кількість] [радіус] §7(з гри; без радіуса: 1 шт - під тобою, кілька - у радіусі 8)");
                     return true;
                 }
                 Def d = defs.get(a[1].toLowerCase(Locale.ROOT));
@@ -2736,9 +2918,18 @@ final class Creatures implements Listener {
                 }
                 if (d.ally) {
                     hire(p, d.id, false, true);
-                } else if (safeSpawn(p, d, p.getLocation(), null) != null) {
-                    s.sendMessage("§aСтворено: " + d.id);
+                    return true;
                 }
+                int count = Math.max(1, Math.min(100, a.length > 2 ? intOf(a[2], 1) : 1));
+                double radius = a.length > 3 ? Math.max(0, Math.min(64, dbl(a[3], 8))) : (count > 1 ? 8 : 0);
+                int ok = 0;
+                for (int i = 0; i < count; i++) {
+                    Location at = radius > 0 ? spotAround(p.getLocation(), radius) : p.getLocation();
+                    if (at != null && safeSpawn(p, d, at, null) != null) {
+                        ok++;
+                    }
+                }
+                s.sendMessage("§aСтворено: " + d.id + " ×" + ok + (radius > 0 ? " §7(радіус " + fmt(radius) + ")" : ""));
                 return true;
             }
             case "hire" -> {
@@ -2762,6 +2953,28 @@ final class Creatures implements Listener {
                 return false;
             }
         }
+    }
+
+    /** Випадкове безпечне місце в кільці 2..r навколо точки: тверда підлога і два блоки повітря над нею. */
+    static Location spotAround(Location c, double r) {
+        java.util.concurrent.ThreadLocalRandom rnd = java.util.concurrent.ThreadLocalRandom.current();
+        for (int t = 0; t < 24; t++) {
+            double ang = rnd.nextDouble(Math.PI * 2);
+            double dist = Math.min(r, 2) + rnd.nextDouble() * Math.max(0, r - Math.min(r, 2));
+            int x = (int) Math.floor(c.getX() + Math.cos(ang) * dist);
+            int z = (int) Math.floor(c.getZ() + Math.sin(ang) * dist);
+            for (int dy = 4; dy >= -6; dy--) {
+                org.bukkit.block.Block feet = c.getWorld().getBlockAt(x, c.getBlockY() + dy, z);
+                org.bukkit.block.Block below = feet.getRelative(0, -1, 0);
+                if (below.getType().isSolid() && !below.isLiquid() && feet.isPassable() && !feet.isLiquid()
+                        && feet.getRelative(0, 1, 0).isPassable() && !feet.getRelative(0, 1, 0).isLiquid()) {
+                    Location l = feet.getLocation().add(0.5, 0, 0.5);
+                    l.setYaw((float) Math.toDegrees(Math.atan2(c.getX() - l.getX(), l.getZ() - c.getZ())));
+                    return l;
+                }
+            }
+        }
+        return null;
     }
 
     List<String> defIds(boolean allyOnly) {
