@@ -212,6 +212,9 @@ final class MagicItems {
             }
         }
         meta.displayName(text(name));
+        if (pl.getConfig().getBoolean("use-item-models", true)) {
+            meta.setItemModel(new NamespacedKey("questmagic", scrollModel(list)));
+        }
         if (!list.isEmpty()) {
             lore.add(text(""));
             for (String l : Incant.of(list, null).lore()) {
@@ -222,6 +225,33 @@ final class MagicItems {
         lore.add(text("&8Сигіли вписуються й виймаються на Столі Заклинача."));
         meta.lore(lore);
         it.setItemMeta(meta);
+    }
+
+    /** Вигляд сувою: чистий пергамент, сувій своєї Стихії, золотий для іменного, потрісканий для дикої магії. */
+    static String scrollModel(List<Sigil> list) {
+        if (list.isEmpty()) {
+            return "parchment";
+        }
+        Incant inc = Incant.of(list, null);
+        if (inc.problem() != null) {
+            return "parchment";
+        }
+        if (inc.wild()) {
+            return "scroll_wild";
+        }
+        Sigil el = inc.element();
+        if (el == null) {
+            for (Sigil s : list) {
+                if (s.role == Sigil.Role.ELEMENT) {
+                    el = s;
+                    break;
+                }
+            }
+        }
+        if (el == null) {
+            return "parchment";
+        }
+        return (inc.named() != null ? "scroll_named_" : "scroll_") + el.id;
     }
 
     static String fmt(int sec) {

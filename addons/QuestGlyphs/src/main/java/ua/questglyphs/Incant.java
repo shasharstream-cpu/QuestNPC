@@ -146,6 +146,7 @@ record Incant(List<Sigil> sigils, Spell named, Sigil element, Sigil form, Set<Si
                 out.add("&8" + p.describe);
             }
         }
+        out.addAll(Stats.of(this));
         StringBuilder c = new StringBuilder();
         for (Map.Entry<Comp, Integer> en : comps.entrySet()) {
             c.append(c.isEmpty() ? "" : "&8, ").append(en.getKey().color).append(en.getKey().title).append(" ×").append(en.getValue());
