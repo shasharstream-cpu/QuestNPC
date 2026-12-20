@@ -40,6 +40,8 @@ final class Furniture implements Listener {
     enum Kind {
         GLYPH_TABLE("glyph_table", "&dСтіл гліфів", Material.DARK_OAK_PLANKS,
                 "&7ПКМ: вставити гліф у зброю чи броню", "&7або злити три гліфи в один сильніший."),
+        SPELL_TABLE("spell_table", "&#b07affСтіл Заклинача", Material.DARK_OAK_PLANKS,
+                "&7ПКМ: вписати Гліфи Сили в пергамент", "&7або вийняти їх назад."),
         CASKET("casket", "&#c890ffШкатулка аметистів", Material.DARK_OAK_PLANKS,
                 "&7Шифт+ПКМ у руці: відкрити (9 аметистів).", "&7ПКМ по блоку: поставити, як скриню."),
         CONCENTRATOR("concentrator", "&#b48cffКонцентраційна станція", Material.AMETHYST_BLOCK,
@@ -187,6 +189,11 @@ final class Furniture implements Listener {
         if (e.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
+        if (kind == Kind.SPELL_TABLE) {
+            e.setCancelled(true);
+            pl.magic.table.use(p, b, d);
+            return;
+        }
         if (kind != null && !(p.isSneaking() && !hand.getType().isAir())) {
             e.setCancelled(true);
             switch (kind) {
@@ -253,6 +260,10 @@ final class Furniture implements Listener {
         switch (kind) {
             case CASKET -> drops.add(pl.casket.onBroken(d));
             case GLYPH_TABLE -> drops.add(makeItem(kind));
+            case SPELL_TABLE -> {
+                drops.addAll(pl.magic.table.onBroken(d));
+                drops.add(makeItem(kind));
+            }
             default -> {
                 drops.addAll(pl.stations.onBroken(d));
                 drops.add(makeItem(kind));

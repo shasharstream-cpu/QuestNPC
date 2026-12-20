@@ -25,6 +25,8 @@ FURNITURE = [
     ("concentrator", "block/concentrator", "Концентраційна станція", "up_east", 5),
     ("infuser", "block/infuser", "Наповнювальна станція", "up_north", 4),
     ("lightning_catcher", "block/lightning_catcher", "Ловець Блискавок", "up_south", 3),
+    # Менгір відродження з ядра QuestNPC (модель для Bedrock: руни намальовані на камені)
+    ("menhir", "@" + os.path.join(os.path.dirname(ROOT), "..", "tools", "menhir", "menhir_bedrock_model.json"), "Менгір відродження", "up_west", 7),
 ]
 
 
@@ -49,6 +51,8 @@ def conv_cube(el, mat_of):
 
 def tex_path(ref):
     ns, path = ref.split(":")
+    if ns == "questnpc":
+        return os.path.join(os.path.dirname(os.path.dirname(ROOT)), "resourcepack", "assets", ns, "textures", path + ".png")
     return os.path.join(ROOT, "resourcepack", "assets", ns, "textures", path + ".png")
 
 
@@ -73,7 +77,7 @@ def main():
         return {"texture": tex, "render_method": "alpha_test", "face_dimming": not lit, "ambient_occlusion": not lit}
 
     for fid, mpath, title, state, light in FURNITURE:
-        m = json.load(open(os.path.join(NS, "models", mpath + ".json")))
+        m = json.load(open(mpath[1:] if mpath.startswith("@") else os.path.join(NS, "models", mpath + ".json")))
         mats = {}
         for key, ref in m["textures"].items():
             if key == "particle":
@@ -92,7 +96,7 @@ def main():
         json.dump(geo, open(os.path.join(RP, "models", "blocks", fid + ".geo.json"), "w"), indent=1)
         inst = {"*": mi(next(iter(mats.values())))}
         for key, tex in mats.items():
-            inst[key] = mi(tex, key in ("crystal", "rune") and light > 0)
+            inst[key] = mi(tex, key in ("crystal", "rune", "rune_stone") and light > 0)
         blocks_overrides["orientation=" + state] = {
             "display_name": title, "geometry": "geometry.questglyphs." + fid,
             "material_instances": inst, "light_emission": light, "light_dampening": 0}
@@ -105,7 +109,7 @@ def main():
             n = f"glyph_{fid}_{lvl}"
             shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
             items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
-    for n in ("charged_amethyst", "radiant_amethyst"):
+    for n in ("charged_amethyst", "charged_amethyst_conc", "charged_amethyst_inf", "radiant_amethyst"):
         shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
         items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
 
@@ -115,8 +119,8 @@ def main():
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 1], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 1]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 2], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 2]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:
@@ -139,10 +143,13 @@ def main():
     def d(model, name, icon_name, **opts):
         return {"type": "definition", "model": "questglyphs:" + model, "bedrock_identifier": "questglyphs:" + model,
                 "display_name": name, "bedrock_options": {"icon": "questglyphs." + icon_name, "allow_offhand": True, **opts}}
-    paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE]
+    paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
     roman = {1: "I", 2: "II", 3: "III"}
     echo = [d(f"glyph_{fid}_{l}", f"Гліф: {title} {roman[l]}", f"glyph_{fid}_{l}") for fid, title, _ in FLOWS for l in (1, 2, 3)]
-    shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"), d("radiant_amethyst", "Сяючий аметист", "radiant_amethyst")]
+    shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"),
+             d("charged_amethyst_conc", "Заряджений аметист", "charged_amethyst_conc"),
+             d("charged_amethyst_inf", "Заряджений аметист", "charged_amethyst_inf"),
+             d("radiant_amethyst", "Сяючий аметист", "radiant_amethyst")]
     json.dump({"format_version": 2, "items": {"minecraft:paper": paper, "minecraft:echo_shard": echo, "minecraft:amethyst_shard": shard}},
               open(os.path.join(OUT, "custom_mappings", "questglyphs_items.json"), "w"), indent=2, ensure_ascii=False)
     print("built", OUT)

@@ -1,0 +1,260 @@
+package ua.questglyphs;
+
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.Consumable;
+import io.papermc.paper.datacomponent.item.consumable.ItemUseAnimation;
+import java.util.ArrayList;
+import java.util.List;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+
+/** Предмети магії. Тип і id - у PDC (questmagic:type, questmagic:id), гнізда пергаменту (сигіли) - questmagic:glyphs. */
+final class MagicItems {
+    static final int PARCHMENT_SOCKETS = 3;
+
+    final NamespacedKey type;
+    final NamespacedKey id;
+    final NamespacedKey glyphs;
+    private final Magic pl;
+
+    MagicItems(Magic pl) {
+        this.pl = pl;
+        this.type = new NamespacedKey(pl.plugin, "magic_type");
+        this.id = new NamespacedKey(pl.plugin, "magic_id");
+        this.glyphs = new NamespacedKey(pl.plugin, "magic_glyphs");
+    }
+
+    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.builder()
+            .character('&').hexColors().build();
+
+    /** Текст з кодами &a, &l тощо і hex-кольорами &#rrggbb. */
+    static Component text(String s) {
+        return LEGACY.deserialize(s).decoration(TextDecoration.ITALIC, false);
+    }
+
+    private ItemStack base(Material m, String kind, String key, String model, String name, List<String> lore, int stack) {
+        ItemStack it = new ItemStack(m);
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(text(name));
+        List<Component> l = new ArrayList<>();
+        for (String s : lore) {
+            l.add(text(s));
+        }
+        meta.lore(l);
+        if (stack > 0) {
+            meta.setMaxStackSize(stack);
+        }
+        if (pl.getConfig().getBoolean("use-item-models", true)) {
+            meta.setItemModel(new NamespacedKey("questmagic", model));
+        }
+        PersistentDataContainer pdc = meta.getPersistentDataContainer();
+        pdc.set(type, PersistentDataType.STRING, kind);
+        pdc.set(id, PersistentDataType.STRING, key);
+        it.setItemMeta(meta);
+        return it;
+    }
+
+    ItemStack sigil(Sigil s) {
+        List<String> lore = new ArrayList<>();
+        lore.add("&8" + s.latin + " · " + s.meaning);
+        lore.add(s.role.color + s.role.title + "&7: " + s.describe);
+        lore.add("");
+        lore.add("&8Впиши в пергамент на Столі Заклинача.");
+        lore.add("&8Поєднання сигілів складає заклинання.");
+        return base(Material.PAPER, "sigil", s.id, "sigil_" + s.id, s.tag() + "◈ " + s.title, lore, 16);
+    }
+
+    ItemStack focus(Focus f) {
+        List<String> lore = new ArrayList<>();
+        lore.add("&8Магічний фокус");
+        lore.add("&7Комірки: &f" + f.slots[0] + " &7/ &f" + f.slots[1] + " &7/ &f" + f.slots[2] + " &8(рівні 1/2/3)");
+        lore.add("&7Каст: &f" + String.format(java.util.Locale.ROOT, "%.2f", f.castTicks / 20.0).replace('.', ',') + " с");
+        for (String line : f.perk.split("\\|")) {
+            lore.add("&7" + line);
+        }
+        lore.add("");
+        lore.add("&8Пергамент в одній руці, фокус в іншій: тримай ПКМ.");
+        ItemStack it = base(Material.STICK, "focus", f.id, "focus_" + f.id, f.color + f.title, lore, 1);
+        it.setData(DataComponentTypes.CONSUMABLE, Consumable.consumable()
+                .consumeSeconds(3600f)
+                .animation(ItemUseAnimation.BOW)
+                .hasConsumeParticles(false)
+                .sound(Key.key("minecraft:intentionally_empty"))
+                .build());
+        if (f == Focus.COPPER && pl.perks != null) {
+            pl.perks.refresh(it);
+        }
+        return it;
+    }
+
+    ItemStack parchment() {
+        ItemStack it = base(Material.PAPER, "parchment", "parchment", "parchment", "&fПергамент заклинання",
+                List.of(), 1);
+        writeParchment(it, List.of());
+        return it;
+    }
+
+    ItemStack pouch() {
+        return base(Material.BUNDLE, "pouch", "pouch", "pouch", "&6Сумочка компонентів",
+                List.of("&7Тут лежать цінні компоненти заклинань.", "&8Приймає лише компоненти."), 1);
+    }
+
+    ItemStack comp(Comp c, int amount) {
+        if (!c.trophy()) {
+            return new ItemStack(c.vanilla, Math.max(1, Math.min(c.vanilla.getMaxStackSize(), amount)));
+        }
+        ItemStack it = base(Material.PAPER, "comp", c.id, "comp_" + c.id, c.color + c.title,
+                List.of("&8&o" + c.flavor, "&8Трофей іллагерів: компонент сильних заклинань.", "&8Клади в Сумочку компонентів."), 64);
+        it.setAmount(Math.max(1, amount));
+        return it;
+    }
+
+    // ------------------------------------------------------------------ читання
+
+    String kind(ItemStack it) {
+        if (it == null || it.isEmpty() || !it.hasItemMeta()) {
+            return null;
+        }
+        return it.getItemMeta().getPersistentDataContainer().get(type, PersistentDataType.STRING);
+    }
+
+    String idOf(ItemStack it) {
+        if (it == null || it.isEmpty() || !it.hasItemMeta()) {
+            return null;
+        }
+        return it.getItemMeta().getPersistentDataContainer().get(id, PersistentDataType.STRING);
+    }
+
+    boolean is(ItemStack it, String k) {
+        return k.equals(kind(it));
+    }
+
+    Sigil sigilOf(ItemStack it) {
+        return is(it, "sigil") ? Sigil.of(idOf(it)) : null;
+    }
+
+    Focus focusOf(ItemStack it) {
+        return is(it, "focus") ? Focus.of(idOf(it)) : null;
+    }
+
+    Comp compOf(ItemStack it) {
+        if (it == null || it.isEmpty()) {
+            return null;
+        }
+        if (is(it, "comp")) {
+            Comp c = Comp.of(idOf(it));
+            return c != null && c.trophy() ? c : null;
+        }
+        // лише звичайний ванільний предмет: заряджені аметисти й інші предмети з даними плагінів не рахуються
+        if (it.hasItemMeta() && !it.getItemMeta().getPersistentDataContainer().isEmpty()) {
+            return null;
+        }
+        return Comp.ofMaterial(it.getType());
+    }
+
+    List<Sigil> parchmentSigils(ItemStack it) {
+        List<Sigil> out = new ArrayList<>();
+        if (!is(it, "parchment")) {
+            return out;
+        }
+        String raw = it.getItemMeta().getPersistentDataContainer().get(glyphs, PersistentDataType.STRING);
+        if (raw == null || raw.isBlank()) {
+            return out;
+        }
+        for (String p : raw.split(",")) {
+            Sigil s = Sigil.of(p);
+            if (s != null) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    void writeParchment(ItemStack it, List<Sigil> list) {
+        ItemMeta meta = it.getItemMeta();
+        StringBuilder sb = new StringBuilder();
+        for (Sigil s : list) {
+            if (!sb.isEmpty()) {
+                sb.append(',');
+            }
+            sb.append(s.id);
+        }
+        meta.getPersistentDataContainer().set(glyphs, PersistentDataType.STRING, sb.toString());
+        List<Component> lore = new ArrayList<>();
+        lore.add(text("&8Гнізда: " + list.size() + "/" + PARCHMENT_SOCKETS));
+        for (int i = 0; i < PARCHMENT_SOCKETS; i++) {
+            if (i < list.size()) {
+                Sigil s = list.get(i);
+                lore.add(text("&7◆ " + s.tag() + s.title + " &8(" + s.role.title + ")"));
+            } else {
+                lore.add(text("&8◇ порожньо"));
+            }
+        }
+        String name = "&fПергамент заклинання";
+        if (!list.isEmpty()) {
+            Incant inc = Incant.of(list, null);
+            if (inc.problem() != null) {
+                name = "&7Незавершений сувій";
+            } else if (inc.named() != null) {
+                name = "&d✦ Сувій: " + inc.tag() + "&l" + inc.title();
+            } else if (inc.wild()) {
+                name = "&cСувій дикої магії";
+            } else {
+                name = "&fСувій: " + inc.tag() + inc.title();
+            }
+        }
+        meta.displayName(text(name));
+        if (pl.getConfig().getBoolean("use-item-models", true)) {
+            meta.setItemModel(new NamespacedKey("questmagic", scrollModel(list)));
+        }
+        if (!list.isEmpty()) {
+            lore.add(text(""));
+            for (String l : Incant.of(list, null).lore()) {
+                lore.add(text(l));
+            }
+        }
+        lore.add(text(""));
+        lore.add(text("&8Сигіли вписуються й виймаються на Столі Заклинача."));
+        meta.lore(lore);
+        it.setItemMeta(meta);
+    }
+
+    /** Вигляд сувою: чистий пергамент, сувій своєї Стихії, золотий для іменного, потрісканий для дикої магії. */
+    static String scrollModel(List<Sigil> list) {
+        if (list.isEmpty()) {
+            return "parchment";
+        }
+        Incant inc = Incant.of(list, null);
+        if (inc.problem() != null) {
+            return "parchment";
+        }
+        if (inc.wild()) {
+            return "scroll_wild";
+        }
+        Sigil el = inc.element();
+        if (el == null) {
+            for (Sigil s : list) {
+                if (s.role == Sigil.Role.ELEMENT) {
+                    el = s;
+                    break;
+                }
+            }
+        }
+        if (el == null) {
+            return "parchment";
+        }
+        return (inc.named() != null ? "scroll_named_" : "scroll_") + el.id;
+    }
+
+    static String fmt(int sec) {
+        return sec >= 60 ? (sec / 60) + " хв" + (sec % 60 > 0 ? " " + sec % 60 + " с" : "") : sec + " с";
+    }
+}

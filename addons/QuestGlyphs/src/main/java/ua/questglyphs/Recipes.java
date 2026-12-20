@@ -14,7 +14,7 @@ final class Recipes {
     private Recipes() {
     }
 
-    private static final String[] IDS = {"glyph_table", "casket", "concentrator", "infuser", "lightning_catcher"};
+    private static final String[] IDS = {"glyph_table", "spell_table", "casket", "concentrator", "infuser", "lightning_catcher"};
 
     static boolean ours(Recipe r) {
         return r instanceof Keyed kd && kd.getKey().getNamespace().equals("questglyphs");
@@ -40,6 +40,15 @@ final class Recipes {
         table.setIngredient('S', Material.POLISHED_DEEPSLATE);
         Bukkit.addRecipe(table);
         // Шкатулка: темний дуб, золото, аметист
+        ShapedRecipe spell = new ShapedRecipe(new NamespacedKey(pl, "spell_table"), pl.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
+        spell.shape("ABA", "GLG", " S ");
+        spell.setIngredient('A', Material.AMETHYST_SHARD);
+        spell.setIngredient('B', Material.BOOK);
+        spell.setIngredient('G', Material.GOLD_INGOT);
+        spell.setIngredient('L', Material.LECTERN);
+        spell.setIngredient('S', Material.POLISHED_DEEPSLATE);
+        Bukkit.addRecipe(spell);
+
         ShapedRecipe casket = new ShapedRecipe(new NamespacedKey(pl, "casket"), pl.furniture.makeItem(Furniture.Kind.CASKET));
         casket.shape(" G ", "PAP", "PPP");
         casket.setIngredient('G', Material.GOLD_INGOT);

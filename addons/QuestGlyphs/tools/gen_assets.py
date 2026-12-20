@@ -111,12 +111,51 @@ def amethyst(pal, sparkle=None):
     return im
 
 
+# Аметисти в стилі ванільного осколка (гроно з трьох кристалів), а цятки показують, чим заряджено:
+# фіолетові - Концентраційна, червоно-сині - Наповнювальна, золоті іскри і світліший кристал - блискавка (Сяючий).
+AM_BASE = [
+"................",
+".......OO.......",
+"......OhlO......",
+"......OhlO......",
+".....OhllmO.....",
+"..O..OhlmmO..O..",
+".OhO.OhlmmO.OlO.",
+".OhlOOhlmmOOlmO.",
+".OhlmOhlmmOlmdO.",
+"..OlmOhlmdOmmdO.",
+"..OlmmOlmdOmdO..",
+"...OlmOlmdOddO..",
+"...OOmmOmmmdOO..",
+"....OOmmmddOO...",
+"......OOOOO.....",
+"................"]
+AM_PURPLE = dict(O="#3e1f6e", h="#fbe0ff", l="#d4a6f5", m="#a874e0", d="#7a4ac0")
+AM_RADIANT = dict(O="#5a2a5e", h="#fffbe0", l="#ffd0f0", m="#e09ae8", d="#b06ad0")
+AM_OVER = {
+ "charged": [],
+ "conc": [((8,5),"#4a128a"),((8,6),"#2a0a50"),((8,8),"#4a128a"),((7,9),"#2a0a50"),((3,9),"#4a128a"),((12,8),"#4a128a"),((10,1),"#e080ff"),((2,3),"#c060ff"),((14,3),"#e080ff")],
+ "inf": [((8,4),"#ff3a3a"),((8,5),"#d02020"),((8,7),"#ff3a3a"),((8,9),"#3a6aff"),((7,10),"#2a4ad0"),((3,8),"#ff3a3a"),((4,10),"#3a6aff"),((12,8),"#3a6aff"),((13,9),"#ff3a3a"),((10,1),"#ff6060"),((3,3),"#6080ff")],
+ "radiant": [((10,0),"#fff27a"),((11,1),"#ffe040"),((4,1),"#fff27a"),((15,4),"#ffe040"),((0,4),"#fff27a"),((1,12),"#ffe040"),((14,12),"#fff27a"),((8,5),"#fffbe0"),((12,7),"#fffbe0"),((2,7),"#fffbe0")],
+}
+
+
+def am_icon(kind):
+    pal = AM_RADIANT if kind == "radiant" else AM_PURPLE
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    for y, r in enumerate(AM_BASE):
+        for x, ch in enumerate(r):
+            if ch != ".":
+                im.putpixel((x, y), hx(pal[ch]))
+    for (x, y), c in AM_OVER[kind]:
+        im.putpixel((x, y), hx(c))
+    return im
+
+
 def gen_amethysts():
-    charged = ["#24103e", "#4c2482", "#8a4ad8", "#b886ff", "#e2c8ff", "#fbf2ff"]
-    radiant = ["#3a1a40", "#8a4aa8", "#e08ae8", "#ffc4f4", "#fff0fc", "#ffffff"]
-    save(amethyst(charged), NS, "textures", "item", "charged_amethyst.png")
-    save(amethyst(radiant, "#ffe27a"), NS, "textures", "item", "radiant_amethyst.png")
-    for n in ("charged_amethyst", "radiant_amethyst"):
+    names = {"charged": "charged_amethyst", "conc": "charged_amethyst_conc", "inf": "charged_amethyst_inf", "radiant": "radiant_amethyst"}
+    for kind, n in names.items():
+        save(am_icon(kind), NS, "textures", "item", n + ".png")
         dump({"parent": "minecraft:item/generated", "textures": {"layer0": "questglyphs:item/" + n}}, NS, "models", "item", n + ".json")
         item_def(n, "questglyphs:item/" + n)
 
@@ -368,14 +407,155 @@ def gen_trims():
                         "textures": [f"questglyphs:trims/entity/humanoid/{fid}", f"questglyphs:trims/entity/humanoid_leggings/{fid}"],
                         "palette_key": "questglyphs:trims/color_palettes/key",
                         "permutations": {f"qg_{fid}": f"questglyphs:trims/color_palettes/{fid}"}})
-        # датапак: шаблон і матеріал обробки
-        dump({"asset_id": f"questglyphs:{fid}", "description": {"text": f"Руна: {title}", "color": cols[2]}, "decal": False},
+        # v1.0.2: датапак обробок не генеруємо (руна - шар броні, див. gen_layers)
+        if False:
+            dump({"asset_id": f"questglyphs:{fid}", "description": {"text": f"Руна: {title}", "color": cols[2]}, "decal": False},
              DP, "data", "questglyphs", "trim_pattern", fid + ".json")
-        dump({"asset_name": f"qg_{fid}", "description": {"text": title, "color": cols[2]}},
+            dump({"asset_name": f"qg_{fid}", "description": {"text": title, "color": cols[2]}},
              DP, "data", "questglyphs", "trim_material", fid + ".json")
     dump({"sources": sources}, RP, "minecraft", "atlases", "armor_trims.json")
-    dump({"pack": {"description": "QuestGlyphs: руни Потоків на броні", "min_format": [88, 0], "max_format": [999, 0]}},
-         DP, "pack.mcmeta")
+
+
+
+# ============================================================ v1.0.2: руна як шар броні (поверх неї - обробка гравця)
+
+LAYER_MATERIALS = ["iron", "gold", "diamond", "netherite", "chainmail", "copper"]
+
+
+# Розкладка UV шару броні 64x32 (грані: зовн., перед, внутр., зад), кожна - (u0, ширина)
+HEAD_RING = [(0, 8), (8, 8), (16, 8), (24, 8)]       # v 8..16
+BODY_RING = [(16, 4), (20, 8), (28, 4), (32, 8)]     # v 20..32
+ARM_RING = [(40, 4), (44, 4), (48, 4), (52, 4)]      # v 20..32
+LEG_RING = [(0, 4), (4, 4), (8, 4), (12, 4)]         # v 20..32
+
+
+class Etch:
+    """Гравірування: лінія кольору Потоку, під нею тінь-заглиблення, у вузлах - яскраве ядро."""
+
+    def __init__(self, cols):
+        self.dark, self.mid, self.line, self.core = (hx(c) for c in cols)
+        self.img = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
+        self.rank = {}
+
+    def put(self, x, y, c, r):
+        if 0 <= x < 64 and 0 <= y < 32 and self.rank.get((x, y), -1) < r:
+            self.img.putpixel((x, y), c)
+            self.rank[(x, y)] = r
+
+    def px(self, x, y, shadow=True):
+        self.put(x, y, self.line, 2)
+        if shadow:
+            self.put(x, y + 1, self.dark, 0)
+
+    def node(self, x, y):
+        self.put(x, y, self.core, 3)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            self.put(x + dx, y + dy, self.mid, 1)
+
+    def hline(self, x0, x1, y, style=0):
+        for x in range(x0, x1 + 1):
+            if style == 2 and (x - x0) % 3 == 2:
+                continue
+            yy = y + (1 if style == 1 and (x - x0) % 4 in (2, 3) else 0)
+            self.px(x, yy)
+
+    def vline(self, x, y0, y1):
+        for y in range(y0, y1 + 1):
+            self.put(x, y, self.line, 2)
+            self.put(x + 1, y, self.dark, 0)
+
+    def glyph(self, x, y, bm):
+        """Руна 4x4 у рамці 6x6: рамка ореолом, кути тінню, знак ядром."""
+        for i in range(6):
+            for (gx, gy) in ((x + i, y), (x + i, y + 5), (x, y + i), (x + 5, y + i)):
+                corner = gx in (x, x + 5) and gy in (y, y + 5)
+                self.put(gx, gy, self.dark if corner else self.mid, 1)
+        for j, row in enumerate(bm):
+            for i, ch in enumerate(row):
+                if ch == '#':
+                    self.put(x + 1 + i, y + 1 + j, self.core, 3)
+
+    def ring(self, faces, y, style, nodes=True):
+        for (u, w) in faces:
+            self.hline(u, u + w - 1, y, style)
+            if nodes and w >= 8:
+                self.node(u + w // 2, y)
+
+
+def rune_humanoid(cols, bm, style):
+    e = Etch(cols)
+    # Шолом: обруч з руною над чолом, гребінь на маківці
+    e.ring(HEAD_RING, 9, style)
+    for x in range(10, 14):
+        e.put(x, 9, e.mid, 1)
+    e.node(11, 10); e.node(12, 10)                       # камінь-руна над чолом
+    e.put(11, 11, e.line, 2); e.put(12, 11, e.line, 2)
+    e.put(11, 12, e.dark, 0); e.put(12, 12, e.dark, 0)
+    for v in range(0, 8):                                # гребінь на маківці (верх голови v0..8)
+        e.put(11 if v % 2 == 0 else 12, v, e.line, 2)
+    e.node(12, 3)
+    # Нагрудник: руна в рамці, канали до плечей і до пояса
+    e.glyph(21, 21, bm)
+    e.px(20, 20); e.px(27, 20)                           # канали до плечей
+    e.vline(23, 27, 30)
+    e.hline(20, 27, 30, style)                           # пояс
+    e.node(23, 30)
+    for (x0, x1) in ((20, 21), (26, 27)):                # відгалуження від руни до ребер
+        e.hline(x0, x1, 28)
+    e.node(20, 28); e.node(27, 28)
+    for (u, w) in ((16, 4), (28, 4)):                    # боки корпусу
+        e.vline(u + 1, 21, 29)
+        e.node(u + 1, 25)
+    # Спина: руна між лопатками, хребет і пояс
+    e.glyph(33, 21, bm)
+    e.vline(35, 27, 31)
+    e.node(35, 30)
+    e.hline(32, 39, 30, style)
+    e.px(32, 20); e.px(39, 20)
+    # Наплічники: пояс навколо руки і знак зверху
+    e.ring(ARM_RING, 21, style, nodes=False)
+    for (u, w) in ARM_RING:
+        e.node(u + 1, 21)
+    e.node(45, 18); e.put(46, 18, e.line, 2)
+    e.vline(41, 22, 26); e.node(41, 26)                 # канал по зовнішньому боці руки до ліктя
+    e.vline(45, 22, 24)
+    # Черевики: окова над носком
+    e.ring(LEG_RING, 29, style, nodes=False)
+    e.node(5, 29); e.node(13, 29)
+    return e.img
+
+
+def rune_leggings(cols, bm, style):
+    e = Etch(cols)
+    # Пояс із пряжкою-руною
+    e.ring(BODY_RING, 20, style, nodes=False)
+    e.glyph(21, 21, bm)
+    e.node(35, 20); e.node(35, 23)
+    e.vline(35, 21, 26)
+    # Ноги: канал по зовнішньому боці, наколінник, обруч під коліном
+    e.vline(1, 20, 30)
+    e.node(1, 24)
+    for (u, w) in LEG_RING:
+        e.hline(u, u + w - 1, 27, style)
+    e.node(5, 24); e.node(6, 24)
+    e.put(5, 25, e.line, 2); e.put(6, 25, e.line, 2)
+    e.put(5, 23, e.mid, 1); e.put(6, 23, e.mid, 1)
+    e.vline(13, 20, 26)
+    return e.img
+
+
+def gen_layers():
+    """Шари рун на броні: гравірування кольорами Потоку по шолому, нагруднику, рукам, поножах і черевиках."""
+    for n, (fid, _, cols) in enumerate(FLOWS):
+        bm = RUNES[fid]
+        style = n % 3                                    # 0 рівна лінія, 1 хвиля, 2 пунктир
+        save(rune_humanoid(cols, bm, style), NS, "textures", "entity", "equipment", "humanoid", "rune_" + fid + ".png")
+        save(rune_leggings(cols, bm, style), NS, "textures", "entity", "equipment", "humanoid_leggings", "rune_" + fid + ".png")
+        for mat in LAYER_MATERIALS:
+            dump({"layers": {
+                "humanoid": [{"texture": "minecraft:" + mat}, {"texture": "questglyphs:rune_" + fid}],
+                "humanoid_leggings": [{"texture": "minecraft:" + mat}, {"texture": "questglyphs:rune_" + fid}]}},
+                NS, "equipment", mat + "_" + fid + ".json")
 
 
 def gen_furniture_items():
@@ -392,4 +572,5 @@ if __name__ == "__main__":
     gen_icon_runes()
     gen_trims()
     gen_furniture_items()
+    # gen_layers()  # візерунки на броні вимкнено (рішення після тесту 1.0.2)
     print("done")
