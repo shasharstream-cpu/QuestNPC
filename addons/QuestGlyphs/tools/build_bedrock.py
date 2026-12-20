@@ -109,7 +109,7 @@ def main():
             n = f"glyph_{fid}_{lvl}"
             shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
             items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
-    for n in ("charged_amethyst", "radiant_amethyst"):
+    for n in ("charged_amethyst", "charged_amethyst_conc", "charged_amethyst_inf", "radiant_amethyst"):
         shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
         items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
 
@@ -146,7 +146,10 @@ def main():
     paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
     roman = {1: "I", 2: "II", 3: "III"}
     echo = [d(f"glyph_{fid}_{l}", f"Гліф: {title} {roman[l]}", f"glyph_{fid}_{l}") for fid, title, _ in FLOWS for l in (1, 2, 3)]
-    shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"), d("radiant_amethyst", "Сяючий аметист", "radiant_amethyst")]
+    shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"),
+             d("charged_amethyst_conc", "Заряджений аметист", "charged_amethyst_conc"),
+             d("charged_amethyst_inf", "Заряджений аметист", "charged_amethyst_inf"),
+             d("radiant_amethyst", "Сяючий аметист", "radiant_amethyst")]
     json.dump({"format_version": 2, "items": {"minecraft:paper": paper, "minecraft:echo_shard": echo, "minecraft:amethyst_shard": shard}},
               open(os.path.join(OUT, "custom_mappings", "questglyphs_items.json"), "w"), indent=2, ensure_ascii=False)
     print("built", OUT)

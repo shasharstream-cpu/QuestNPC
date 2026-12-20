@@ -3,6 +3,7 @@ package ua.questglyphs;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -254,7 +255,14 @@ final class Stations implements Listener {
             double fuel = s != null ? s.fuel : pdc.getOrDefault(k.fuel, PersistentDataType.DOUBLE, 0.0);
             boolean worked;
             if (kind == Furniture.Kind.CONCENTRATOR) {
-                worked = concentrate(items, dt);
+                // «життя» поступово згасає до нуля (половина за life.half-life-minutes)
+                double life = pdc.getOrDefault(lifeKey(), PersistentDataType.DOUBLE, 0.0);
+                if (life != 0) {
+                    double half = Math.max(1, lifeCfg("half-life-minutes", 20)) * 60;
+                    life *= Math.pow(0.5, dt / half);
+                    pdc.set(lifeKey(), PersistentDataType.DOUBLE, Math.abs(life) < 0.005 ? 0.0 : life);
+                }
+                worked = concentrate(items, dt, lifeMul(d));
             } else {
                 double[] f = {fuel};
                 worked = infuse(items, dt, f);
@@ -274,8 +282,85 @@ final class Stations implements Listener {
         }
     }
 
+    private NamespacedKey strikeKey() {
+        return new NamespacedKey(pl, "catcher_last_strike");
+    }
+
+    private NamespacedKey lifeKey() {
+        return new NamespacedKey(pl, "conc_life");
+    }
+
+    /** Множник Концентраційної: життя довкола (поля, приплід) прискорює, смерті гальмують. */
+    double lifeMul(ItemDisplay d) {
+        double life = d.getPersistentDataContainer().getOrDefault(lifeKey(), PersistentDataType.DOUBLE, 0.0);
+        return Math.max(0.25, 1.0 + life);
+    }
+
+    /** Змінює «життя» всіх Концентраційних поруч з подією. */
+    private void life(Location at, double delta) {
+        ConfigurationSection c = cfg(Furniture.Kind.CONCENTRATOR).getConfigurationSection("life");
+        if (c != null && !c.getBoolean("enabled", true)) {
+            return;
+        }
+        double r = c != null ? c.getDouble("radius", 8) : 8;
+        double max = c != null ? c.getDouble("max", 2.0) : 2.0;
+        double min = c != null ? c.getDouble("min", -0.75) : -0.75;
+        for (UUID id : loaded) {
+            Entity en = Bukkit.getEntity(id);
+            if (!(en instanceof ItemDisplay d) || !d.getWorld().equals(at.getWorld())
+                    || d.getLocation().distanceSquared(at) > r * r || pl.furniture.kindOf(d) != Furniture.Kind.CONCENTRATOR) {
+                continue;
+            }
+            PersistentDataContainer pdc = d.getPersistentDataContainer();
+            double v = pdc.getOrDefault(lifeKey(), PersistentDataType.DOUBLE, 0.0) + delta;
+            pdc.set(lifeKey(), PersistentDataType.DOUBLE, Math.max(min, Math.min(max, v)));
+            if (delta > 0) {
+                d.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, d.getLocation().add(0, 0.8, 0), 2, 0.2, 0.2, 0.2, 0);
+            } else {
+                d.getWorld().spawnParticle(Particle.SMOKE, d.getLocation().add(0, 0.8, 0), 6, 0.2, 0.2, 0.2, 0.01);
+            }
+        }
+    }
+
+    private double lifeCfg(String key, double def) {
+        return cfg(Furniture.Kind.CONCENTRATOR).getDouble("life." + key, def);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onGrow(org.bukkit.event.block.BlockGrowEvent e) {
+        if (!loaded.isEmpty()) {
+            life(e.getBlock().getLocation(), lifeCfg("crop", 0.02));
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onTree(org.bukkit.event.world.StructureGrowEvent e) {
+        if (!loaded.isEmpty()) {
+            life(e.getLocation(), lifeCfg("tree", 0.1));
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBreed(org.bukkit.event.entity.EntityBreedEvent e) {
+        if (!loaded.isEmpty()) {
+            life(e.getEntity().getLocation(), lifeCfg("breed", 0.25));
+        }
+    }
+
+    @EventHandler
+    public void onDeath(org.bukkit.event.entity.EntityDeathEvent e) {
+        if (!loaded.isEmpty()) {
+            life(e.getEntity().getLocation(), e.getEntity() instanceof org.bukkit.entity.Player
+                    ? lifeCfg("player-death", -0.5) : lifeCfg("death", -0.15));
+        }
+    }
+
     private boolean concentrate(List<ItemStack> items, double dt) {
-        double rate = Math.max(0, cfg(Furniture.Kind.CONCENTRATOR).getDouble("per-hour", 12)) / 3600.0;
+        return concentrate(items, dt, 1.0);
+    }
+
+    private boolean concentrate(List<ItemStack> items, double dt, double mul) {
+        double rate = mul * Math.max(0, cfg(Furniture.Kind.CONCENTRATOR).getDouble("per-hour", 12)) / 3600.0;
         double cap = pl.energy.capacity();
         boolean worked = false;
         for (ItemStack a : items) {
@@ -286,6 +371,7 @@ final class Stations implements Listener {
             double nc = Math.min(cap, c + rate * dt);
             if (nc > c + 1e-9) {
                 worked = true;
+                pl.energy.markSource(a, "conc");
             }
             pl.energy.setCharge(a, nc);
         }
@@ -334,6 +420,9 @@ final class Stations implements Listener {
             double got = Math.min(want, pool[0]);
             pool[0] -= got;
             pl.energy.setCharge(a, ch + got);
+            if (got > 1e-9) {
+                pl.energy.markSource(a, "inf");
+            }
             worked |= got > 1e-9;
         }
         return worked;
@@ -357,6 +446,11 @@ final class Stations implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onLightning(LightningStrikeEvent e) {
+        // блискавка з тризуба з Каналізацією - на замовлення, тож за замовчуванням не рахується
+        if (e.getCause() == LightningStrikeEvent.Cause.TRIDENT
+                && !cfg(Furniture.Kind.CATCHER).getBoolean("allow-trident", false)) {
+            return;
+        }
         Block at = e.getLightning().getLocation().getBlock();
         for (int dy = 0; dy >= -2; dy--) {
             Block rod = at.getRelative(0, dy, 0);
@@ -372,6 +466,13 @@ final class Stations implements Listener {
     }
 
     private void struck(ItemDisplay d) {
+        long now = System.currentTimeMillis();
+        long cd = (long) (Math.max(0, cfg(Furniture.Kind.CATCHER).getDouble("cooldown-minutes", 10)) * 60_000);
+        long last = d.getPersistentDataContainer().getOrDefault(strikeKey(), PersistentDataType.LONG, 0L);
+        if (now - last < cd) {
+            return;
+        }
+        d.getPersistentDataContainer().set(strikeKey(), PersistentDataType.LONG, now);
         Station s = open.get(d.getUniqueId());
         List<ItemStack> items = s != null ? fromInv(s) : read(d.getPersistentDataContainer(), size(Furniture.Kind.CATCHER));
         int per = Math.max(1, cfg(Furniture.Kind.CATCHER).getInt("per-strike", 1));
@@ -450,7 +551,8 @@ final class Stations implements Listener {
         switch (s.kind) {
             case CONCENTRATOR -> s.inv.setItem(INFO, gui(Material.AMETHYST_CLUSTER, "&dКонцентраційна станція",
                     "&7Поклади до 9 аметистів (звичайні осколки теж).",
-                    "&7Заряджає сама, без палива: +" + Flow.f(cfg(s.kind).getDouble("per-hour", 12)) + " за годину.",
+                    "&7Заряджає сама, без палива: +" + Flow.f(cfg(s.kind).getDouble("per-hour", 12) * lifeMul(d)) + " за годину.",
+                    "&7Життя довкола: &f×" + Flow.f(lifeMul(d)) + " &8(поля й приплід прискорюють, смерті гальмують)",
                     "&7Поки аметист тут, заряд не витікає."));
             case INFUSER -> s.inv.setItem(INFO, gui(Material.REDSTONE, "&cНаповнювальна станція",
                     "&7Ліворуч до 4 аметистів, праворуч паливо:",
@@ -461,7 +563,8 @@ final class Stations implements Listener {
                 boolean rod = isRod(Furniture.blockOf(d).getRelative(0, 1, 0));
                 s.inv.setItem(INFO, gui(Material.LIGHTNING_ROD, "&eЛовець Блискавок",
                         "&7Постав громовідвід прямо згори.",
-                        "&7Блискавка в нього робить аметист &dСяючим&7:",
+                        "&7Природна блискавка в нього робить аметист &dСяючим&7",
+                        "&7(не частіше ніж раз на " + Flow.f(cfg(s.kind).getDouble("cooldown-minutes", 10)) + " хв):",
                         "&7повний заряд і витікає лише 1% за годину."));
                 s.inv.setItem(ROD, rod ? gui(Material.LIME_DYE, "&aГромовідвід на місці", "&7Чекай на грозу.")
                         : gui(Material.GRAY_DYE, "&cНемає громовідводу", "&7Постав його на станцію згори."));

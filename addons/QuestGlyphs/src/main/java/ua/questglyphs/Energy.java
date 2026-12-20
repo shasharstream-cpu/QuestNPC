@@ -81,6 +81,25 @@ final class Energy implements Listener {
                 && (!it.hasItemMeta() || !it.getItemMeta().getPersistentDataContainer().has(QuestGlyphs.get().keys.amethyst, PersistentDataType.BYTE));
     }
 
+    /** Чим заряджено: conc - Концентраційна, inf - Наповнювальна; від цього залежить вигляд. */
+    private NamespacedKey srcKey() {
+        return new NamespacedKey(pl, "amethyst_src");
+    }
+
+    /** Запамʼятовує, яка станція зарядила аметист (змінює іконку). */
+    void markSource(ItemStack it, String src) {
+        if (!isAmethyst(it) || isRadiant(it)) {
+            return;
+        }
+        ItemMeta m = it.getItemMeta();
+        if (src.equals(m.getPersistentDataContainer().get(srcKey(), PersistentDataType.STRING))) {
+            return;
+        }
+        m.getPersistentDataContainer().set(srcKey(), PersistentDataType.STRING, src);
+        it.setItemMeta(m);
+        write(it, rawCharge(it), System.currentTimeMillis());
+    }
+
     ItemStack make(boolean radiant, double charge) {
         ItemStack st = new ItemStack(Material.AMETHYST_SHARD);
         ItemMeta m = st.getItemMeta();
@@ -129,6 +148,9 @@ final class Energy implements Listener {
             d.setMaxDamage(BAR);
             d.setDamage(Math.max(0, Math.min(BAR - 1, (int) Math.round(BAR * (1.0 - v / cap)))));
         }
+        String src = m.getPersistentDataContainer().get(srcKey(), PersistentDataType.STRING);
+        m.setItemModel(new NamespacedKey(pl, radiant ? "radiant_amethyst"
+                : "conc".equals(src) ? "charged_amethyst_conc" : "inf".equals(src) ? "charged_amethyst_inf" : "charged_amethyst"));
         int pct = (int) Math.floor(v / cap * 100.0 + 1e-6);
         m.displayName(pl.text(radiant ? "&#f0c8ff&lСяючий аметист" : "&#c890ffЗаряджений аметист"));
         List<Component> lore = new ArrayList<>();
@@ -137,6 +159,11 @@ final class Energy implements Listener {
         lore.add(pl.text("&8чи в шкатулці. Витікає " + Flow.f(leakPerHour(radiant)) + "% заряду за годину."));
         if (radiant) {
             lore.add(pl.text("&dПотрібен для злиття гліфів до III рівня."));
+            lore.add(pl.text("&8Заряджений блискавкою."));
+        } else if ("conc".equals(src)) {
+            lore.add(pl.text("&8Заряджений Концентраційною станцією."));
+        } else if ("inf".equals(src)) {
+            lore.add(pl.text("&8Заряджений Наповнювальною станцією."));
         }
         m.lore(lore);
         m.setEnchantmentGlintOverride(radiant ? Boolean.TRUE : null);

@@ -111,12 +111,51 @@ def amethyst(pal, sparkle=None):
     return im
 
 
+# Аметисти в стилі ванільного осколка (гроно з трьох кристалів), а цятки показують, чим заряджено:
+# фіолетові - Концентраційна, червоно-сині - Наповнювальна, золоті іскри і світліший кристал - блискавка (Сяючий).
+AM_BASE = [
+"................",
+".......OO.......",
+"......OhlO......",
+"......OhlO......",
+".....OhllmO.....",
+"..O..OhlmmO..O..",
+".OhO.OhlmmO.OlO.",
+".OhlOOhlmmOOlmO.",
+".OhlmOhlmmOlmdO.",
+"..OlmOhlmdOmmdO.",
+"..OlmmOlmdOmdO..",
+"...OlmOlmdOddO..",
+"...OOmmOmmmdOO..",
+"....OOmmmddOO...",
+"......OOOOO.....",
+"................"]
+AM_PURPLE = dict(O="#3e1f6e", h="#fbe0ff", l="#d4a6f5", m="#a874e0", d="#7a4ac0")
+AM_RADIANT = dict(O="#5a2a5e", h="#fffbe0", l="#ffd0f0", m="#e09ae8", d="#b06ad0")
+AM_OVER = {
+ "charged": [],
+ "conc": [((8,5),"#4a128a"),((8,6),"#2a0a50"),((8,8),"#4a128a"),((7,9),"#2a0a50"),((3,9),"#4a128a"),((12,8),"#4a128a"),((10,1),"#e080ff"),((2,3),"#c060ff"),((14,3),"#e080ff")],
+ "inf": [((8,4),"#ff3a3a"),((8,5),"#d02020"),((8,7),"#ff3a3a"),((8,9),"#3a6aff"),((7,10),"#2a4ad0"),((3,8),"#ff3a3a"),((4,10),"#3a6aff"),((12,8),"#3a6aff"),((13,9),"#ff3a3a"),((10,1),"#ff6060"),((3,3),"#6080ff")],
+ "radiant": [((10,0),"#fff27a"),((11,1),"#ffe040"),((4,1),"#fff27a"),((15,4),"#ffe040"),((0,4),"#fff27a"),((1,12),"#ffe040"),((14,12),"#fff27a"),((8,5),"#fffbe0"),((12,7),"#fffbe0"),((2,7),"#fffbe0")],
+}
+
+
+def am_icon(kind):
+    pal = AM_RADIANT if kind == "radiant" else AM_PURPLE
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    for y, r in enumerate(AM_BASE):
+        for x, ch in enumerate(r):
+            if ch != ".":
+                im.putpixel((x, y), hx(pal[ch]))
+    for (x, y), c in AM_OVER[kind]:
+        im.putpixel((x, y), hx(c))
+    return im
+
+
 def gen_amethysts():
-    charged = ["#24103e", "#4c2482", "#8a4ad8", "#b886ff", "#e2c8ff", "#fbf2ff"]
-    radiant = ["#3a1a40", "#8a4aa8", "#e08ae8", "#ffc4f4", "#fff0fc", "#ffffff"]
-    save(amethyst(charged), NS, "textures", "item", "charged_amethyst.png")
-    save(amethyst(radiant, "#ffe27a"), NS, "textures", "item", "radiant_amethyst.png")
-    for n in ("charged_amethyst", "radiant_amethyst"):
+    names = {"charged": "charged_amethyst", "conc": "charged_amethyst_conc", "inf": "charged_amethyst_inf", "radiant": "radiant_amethyst"}
+    for kind, n in names.items():
+        save(am_icon(kind), NS, "textures", "item", n + ".png")
         dump({"parent": "minecraft:item/generated", "textures": {"layer0": "questglyphs:item/" + n}}, NS, "models", "item", n + ".json")
         item_def(n, "questglyphs:item/" + n)
 
