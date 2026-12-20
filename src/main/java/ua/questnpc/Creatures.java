@@ -152,6 +152,13 @@ final class Creatures implements Listener {
         int abilityCd = 8;
         String repFaction = "";
         int repGain = 0;
+        /** 0.25: модель BetterModel (назва .bbmodel без розширення; порожньо = ванільний вигляд). */
+        String model = "";
+        /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
+        String naturalBiomes = "";
+        boolean naturalWater;
+        double naturalChance = 10.0;
+        int naturalMax = 2;
     }
 
     static final class Spawner {
@@ -208,6 +215,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMercs, 40L, 10L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickBars, 40L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickAbilities, 60L, 20L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickNatural, 200L, 200L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
@@ -375,6 +383,11 @@ final class Creatures implements Listener {
                 d.repFaction = s.getString("rep-faction", "");
                 d.repGain = s.getInt("rep-gain", 0);
                 d.hitEffect = s.getString("hit-effect", "");
+                d.model = s.getString("model", "");
+                d.naturalBiomes = s.getString("natural.biomes", "");
+                d.naturalWater = s.getBoolean("natural.water", false);
+                d.naturalChance = s.getDouble("natural.chance", 10.0);
+                d.naturalMax = Math.max(1, s.getInt("natural.max", 2));
                 d.commands = new ArrayList<>(s.getStringList("commands"));
                 List<String> g = s.getStringList("gear");
                 for (int i = 0; i < 6 && i < g.size(); i++) {
@@ -484,6 +497,13 @@ final class Creatures implements Listener {
             y.set(b + "rep-faction", d.repFaction);
             y.set(b + "rep-gain", d.repGain);
             y.set(b + "hit-effect", d.hitEffect);
+            y.set(b + "model", d.model.isEmpty() ? null : d.model);
+            if (!d.naturalBiomes.isEmpty()) {
+                y.set(b + "natural.biomes", d.naturalBiomes);
+                y.set(b + "natural.water", d.naturalWater);
+                y.set(b + "natural.chance", d.naturalChance);
+                y.set(b + "natural.max", d.naturalMax);
+            }
             y.set(b + "commands", d.commands);
             y.set(b + "gear", List.of(d.gear));
             List<String> drops = new ArrayList<>();
@@ -629,7 +649,254 @@ final class Creatures implements Listener {
             BossBar bar = BossBar.bossBar(QuestNPC.colored(d.name), 1.0f, BossBar.Color.RED, BossBar.Overlay.PROGRESS);
             bars.put(le.getUniqueId(), bar);
         }
+        if (!d.model.isBlank()) {
+            applyModel(le, d.model);
+        }
         return le;
+    }
+
+    // ======================= 0.25: моделі BetterModel =======================
+
+    private Boolean bmOk;
+    private java.lang.reflect.Method bmModel;
+    private java.lang.reflect.Method bmAdapt;
+    private java.lang.reflect.Method bmCreate;
+    private java.lang.reflect.Method bmRegistry;
+
+    private boolean bm() {
+        if (bmOk != null) {
+            return bmOk;
+        }
+        org.bukkit.plugin.Plugin bp = Bukkit.getPluginManager().getPlugin("BetterModel");
+        if (bp == null || !bp.isEnabled()) {
+            return false;
+        }
+        bmOk = false;
+        try {
+            ClassLoader cl = bp.getClass().getClassLoader();
+            Class<?> api = Class.forName("kr.toxicity.model.api.BetterModel", true, cl);
+            Class<?> adapter = Class.forName("kr.toxicity.model.api.bukkit.platform.BukkitAdapter", true, cl);
+            Class<?> renderer = Class.forName("kr.toxicity.model.api.data.renderer.ModelRenderer", true, cl);
+            Class<?> platEnt = Class.forName("kr.toxicity.model.api.platform.PlatformEntity", true, cl);
+            bmModel = api.getMethod("modelOrNull", String.class);
+            bmRegistry = api.getMethod("registryOrNull", UUID.class);
+            bmAdapt = adapter.getMethod("adapt", Entity.class);
+            bmCreate = renderer.getMethod("create", platEnt);
+            bmOk = true;
+            pl.getLogger().info("BetterModel знайдено: вороги можуть мати 3D-моделі.");
+        } catch (ReflectiveOperationException ex) {
+            pl.getLogger().warning("BetterModel: не вдалося підключитися (" + ex.getMessage() + ")");
+        }
+        return bmOk;
+    }
+
+    /** Накладає модель BetterModel на істоту. Повертає трекер (Object) або null. */
+    private Object applyModel(LivingEntity le, String model) {
+        if (!bm()) {
+            return null;
+        }
+        try {
+            Object r = bmModel.invoke(null, model);
+            if (r == null) {
+                pl.getLogger().warning("BetterModel: моделі «" + model + "» немає (поклади " + model + ".bbmodel у plugins/BetterModel/models і перезапусти).");
+                return null;
+            }
+            return bmCreate.invoke(r, bmAdapt.invoke(null, le));
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            pl.getLogger().warning("BetterModel: не вдалося накласти модель " + model + ": " + ex);
+            return null;
+        }
+    }
+
+    /** Програє анімацію (напр. attack) на моделі істоти, якщо вона є. */
+    private void animate(Entity en, String anim) {
+        if (!bm()) {
+            return;
+        }
+        try {
+            Object reg = bmRegistry.invoke(null, en.getUniqueId());
+            if (reg == null) {
+                return;
+            }
+            for (java.lang.reflect.Method m : reg.getClass().getMethods()) {
+                if (m.getName().equals("trackers") && m.getParameterCount() == 0) {
+                    Object col = m.invoke(reg);
+                    if (col instanceof Iterable<?> it) {
+                        for (Object t : it) {
+                            t.getClass().getMethod("animate", String.class).invoke(t, anim);
+                        }
+                    }
+                    return;
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+    }
+
+    /** Після завантаження чанка повертаємо моделі, якщо BetterModel їх не відновив сам. */
+    @EventHandler
+    public void onEntitiesLoad(org.bukkit.event.world.EntitiesLoadEvent e) {
+        if (!bm()) {
+            return;
+        }
+        for (Entity en : e.getEntities()) {
+            if (!(en instanceof LivingEntity le)) {
+                continue;
+            }
+            String did = le.getPersistentDataContainer().get(keyDef, PersistentDataType.STRING);
+            Def d = did == null ? null : defs.get(did);
+            if (d == null || d.model.isBlank()) {
+                continue;
+            }
+            try {
+                if (bmRegistry.invoke(null, le.getUniqueId()) == null) {
+                    applyModel(le, d.model);
+                }
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onModelAttack(EntityDamageByEntityEvent e) {
+        Entity dm = e.getDamager();
+        String did = dm.getPersistentDataContainer().get(keyDef, PersistentDataType.STRING);
+        Def d = did == null ? null : defs.get(did);
+        if (d != null && !d.model.isBlank()) {
+            animate(dm, "attack");
+        }
+    }
+
+    // ======================= 0.25: природний спавн =======================
+
+    private final Set<UUID> natural = new HashSet<>();
+
+    private static boolean biomeOk(String biome, String spec) {
+        boolean any = false;
+        boolean hit = false;
+        for (String raw : spec.toLowerCase(Locale.ROOT).split("[,;\\s]+")) {
+            if (raw.isBlank()) {
+                continue;
+            }
+            if (raw.startsWith("!")) {
+                if (biome.contains(raw.substring(1))) {
+                    return false;
+                }
+            } else {
+                any = true;
+                hit |= raw.equals("*") || biome.contains(raw);
+            }
+        }
+        return !any || hit;
+    }
+
+    private void tickNatural() {
+        if (!pl.getConfig().getBoolean("creatures.natural-spawn", true)) {
+            return;
+        }
+        natural.removeIf(u -> {
+            Entity en = Bukkit.getEntity(u);
+            if (en == null || !en.isValid()) {
+                return true;
+            }
+            for (Player p : en.getWorld().getPlayers()) {
+                if (p.getLocation().distanceSquared(en.getLocation()) < 96 * 96) {
+                    return false;
+                }
+            }
+            en.remove();
+            return true;
+        });
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        for (Def d : defs.values()) {
+            if (d.naturalBiomes.isBlank() || d.ally) {
+                continue;
+            }
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (p.getGameMode() == org.bukkit.GameMode.SPECTATOR || p.getWorld().getEnvironment() != World.Environment.NORMAL) {
+                    continue;
+                }
+                int near = 0;
+                for (UUID u : natural) {
+                    Entity en = Bukkit.getEntity(u);
+                    if (en != null && en.getWorld() == p.getWorld() && d.id.equals(defIdOf(en))
+                            && en.getLocation().distanceSquared(p.getLocation()) < 64 * 64) {
+                        near++;
+                    }
+                }
+                if (near >= d.naturalMax || r.nextDouble() * 100.0 >= d.naturalChance) {
+                    continue;
+                }
+                double ang = r.nextDouble(Math.PI * 2);
+                double dist = 20 + r.nextDouble() * 28;
+                int x = (int) Math.floor(p.getLocation().getX() + Math.cos(ang) * dist);
+                int z = (int) Math.floor(p.getLocation().getZ() + Math.sin(ang) * dist);
+                World w = p.getWorld();
+                if (!w.isChunkLoaded(x >> 4, z >> 4)) {
+                    continue;
+                }
+                Block top = w.getHighestBlockAt(x, z, org.bukkit.HeightMap.MOTION_BLOCKING);
+                Location at;
+                if (d.naturalWater) {
+                    if (top.getType() != Material.WATER || top.getRelative(0, -1, 0).getType() != Material.WATER) {
+                        continue;
+                    }
+                    at = top.getRelative(0, -1, 0).getLocation().add(0.5, 0, 0.5);
+                } else {
+                    if (!top.getType().isSolid()) {
+                        continue;
+                    }
+                    Block feet = top.getRelative(0, 1, 0);
+                    if (!feet.isPassable() || feet.isLiquid() || !feet.getRelative(0, 1, 0).isPassable()) {
+                        continue;
+                    }
+                    at = feet.getLocation().add(0.5, 0, 0.5);
+                }
+                if (!biomeOk(at.getBlock().getBiome().getKey().getKey(), d.naturalBiomes)) {
+                    continue;
+                }
+                LivingEntity le = spawn(d, at, null, null);
+                if (le != null) {
+                    natural.add(le.getUniqueId());
+                    le.setPersistent(false);
+                }
+            }
+        }
+    }
+
+    /** Готові вороги, які адмін створює однією командою. */
+    private Def preset(String id) {
+        if (!id.equals("water_elemental")) {
+            return null;
+        }
+        Def d = new Def();
+        d.id = id;
+        d.name = "&#3aa0e0Водяний Елементаль";
+        d.type = "DROWNED";
+        d.health = 80;
+        d.damage = 7;
+        d.armor = 6;
+        d.speed = 0.26;
+        d.xp = 30;
+        d.noBurn = true;
+        d.hitEffect = "SLOWNESS:3:1";
+        d.abilities = "pull,snare,push";
+        d.abilityCd = 10;
+        d.model = "water_elemental";
+        d.naturalBiomes = "!ocean,!beach";
+        d.naturalWater = true;
+        d.naturalChance = 6.0;
+        d.naturalMax = 2;
+        d.sayAttack = new ArrayList<>(List.of("&3*булькає й закручує воду*", "&3*вода довкола тебе стає важкою*"));
+        d.sayDeath = new ArrayList<>(List.of("&3*розпадається на бризки*"));
+        d.drops.add(Drop.parse("100|1|3||PRISMARINE_SHARD||"));
+        d.drops.add(Drop.parse("45|1|2||PRISMARINE_CRYSTALS||"));
+        d.drops.add(Drop.parse("30|1|1||GLOW_INK_SAC||"));
+        d.drops.add(Drop.parse("15|1|2||AMETHYST_SHARD||"));
+        d.drops.add(Drop.parse("4|1|1||NAUTILUS_SHELL||"));
+        d.drops.add(Drop.parse("0.5|1|1||HEART_OF_THE_SEA||"));
+        d.drops.removeIf(java.util.Objects::isNull);
+        return d;
     }
 
     private Location scatter(Spawner s) {
@@ -746,6 +1013,7 @@ final class Creatures implements Listener {
 
     private void tickAbilities() {
         java.util.Set<UUID> ids = new java.util.HashSet<>(bars.keySet());
+        ids.addAll(natural);
         for (Spawner sp : spawners.values()) {
             ids.addAll(sp.alive);
         }
@@ -2373,6 +2641,12 @@ final class Creatures implements Listener {
         }
         d.phases = ph;
         d.abilityCd = Math.max(2, intOf(v.apply("abilcd"), 8));
+        d.model = QuestNPC.clean(v.apply("model"), "").toLowerCase(Locale.ROOT);
+        if (!d.ally) {
+            d.naturalBiomes = QuestNPC.clean(v.apply("nat"), "").toLowerCase(Locale.ROOT);
+            d.naturalChance = Math.max(0.0, Math.min(100.0, dbl(v.apply("natc"), d.naturalChance)));
+            d.naturalMax = Math.max(1, Math.min(20, intOf(v.apply("natm"), d.naturalMax)));
+        }
         d.repFaction = Reputation.key(QuestNPC.clean(v.apply("repf"), ""));
         d.repGain = intOf(v.apply("repg"), 0);
         d.skin = QuestNPC.clean(v.apply("cskin"), "");
@@ -2404,6 +2678,12 @@ final class Creatures implements Listener {
         in.add(pl.line("abil", "Здібності (зручніше - кнопкою «Здібності боса»): push відштовх., pull притяг., smash удар, teleport, snare пастка, leap стрибок, heal, shield щит, bolt блискавка", d.abilities, 60));
         in.add(pl.block("phases", "Фази боса, по рядку: % здоров'я|дія|значення. Дії: summon (id ворога:кількість), say (текст), abilities (список), speed (множник), heal (% здоров'я), shield (секунди). Приклад: 50|summon|zombie_guard:2", String.join("\n", d.phases), 600));
         in.add(pl.line("abilcd", "Перезарядка здібностей, секунди", String.valueOf(d.abilityCd), 4));
+        in.add(pl.line("model", "3D-модель BetterModel: назва .bbmodel (порожньо = ванільний вигляд)", d.model, 40));
+        if (!d.ally) {
+            in.add(pl.line("nat", "Природний спавн: біоми через кому (river, swamp...; !ocean виключає; * = будь-який; порожньо = вимкнено)", d.naturalBiomes, 80));
+            in.add(pl.line("natc", "Природний спавн: шанс кожні 10 с біля гравця, %", fmt(d.naturalChance), 6));
+            in.add(pl.line("natm", "Природний спавн: максимум біля одного гравця", String.valueOf(d.naturalMax), 3));
+        }
         in.add(pl.line("repf", "Репутація за вбивство: фракція (порожньо = без)", d.repFaction, 30));
         in.add(pl.line("repg", "Репутація за вбивство: очки (може бути від'ємним)", String.valueOf(d.repGain), 6));
         in.add(pl.block("cmds", "Команди при смерті ({player} = той, хто бив), по рядку", String.join("\n", d.commands), 400));
@@ -2442,6 +2722,14 @@ final class Creatures implements Listener {
             save();
             openEditor(p, d);
         })));
+        if (!d.ally) {
+            b.add(pl.btn("Природний спавн у воді: " + onOff(d.naturalWater), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.naturalWater = !d.naturalWater;
+                save();
+                openEditor(p, d);
+            })));
+        }
         b.add(pl.btn("Шкала здоров'я (бос): " + onOff(d.boss), v -> pl.sync(() -> {
             applyFields(p, d, v);
             d.boss = !d.boss;
@@ -2896,6 +3184,21 @@ final class Creatures implements Listener {
                     return true;
                 }
                 openList(p);
+                return true;
+            }
+            case "preset" -> {
+                if (a.length < 2) {
+                    s.sendMessage("§e/mizkoprav preset water_elemental §7- створити готового ворога (перезаписує, якщо вже є)");
+                    return true;
+                }
+                Def d = preset(a[1].toLowerCase(Locale.ROOT));
+                if (d == null) {
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental");
+                    return true;
+                }
+                defs.put(d.id, d);
+                save();
+                s.sendMessage("§aСтворено ворога §f" + d.id + "§a. Глянути: §f/mizkoprav spawn " + d.id + "§a, налаштувати: §f/mizkoprav enemies");
                 return true;
             }
             case "spawners" -> {
