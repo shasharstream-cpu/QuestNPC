@@ -64,6 +64,9 @@ final class Wisteria implements Listener {
     private final Random rnd = new Random();
     private BukkitTask task;
     private long tickNo;
+    /** Коли гравцю почала звучати пісня вістерії (мс). */
+    private final java.util.Map<UUID, Long> music = new java.util.HashMap<>();
+    static final String SONG = "questmagic:wisteria.ambient";
 
     Wisteria(Magic pl) {
         this.pl = pl;
@@ -533,13 +536,23 @@ final class Wisteria implements Listener {
 
     // ================================================================== ритуал пробудження
 
+    List<String> offeringIds() {
+        return offerings();
+    }
+
+    /** Чи стоїть поруч уже пробуджена вістерія (серце в межах кількох блоків від стовбура). */
+    boolean awakenedNear(Location tree) {
+        Block base = trunkNear(tree);
+        return base != null && coreNear(base.getLocation()) != null;
+    }
+
     private List<String> offerings() {
         List<String> l = cfg().getStringList("awakening.offerings");
         return l.isEmpty() ? List.of("nether_star", "glyph:light", "sigil:berkano", "sigil:ingwaz") : l;
     }
 
     /** Чим є предмет як дар: nether_star, glyph:<потік>, sigil:<id>, або назва ванільного матеріалу. */
-    private String offerId(ItemStack it) {
+    String offerId(ItemStack it) {
         if (it == null || it.isEmpty()) {
             return null;
         }
@@ -611,68 +624,17 @@ final class Wisteria implements Listener {
      * Сигіл Беркана, Сигіл Інгваз), уночі дерево пробуджується. Шифт+ПКМ порожньою рукою - забрати дари.
      */
     private void awakening(PlayerInteractEvent e, Player p, Block b, ItemStack hand) {
-        if (!isWisteria(b)) {
+        if (!isWisteria(b) || !hand.getType().isAir()) {
             return;
         }
+        e.setCancelled(true);
         Block base = b;
         while (isTrunk(base.getRelative(BlockFace.DOWN))) {
             base = base.getRelative(BlockFace.DOWN);
         }
         ItemDisplay mark = offerNear(base.getLocation());
-        List<String> need = offerings();
-        String id = offerId(hand);
-        if (id != null && need.contains(id)) {
-            e.setCancelled(true);
-            if (mark == null) {
-                Location c = base.getLocation().add(0.5, 0.5, 0.5);
-                mark = base.getWorld().spawn(c, ItemDisplay.class, d -> {
-                    d.setPersistent(true);
-                    d.getPersistentDataContainer().set(offer, PersistentDataType.STRING, "");
-                });
-            }
-            List<String> got = offered(mark);
-            if (got.contains(id)) {
-                pl.actionbar(p, "&7Цей дар гліцинія вже прийняла.");
-                return;
-            }
-            ItemStack one = hand.clone();
-            one.setAmount(1);
-            got.add(id);
-            mark.getPersistentDataContainer().set(offer, PersistentDataType.STRING, String.join(";", got));
-            int idx = got.size() - 1;
-            double ang = idx * Math.PI * 2 / Math.max(1, need.size());
-            Location at = mark.getLocation().clone().add(Math.cos(ang) * 1.4, 1.2 + 0.3 * (idx % 2), Math.sin(ang) * 1.4);
-            mark.getWorld().spawn(at, ItemDisplay.class, d -> {
-                d.setItemStack(one);
-                d.setPersistent(true);
-                d.setBillboard(Display.Billboard.VERTICAL);
-                d.setBrightness(new Display.Brightness(15, 15));
-                d.setTransformation(new Transformation(new Vector3f(), new AxisAngle4f(), new Vector3f(0.45f), new AxisAngle4f()));
-                d.getPersistentDataContainer().set(gift, PersistentDataType.BYTE, (byte) 1);
-            });
-            if (p.getGameMode() != GameMode.CREATIVE) {
-                hand.setAmount(hand.getAmount() - 1);
-            }
-            p.swingMainHand();
-            at.getWorld().playSound(at, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 0.7f + 0.15f * idx);
-            at.getWorld().spawnParticle(Particle.DUST, at, 12, 0.2, 0.2, 0.2, 0, new Particle.DustOptions(Color.fromRGB(0xC8A0FF), 1f));
-            List<String> left = new ArrayList<>(need);
-            left.removeAll(got);
-            if (left.isEmpty()) {
-                p.sendMessage(MagicItems.text(night(b.getWorld())
-                        ? "&#c8a0ffГліцинія прийняла всі дари. Вона прокидається..."
-                        : "&#c8a0ffГліцинія прийняла всі дари. Вона прокинеться, щойно настане ніч."));
-                if (night(b.getWorld())) {
-                    ItemDisplay m = mark;
-                    Bukkit.getScheduler().runTaskLater(pl.plugin, () -> awaken(m), 40L);
-                }
-            } else {
-                pl.actionbar(p, "&#c8a0ffДар прийнято. &7Ще бракує: &f" + String.join(", ", left.stream().map(this::offerTitle).toList()));
-            }
-            return;
-        }
-        if (hand.getType().isAir() && p.isSneaking() && mark != null) {
-            e.setCancelled(true);
+        if (mark != null && p.isSneaking()) {
+            // старі дари, принесені до стовбура, повертаються
             for (Entity en : mark.getWorld().getNearbyEntities(mark.getLocation(), 2.5, 3, 2.5)) {
                 if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(gift, PersistentDataType.BYTE)) {
                     for (ItemStack l : p.getInventory().addItem(d.getItemStack()).values()) {
@@ -682,18 +644,11 @@ final class Wisteria implements Listener {
                 }
             }
             mark.remove();
-            pl.actionbar(p, "&7Ти забрав дари.");
             return;
         }
-        if (hand.getType().isAir()) {
-            e.setCancelled(true);
-            List<String> got = mark != null ? offered(mark) : List.of();
-            List<String> left = new ArrayList<>(need);
-            left.removeAll(got);
-            p.sendMessage(MagicItems.text("&#c8a0ffГліцинія дрімає. &7Щоб пробудити її, принеси дари (ПКМ ними по стовбуру):"));
-            p.sendMessage(MagicItems.text("&7" + String.join(", ", need.stream().map(x -> (got.contains(x) ? "&a✔ " : "&f") + offerTitle(x) + "&7").toList())
-                    + ". Пробудження - лише вночі."));
-        }
+        p.sendMessage(MagicItems.text("&#c8a0ffГліцинія дрімає. &7Щоб пробудити її, постав поруч Ритуальний Вівтар і розклади на ньому:"));
+        p.sendMessage(MagicItems.text("&f" + String.join("&7, &f", offerings().stream().map(this::offerTitle).toList())
+                + "&7. Потім уночі - ПКМ стилусом по вівтарю."));
     }
 
     /** Пробудження: грона світяться, у кроні зʼявляється світло, біля коріння - серце для ритуалу аметистів. */
@@ -710,38 +665,126 @@ final class Wisteria implements Listener {
             }
         }
         mark.remove();
-        int lights = 0;
+        awakenTree(c.getBlock());
+    }
+
+    /**
+     * Перетворення на Пробуджену вістерію: листя розквітає, грона світяться й густішають, у кроні - світло,
+     * біля коріння - серце для ритуалу аметистів, і звучить її пісня.
+     */
+    void awakenTree(Block base) {
+        World w = base.getWorld();
+        Location c = base.getLocation().add(0.5, 0.5, 0.5);
+        Random r = new Random();
+        Set<String> withCluster = new HashSet<>();
         for (Entity en : w.getNearbyEntities(c.clone().add(0, 5, 0), 12, 9, 12)) {
-            if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(cluster, PersistentDataType.STRING)) {
+            if (en instanceof ItemDisplay d && isCluster(d)) {
                 d.setBrightness(new Display.Brightness(15, 15));
-                if (lights < 5 && rnd.nextInt(4) == 0) {
-                    String[] xyz = d.getPersistentDataContainer().get(cluster, PersistentDataType.STRING).split(",");
-                    Block leaf = w.getBlockAt(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]) + 1, Integer.parseInt(xyz[2]));
-                    if (isLeaf(leaf)) {
+                withCluster.add(d.getPersistentDataContainer().get(cluster, PersistentDataType.STRING));
+            }
+        }
+        int lights = 0;
+        for (int x = -11; x <= 11; x++) {
+            for (int z = -11; z <= 11; z++) {
+                for (int y = 1; y <= 14; y++) {
+                    Block leaf = base.getRelative(x, y, z);
+                    if (!isLeaf(leaf)) {
+                        continue;
+                    }
+                    if (r.nextDouble() < 0.6) {
+                        leaf.setType(Material.FLOWERING_AZALEA_LEAVES, false);
+                        if (leaf.getBlockData() instanceof Leaves lv) {
+                            lv.setPersistent(true);
+                            leaf.setBlockData(lv, false);
+                        }
+                    }
+                    boolean airBelow = leaf.getRelative(BlockFace.DOWN).getType().isAir();
+                    if (airBelow && !withCluster.contains(posKey(leaf)) && r.nextDouble() < 0.5) {
+                        spawnCluster(leaf, true, r, 1 + r.nextInt(2));
+                    } else if (!airBelow && lights < 6 && r.nextInt(14) == 0) {
                         leaf.setType(Material.SHROOMLIGHT, false);
                         lights++;
                     }
                 }
             }
         }
-        Block base = c.getBlock();
         if (!isTrunk(base)) {
             base.setType(mat("wood", Material.DARK_OAK_WOOD), false);
         }
-        w.spawn(base.getLocation().add(0.5, 0.5, 0.5), ItemDisplay.class, d -> {
+        w.spawn(c, ItemDisplay.class, d -> {
             d.setPersistent(true);
             d.getPersistentDataContainer().set(core, PersistentDataType.BYTE, (byte) 1);
         });
         w.strikeLightningEffect(c.clone().add(0, 6, 0));
-        w.spawnParticle(Particle.DUST, c.clone().add(0, 4, 0), 120, 4, 2, 4, 0, new Particle.DustOptions(Color.fromRGB(0xC8A0FF), 1.4f));
-        w.spawnParticle(Particle.END_ROD, c.clone().add(0, 3, 0), 60, 2, 2, 2, 0.05);
+        w.spawnParticle(Particle.DUST, c.clone().add(0, 4, 0), 160, 5, 2.5, 5, 0, new Particle.DustOptions(Color.fromRGB(0xC8A0FF), 1.4f));
+        w.spawnParticle(Particle.END_ROD, c.clone().add(0, 3, 0), 80, 3, 2, 3, 0.05);
         w.playSound(c, Sound.BLOCK_BEACON_ACTIVATE, 1.5f, 0.8f);
         w.playSound(c, Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 1.5f, 0.6f);
         for (Player pp : w.getPlayers()) {
             if (pp.getLocation().distanceSquared(c) < 48 * 48) {
                 pp.sendMessage(MagicItems.text("&#c8a0ffГліцинія розплющила очі. &7Тепер це Пробуджена вістерія: підвісь на її гілки аметист."));
+                music.remove(pp.getUniqueId()); // пісня почнеться одразу
             }
         }
+    }
+
+    /** Знаходить основу стовбура гліцинії біля точки (колона з найбільшою кількістю деревини). */
+    Block trunkNear(Location at) {
+        Block best = null;
+        int bestN = 0;
+        Block o = at.getBlock();
+        for (int x = -6; x <= 6; x++) {
+            for (int z = -6; z <= 6; z++) {
+                int n = 0;
+                Block low = null;
+                for (int y = -12; y <= 4; y++) {
+                    Block b = o.getRelative(x, y, z);
+                    if (isTrunk(b)) {
+                        n++;
+                        if (low == null) {
+                            low = b;
+                        }
+                    }
+                }
+                if (n > bestN) {
+                    bestN = n;
+                    best = low;
+                }
+            }
+        }
+        return bestN >= 3 ? best : null;
+    }
+
+    /** Перший обряд Вівтаря: дари збігаються - найближча гліцинія прокидається. */
+    /** 0 - це не дари пробудження; 1 - дари, але не вийшло (повідомлено); 2 - гліцинія прокинулась. */
+    int altarAwaken(Player p, Location tree, List<ItemStack> on) {
+        List<String> need = new ArrayList<>(offerings());
+        if (on.size() != need.size()) {
+            return 0;
+        }
+        for (ItemStack it : on) {
+            if (it.getAmount() != 1 || !need.remove(offerId(it))) {
+                return 0;
+            }
+        }
+        Block base = trunkNear(tree);
+        if (base == null) {
+            pl.actionbar(p, "&cНе вдалося знайти стовбур гліцинії поруч.");
+            return 1;
+        }
+        if (coreNear(base.getLocation()) != null) {
+            pl.actionbar(p, "&7Ця гліцинія вже пробуджена.");
+            return 1;
+        }
+        if (!night(base.getWorld())) {
+            pl.actionbar(p, "&7Гліцинія спить міцно: обряд пробудження можливий лише вночі.");
+            return 1;
+        }
+        if (!pl.table.payStylus(p, p.getInventory().getItemInMainHand(), cfg().getDouble("awakening.energy", 50))) {
+            return 1;
+        }
+        awakenTree(base);
+        return 2;
     }
 
     private void status(Player p, ItemDisplay heart, List<ItemDisplay> mine) {
@@ -803,6 +846,7 @@ final class Wisteria implements Listener {
 
     private void tick() {
         tickNo++;
+        song();
         Set<UUID> seen = new HashSet<>();
         double perMin = Math.max(0, cfg().getDouble("ritual.night-charge-per-minute", 6));
         for (Player p : Bukkit.getOnlinePlayers()) {
@@ -821,6 +865,38 @@ final class Wisteria implements Listener {
                         && offered(d).containsAll(offerings())) {
                     awaken(d);
                 }
+            }
+        }
+    }
+
+    /** Пісня Пробудженої вістерії: петля, поки гравець поруч із серцем; стихає, коли відходить. */
+    private void song() {
+        if (!cfg().getBoolean("music.enabled", true)) {
+            return;
+        }
+        double near = cfg().getDouble("music.radius", 24);
+        long len = (long) (cfg().getDouble("music.length-seconds", 48) * 1000);
+        long now = System.currentTimeMillis();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            ItemDisplay heart = null;
+            for (Entity en : p.getNearbyEntities(near, near, near)) {
+                if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(core, PersistentDataType.BYTE)) {
+                    heart = d;
+                    break;
+                }
+            }
+            Long started = music.get(p.getUniqueId());
+            if (heart == null) {
+                if (started != null) {
+                    p.stopSound(SONG, org.bukkit.SoundCategory.AMBIENT);
+                    music.remove(p.getUniqueId());
+                }
+                continue;
+            }
+            if (started == null || now - started >= len) {
+                p.playSound(heart.getLocation().clone().add(0, 3, 0), SONG, org.bukkit.SoundCategory.AMBIENT,
+                        (float) Math.max(0.1, cfg().getDouble("music.volume", 1.5)), 1f);
+                music.put(p.getUniqueId(), now);
             }
         }
     }

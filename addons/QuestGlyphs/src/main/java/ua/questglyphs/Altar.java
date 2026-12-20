@@ -171,6 +171,20 @@ final class Altar {
             m.actionbar(p, "&7Спершу розклади на вівтарі компоненти.");
             return;
         }
+        // перший обряд: дари пробудження (Зірка Незеру, гліф «Світло», Беркана, Інгваз) будять гліцинію
+        int aw = m.wisteria.altarAwaken(p, tree, list);
+        if (aw == 2) {
+            save(d, List.of());
+            refresh(b, d);
+            Location top = b.getLocation().add(1.0, 1.5, 1.0);
+            Vector v = tree.toVector().subtract(top.toVector());
+            for (double s = 0; s <= 1; s += 0.04) {
+                b.getWorld().spawnParticle(Particle.END_ROD, top.clone().add(v.clone().multiply(s)), 1, 0, 0, 0, 0);
+            }
+        }
+        if (aw != 0) {
+            return;
+        }
         Seals.Recipe r = m.seals == null ? null : m.seals.match(list);
         if (r == null) {
             m.actionbar(p, "&7Гліцинія не впізнає цього поєднання. Нічого не сталося.");
