@@ -36,6 +36,67 @@ FURNITURE = [
 ]
 
 
+# Вівтар 2×2: Bedrock не малює блок більший за ~1×1, тож модель ріжемо на 4 чверті (кожна - свій стан jigsaw).
+# Модель вівтаря - 16 одиниць на 2 блоки (на Java дисплей ×2), тож чверть = 8×8 одиниць, розтягнута ×2.
+BIG = [("ritual_altar", "block/ritual_altar", "Ритуальний Вівтар", ["west_up", "east_up", "north_up", "south_up"], 3)]
+UVAX = {  # грань -> (вісь u, напрям), (вісь v, напрям) у координатах Java-моделі
+    "north": ((0, -1), (1, -1)), "south": ((0, 1), (1, -1)), "east": ((2, -1), (1, -1)),
+    "west": ((2, 1), (1, -1)), "up": ((0, 1), (2, 1)), "down": ((0, 1), (2, -1))}
+
+
+def clip_uv(uv, ax_u, ax_v, f, t, nf, nt):
+    u0, v0, u1, v1 = uv
+    out = [u0, v0, u1, v1]
+    for (axis, sgn), (i0, i1) in ((ax_u, (0, 2)), (ax_v, (1, 3))):
+        a, b = f[axis], t[axis]
+        if b - a <= 0 or (nf[axis] == a and nt[axis] == b):
+            continue
+        lo, hi = uv[i0], uv[i1]
+        if sgn > 0:
+            out[i0] = lo + (nf[axis] - a) / (b - a) * (hi - lo)
+            out[i1] = lo + (nt[axis] - a) / (b - a) * (hi - lo)
+        else:
+            out[i0] = lo + (b - nt[axis]) / (b - a) * (hi - lo)
+            out[i1] = lo + (b - nf[axis]) / (b - a) * (hi - lo)
+    return [round(x, 4) for x in out]
+
+
+def split_big(model, qx, qz):
+    """Чверть моделі 2×2: елементи без повороту обрізаються по межі чверті, з поворотом - ідуть туди, де їхній центр."""
+    x0, z0 = qx * 8, qz * 8
+    els = []
+    for e in model["elements"]:
+        f, t = e["from"], e["to"]
+        if "rotation" in e:
+            cx, cz = (f[0] + t[0]) / 2, (f[2] + t[2]) / 2
+            if (cx >= 8) != bool(qx) or (cz >= 8) != bool(qz):
+                continue
+            nf, nt = list(f), list(t)
+        else:
+            lo_x, hi_x = (-99, 8) if qx == 0 else (8, 99)
+            lo_z, hi_z = (-99, 8) if qz == 0 else (8, 99)
+            nf = [max(f[0], lo_x), f[1], max(f[2], lo_z)]
+            nt = [min(t[0], hi_x), t[1], min(t[2], hi_z)]
+            if nt[0] - nf[0] <= 0.001 or nt[2] - nf[2] <= 0.001:
+                continue
+        faces = {}
+        for name, fc in e["faces"].items():
+            # внутрішні грані на розрізі не потрібні
+            if (name == "east" and nt[0] < t[0]) or (name == "west" and nf[0] > f[0]) \
+                    or (name == "south" and nt[2] < t[2]) or (name == "north" and nf[2] > f[2]):
+                continue
+            fc2 = dict(fc)
+            if "rotation" not in e:
+                fc2["uv"] = clip_uv(fc["uv"], *UVAX[name], f, t, nf, nt)
+            faces[name] = fc2
+        sc = lambda v: [round((v[0] - x0) * 2, 4), round(v[1] * 2, 4), round((v[2] - z0) * 2, 4)]
+        e2 = {"from": sc(nf), "to": sc(nt), "faces": faces}
+        if "rotation" in e:
+            r = dict(e["rotation"]); r["origin"] = sc(r["origin"]); e2["rotation"] = r
+        els.append(e2)
+    return {"textures": model["textures"], "elements": els}
+
+
 def conv_cube(el, mat_of):
     f, t = el["from"], el["to"]
     size = [round(t[i] - f[i], 4) for i in range(3)]
@@ -82,8 +143,15 @@ def main():
     def mi(tex, lit=False):
         return {"texture": tex, "render_method": "alpha_test", "face_dimming": not lit, "ambient_occlusion": not lit}
 
-    for fid, mpath, title, state, light in FURNITURE:
-        m = json.load(open(mpath[1:] if mpath.startswith("@") else os.path.join(NS, "models", mpath + ".json")))
+    todo = [(fid, json.load(open(mpath[1:] if mpath.startswith("@") else os.path.join(NS, "models", mpath + ".json"))),
+             title, state, light) for fid, mpath, title, state, light in FURNITURE]
+    for fid, mpath, title, states, light in BIG:
+        whole = json.load(open(os.path.join(NS, "models", mpath + ".json")))
+        icon(whole, os.path.join(RP, "textures", "items", fid + ".png"))
+        items_tex["questglyphs." + fid] = {"textures": ["textures/items/" + fid]}
+        for i, (qx, qz) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1))):
+            todo.append((f"{fid}_{qx}{qz}", split_big(whole, qx, qz), title, states[i], light))
+    for fid, m, title, state, light in todo:
         mats = {}
         for key, ref in m["textures"].items():
             if key == "particle":
@@ -155,6 +223,7 @@ def main():
         return {"type": "definition", "model": "questglyphs:" + model, "bedrock_identifier": "questglyphs:" + model,
                 "display_name": name, "bedrock_options": {"icon": "questglyphs." + icon_name, "allow_offhand": True, **opts}}
     paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
+    paper += [d(fid, title, fid) for fid, _, title, _, _ in BIG]
     paper += [{"type": "definition", "model": "questmagic:seal_" + sid, "bedrock_identifier": "questmagic:seal_" + sid,
                "display_name": title, "bedrock_options": {"icon": "questmagic.seal_" + sid, "allow_offhand": True}}
               for sid, title in SEALS]

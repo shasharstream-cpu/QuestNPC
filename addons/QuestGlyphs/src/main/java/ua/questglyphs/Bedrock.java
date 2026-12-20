@@ -20,6 +20,7 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -33,14 +34,19 @@ import java.util.UUID;
 final class Bedrock implements Listener {
 
     /** Модель меблі -> стан jigsaw (так само в tools/build_bedrock.py). */
-    static final Map<String, String> FAKE = Map.of(
-            "glyph_table", "down_east",
-            "casket", "down_north",
-            "casket_charged", "down_south",
-            "casket_radiant", "down_west",
-            "concentrator", "up_east",
-            "infuser", "up_north",
-            "lightning_catcher", "up_south");
+    static final Map<String, String> FAKE = Map.ofEntries(
+            Map.entry("glyph_table", "down_east"),
+            Map.entry("casket", "down_north"),
+            Map.entry("casket_charged", "down_south"),
+            Map.entry("casket_radiant", "down_west"),
+            Map.entry("concentrator", "up_east"),
+            Map.entry("infuser", "up_north"),
+            Map.entry("lightning_catcher", "up_south"),
+            // Ритуальний Вівтар 2×2: чотири чверті моделі, по одній на блок (origin, +X, +Z, +X+Z)
+            Map.entry("ritual_altar_00", "west_up"),
+            Map.entry("ritual_altar_10", "east_up"),
+            Map.entry("ritual_altar_01", "north_up"),
+            Map.entry("ritual_altar_11", "south_up"));
 
     private final QuestGlyphs pl;
     private final Set<UUID> tracked = new HashSet<>();
@@ -98,6 +104,14 @@ final class Bedrock implements Listener {
         }
     }
 
+    private static BlockData jigsaw(String state) {
+        try {
+            return state == null ? null : Bukkit.createBlockData("minecraft:jigsaw[orientation=" + state + "]");
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
     private BlockData fakeOf(ItemDisplay d) {
         ItemStack it = d.getItemStack();
         String model = it != null && it.hasItemMeta() && it.getItemMeta().getItemModel() != null
@@ -118,6 +132,18 @@ final class Bedrock implements Listener {
     }
 
     private void send(Player p, ItemDisplay d) {
+        Furniture.Kind kind = pl.furniture.kindOf(d);
+        if (kind != null && kind.big()) {
+            String[] q = {"00", "10", "01", "11"};
+            List<Block> foot = pl.furniture.footprint(d, kind);
+            for (int i = 0; i < foot.size() && i < q.length; i++) {
+                BlockData fake = jigsaw(FAKE.get(kind.id + "_" + q[i]));
+                if (fake != null && foot.get(i).getType() == pl.furniture.base()) {
+                    p.sendBlockChange(foot.get(i).getLocation(), fake);
+                }
+            }
+            return;
+        }
         Block b = Furniture.blockOf(d);
         if (b.getType() != pl.furniture.base()) {
             return;
