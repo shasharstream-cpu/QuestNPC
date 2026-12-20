@@ -154,6 +154,41 @@ GRIDS["mara_hair"] = (dict(O="#08080c", h="#2c2a36", H="#4a4658", d="#16141c", t
 "......OhdOO.....",
 ".......OO......."])
 
+GRIDS["storm_link"] = (dict(O="#3a2410", c="#e08a4a", C="#f4b27a", d="#a85a2a", y="#fff27a", Y="#ffffff"), [
+"................",
+"...........y....",
+"....OOOO..yY....",
+"...OCccdO..y....",
+"..OCOOOOcO......",
+"..OcO..OcO......",
+"..OcO..OcdOOO...",
+"..OdcOOOcOCccO..",
+"...OdccdOCOOOcO.",
+"....OOOOcO..OcO.",
+".......OcO..OcO.",
+"..y....OdcOOcdO.",
+".yY.....OddcdO..",
+"..y......OOOO...",
+"................",
+"................"])
+GRIDS["storm_cloud"] = (dict(O="#2a3040", w="#c8d0e0", l="#9aa6c0", m="#6a7690", d="#465068", b="#7ab4ff", y="#fff27a"), [
+"................",
+"................",
+"......OOOO......",
+"....OOwwllOO....",
+"...OwwlllmmdO...",
+"..OwllllmmmdO...",
+".OwlllmmmmddOO..",
+".OlllmmmmdddddO.",
+".OmmmmmdddddddO.",
+"..OOddddyddOOO..",
+"....OOOOyOOO....",
+"...b...y...b....",
+"..b...yy..b..b..",
+".....y...b......",
+"...b....b...b...",
+"................"])
+
 
 def draw(key):
     pal, rows = GRIDS[key]

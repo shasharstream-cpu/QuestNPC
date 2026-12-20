@@ -174,6 +174,8 @@ final class Creatures implements Listener {
         boolean whirl;
         /** 0.26: мара - вночі приходить до безсонних, тікає від погляду, тисне зі спини, боїться світла й ліжка. */
         boolean mara;
+        /** 0.26: грозовий блукач - під плащем-хмарою дощ б'є струмом, кличе блискавку; ланцюги можна розірвати. */
+        boolean storm;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -243,6 +245,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickTroll, 43L, 10L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickWhirl, 44L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMara, 46L, 4L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickStorm, 47L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickVoice, 45L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
@@ -421,6 +424,7 @@ final class Creatures implements Listener {
                 d.troll = s.getBoolean("troll", false);
                 d.whirl = s.getBoolean("whirl", false);
                 d.mara = s.getBoolean("mara", false);
+                d.storm = s.getBoolean("storm", false);
                 d.naturalCave = s.getBoolean("natural.cave", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
@@ -544,6 +548,7 @@ final class Creatures implements Listener {
             y.set(b + "troll", d.troll ? Boolean.TRUE : null);
             y.set(b + "whirl", d.whirl ? Boolean.TRUE : null);
             y.set(b + "mara", d.mara ? Boolean.TRUE : null);
+            y.set(b + "storm", d.storm ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -1932,6 +1937,245 @@ final class Creatures implements Listener {
         }
     }
 
+
+    // ---------------- 0.26: Грозовий Блукач ----------------
+    private final Map<UUID, Integer> stormUnder = new HashMap<>();
+    private final Map<UUID, Long> stormBoltAt = new HashMap<>();
+    private final Map<UUID, Integer> stormChainHits = new HashMap<>();
+    private final Map<UUID, Long> stormFreed = new HashMap<>();
+    private long sTick;
+
+    private static boolean metalArmor(Player p) {
+        for (ItemStack a : p.getInventory().getArmorContents()) {
+            if (a != null && (a.getType().name().startsWith("IRON_") || a.getType().name().startsWith("COPPER_")
+                    || a.getType() == Material.CHAINMAIL_HELMET || a.getType() == Material.CHAINMAIL_CHESTPLATE
+                    || a.getType() == Material.CHAINMAIL_LEGGINGS || a.getType() == Material.CHAINMAIL_BOOTS)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Гравець під відкритим небом (над головою немає блоку). */
+    private static boolean underSky(Player p) {
+        Block head = p.getEyeLocation().getBlock();
+        return p.getWorld().getHighestBlockYAt(head.getX(), head.getZ()) <= head.getY();
+    }
+
+    private Location nearestRod(Location at, int r) {
+        Location best = null;
+        double bd = Double.MAX_VALUE;
+        for (int x = -r; x <= r; x++) {
+            for (int y = -4; y <= 6; y++) {
+                for (int z = -r; z <= r; z++) {
+                    Block b = at.getWorld().getBlockAt(at.getBlockX() + x, at.getBlockY() + y, at.getBlockZ() + z);
+                    if (b.getType().name().endsWith("LIGHTNING_ROD")) {
+                        double d2 = b.getLocation().distanceSquared(at);
+                        if (d2 < bd) {
+                            bd = d2;
+                            best = b.getLocation().add(0.5, 1, 0.5);
+                        }
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private void tickStorm() {
+        sTick++;
+        long now = System.currentTimeMillis();
+        boolean second = sTick % 4 == 0;
+        double radius = pl.getConfig().getDouble("creatures.storm.radius", 3.5);
+        for (UUID u : live) {
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid() || !isDef(mob, d -> d.storm)) {
+                continue;
+            }
+            Location c = mob.getLocation();
+            World w = c.getWorld();
+            Long freedAt = stormFreed.get(u);
+            if (freedAt != null) {
+                if (sTick % 4 == 0) {
+                    w.spawnParticle(Particle.END_ROD, c.clone().add(0, 2.2, 0), 2, 0.3, 0.3, 0.3, 0.01);
+                }
+                if (now - freedAt >= pl.getConfig().getLong("creatures.storm.thank-seconds", 20) * 1000) {
+                    stormThank(mob);
+                }
+                continue;
+            }
+            boolean thunder = w.isThundering();
+            // дощ з-під плаща-хмари
+            for (int i = 0; i < 6; i++) {
+                double a = ThreadLocalRandom.current().nextDouble(Math.PI * 2);
+                double r = ThreadLocalRandom.current().nextDouble(radius);
+                w.spawnParticle(Particle.FALLING_WATER, c.clone().add(Math.cos(a) * r, 3.0, Math.sin(a) * r), 1, 0, 0, 0, 0);
+            }
+            if (sTick % 3 == 0) {
+                w.spawnParticle(Particle.ELECTRIC_SPARK, c.clone().add(0, 2.4, 0), 4, 0.4, 0.3, 0.4, 0.05);
+            }
+            if (sTick % 16 == 0) {
+                w.playSound(c, Sound.WEATHER_RAIN, 0.6f, 0.8f);
+            }
+            // струм під дощем: що довше стоїш, то сильніше
+            if (second) {
+                for (Player p : w.getPlayers()) {
+                    if (p.getGameMode() == org.bukkit.GameMode.CREATIVE || p.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+                        continue;
+                    }
+                    Location pl0 = p.getLocation();
+                    double dx = pl0.getX() - c.getX(), dz = pl0.getZ() - c.getZ(), dy = pl0.getY() - c.getY();
+                    boolean under = dx * dx + dz * dz <= radius * radius && dy > -2 && dy < 3 && underSky(p);
+                    if (!under) {
+                        stormUnder.remove(p.getUniqueId());
+                        continue;
+                    }
+                    int secs = stormUnder.merge(p.getUniqueId(), 1, Integer::sum);
+                    double dmg = Math.min(pl.getConfig().getDouble("creatures.storm.shock-max", 6),
+                            pl.getConfig().getDouble("creatures.storm.shock", 1) + 0.5 * (secs - 1));
+                    if (p.isInWater() || metalArmor(p)) {
+                        dmg *= 2;
+                    }
+                    if (!thunder) {
+                        dmg *= 0.5;
+                    }
+                    p.damage(dmg, mob);
+                    w.spawnParticle(Particle.ELECTRIC_SPARK, p.getLocation().add(0, 1, 0), 10, 0.3, 0.6, 0.3, 0.1);
+                    p.sendActionBar(pl.text("&eСтрум під грозою Блукача! &7Вийди з-під дощу або сховайся під дах."));
+                    mob.getPersistentDataContainer().set(keyProvoked, PersistentDataType.BYTE, (byte) 1);
+                    if (!(mob.getTarget() instanceof Player)) {
+                        mob.setTarget(p);
+                    }
+                }
+            }
+            // блискавка з попередженням
+            long every = pl.getConfig().getLong("creatures.storm.bolt-seconds", 8) * 1000 * (thunder ? 1 : 2);
+            if (mob.getTarget() instanceof Player t && t.getWorld() == w && t.getLocation().distanceSquared(c) < 14 * 14
+                    && now >= stormBoltAt.getOrDefault(u, now + 3000)) {
+                stormBoltAt.put(u, now + every);
+                stormBolt(mob, t.getLocation());
+            } else {
+                stormBoltAt.putIfAbsent(u, now + 3000);
+            }
+            if (!thunder && sTick % 40 == 0) {
+                mob.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 220, 0, false, false));
+            }
+        }
+        stormUnder.keySet().removeIf(k -> Bukkit.getPlayer(k) == null);
+        stormBoltAt.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+        stormChainHits.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+        stormFreed.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+    }
+
+    private void stormBolt(org.bukkit.entity.Mob mob, Location target) {
+        Location spot = target.clone();
+        World w = spot.getWorld();
+        animate(mob, "attack");
+        // секунду іскри на землі: можна відскочити
+        for (int i = 0; i < 4; i++) {
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                w.spawnParticle(Particle.ELECTRIC_SPARK, spot.clone().add(0, 0.1, 0), 25, 0.6, 0.05, 0.6, 0.02);
+                w.spawnParticle(Particle.DUST, spot.clone().add(0, 0.1, 0), 8, 0.5, 0.05, 0.5, 0,
+                        new Particle.DustOptions(org.bukkit.Color.fromRGB(255, 240, 120), 1.2f));
+            }, i * 5L);
+        }
+        w.playSound(spot, Sound.BLOCK_BEACON_POWER_SELECT, 0.6f, 2.0f);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!mob.isValid()) {
+                return;
+            }
+            // громовідвід поруч перехоплює удар
+            Location rod = nearestRod(spot, pl.getConfig().getInt("creatures.storm.rod-radius", 8));
+            Location hit = rod != null ? rod : spot;
+            w.strikeLightningEffect(hit);
+            if (rod != null) {
+                return;
+            }
+            double dmg = pl.getConfig().getDouble("creatures.storm.bolt-damage", 6);
+            for (Player p : w.getPlayers()) {
+                if (p.getLocation().distanceSquared(hit) <= 1.6 * 1.6 && p.getGameMode() != org.bukkit.GameMode.CREATIVE
+                        && p.getGameMode() != org.bukkit.GameMode.SPECTATOR) {
+                    p.damage(metalArmor(p) || p.isInWater() ? dmg * 2 : dmg, mob);
+                    p.setFireTicks(Math.max(p.getFireTicks(), 40));
+                }
+            }
+        }, 20L);
+    }
+
+    /** Удари зблизька рвуть ланцюги; після N гроза відпускає Блукача. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onStormChain(EntityDamageByEntityEvent e) {
+        if (!(e.getEntity() instanceof org.bukkit.entity.Mob mob) || !isDef(mob, d -> d.storm) || !(e.getDamager() instanceof Player p)
+                || stormFreed.containsKey(mob.getUniqueId())) {
+            return;
+        }
+        if (p.getLocation().distanceSquared(mob.getLocation()) > 2.8 * 2.8) {
+            return;
+        }
+        int need = pl.getConfig().getInt("creatures.storm.chain-hits", 6);
+        int h = stormChainHits.merge(mob.getUniqueId(), 1, Integer::sum);
+        Location l = mob.getLocation().add(0, 2.2, 0);
+        l.getWorld().playSound(l, Sound.BLOCK_CHAIN_BREAK, 1.0f, 0.8f);
+        l.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, l, 12, 0.4, 0.4, 0.4, 0.1);
+        if (h < need) {
+            p.sendActionBar(pl.text("&eЛанцюг тріщить: &f" + h + "/" + need));
+            return;
+        }
+        stormFreed.put(mob.getUniqueId(), System.currentTimeMillis());
+        stormChainHits.remove(mob.getUniqueId());
+        mob.getPersistentDataContainer().remove(keyProvoked);
+        mob.setTarget(null);
+        mob.removePotionEffect(PotionEffectType.WEAKNESS);
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 20 * 60, 2, false, false));
+        animate(mob, "freed");
+        l.getWorld().playSound(l, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.8f, 1.6f);
+        l.getWorld().spawnParticle(Particle.CLOUD, l.clone().add(0, 0.6, 0), 60, 0.8, 0.5, 0.8, 0.03);
+        for (Player near : l.getWorld().getPlayers()) {
+            if (near.getLocation().distanceSquared(l) < 24 * 24) {
+                near.sendMessage(pl.text("&7Ланцюги падають, хмара розвіюється. Старий випростується й мовчки дивиться на вас... "
+                        + "&8(не добивай його " + pl.getConfig().getLong("creatures.storm.thank-seconds", 20) + " с)"));
+            }
+        }
+    }
+
+    /** Звільненого не добили: дякує, лишає дар і йде. */
+    private void stormThank(org.bukkit.entity.Mob mob) {
+        stormFreed.remove(mob.getUniqueId());
+        Location l = mob.getLocation();
+        Player best = null;
+        double bd = 24 * 24;
+        for (Player p : l.getWorld().getPlayers()) {
+            double d2 = p.getLocation().distanceSquared(l);
+            if (d2 < bd) {
+                bd = d2;
+                best = p;
+            }
+        }
+        if (best != null) {
+            for (Player p : l.getWorld().getPlayers()) {
+                if (p.getLocation().distanceSquared(l) < 24 * 24) {
+                    p.sendMessage(pl.text("&#ffe680Грозовий Блукач: &f«Сто років я не бачив сонця... Дякую. Візьми, тобі знадобиться.»"));
+                }
+            }
+            String cmd = pl.getConfig().getString("creatures.storm.gift-command", "glyphs give {player} amethyst 60");
+            if (cmd != null && !cmd.isBlank()) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("{player}", best.getName()));
+            }
+        }
+        l.getWorld().spawnParticle(Particle.END_ROD, l.clone().add(0, 1, 0), 40, 0.4, 0.8, 0.4, 0.05);
+        l.getWorld().playSound(l, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.0f, 0.8f);
+        live.remove(mob.getUniqueId());
+        mob.remove();
+    }
+
+    /** Звільнений нікого не чіпає. */
+    @EventHandler(ignoreCancelled = true)
+    public void onStormTarget(EntityTargetLivingEntityEvent e) {
+        if (stormFreed.containsKey(e.getEntity().getUniqueId())) {
+            e.setCancelled(true);
+        }
+    }
+
     private void whirlFall(org.bukkit.entity.Mob mob) {
         long secs = pl.getConfig().getLong("creatures.whirl.down-seconds", 5);
         whirlDown.put(mob.getUniqueId(), System.currentTimeMillis() + secs * 1000);
@@ -2378,6 +2622,9 @@ final class Creatures implements Listener {
                 if (near >= d.naturalMax || r.nextDouble() * 100.0 >= d.naturalChance) {
                     continue;
                 }
+                if (d.storm && !p.getWorld().isThundering()) {
+                    continue;
+                }
                 boolean maraTired = false;
                 if (d.mara) {
                     long tm = p.getWorld().getTime();
@@ -2484,6 +2731,32 @@ final class Creatures implements Listener {
 
     /** Готові вороги, які адмін створює однією командою. */
     private Def preset(String id) {
+        if (id.equals("storm_wanderer")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = "&#ffe680Грозовий Блукач";
+            d.type = "ZOMBIE";
+            d.behavior = "neutral";
+            d.health = 70;
+            d.damage = 5;
+            d.armor = 4;
+            d.speed = 0.2;
+            d.xp = 45;
+            d.noBurn = true;
+            d.storm = true;
+            d.model = "storm_wanderer";
+            d.voice = "ambient=entity.witch.ambient:0.6;hurt=entity.villager.hurt:0.5;death=entity.villager.death:0.5";
+            d.naturalBiomes = "peak,slope,meadow,windswept,highland,plateau,cliff,summit,ridge,alps,grove,plains,steppe,prairie,~mountain";
+            d.naturalChance = 4.0;
+            d.naturalMax = 1;
+            d.sayAttack = new ArrayList<>(List.of("&e*не стій під моєю грозою...*", "&e*вона не відпускає... нікого*", "&e*грім... завжди грім*"));
+            d.sayDeath = new ArrayList<>(List.of("&e*гроза стихає*"));
+            d.drops.add(Drop.parse("80|1|3||COPPER_INGOT||"));
+            d.drops.add(Drop.parse("40|1|2||IRON_NUGGET||"));
+            d.drops.add(Drop.parse("15|1|1||LIGHTNING_ROD||"));
+            d.drops.removeIf(java.util.Objects::isNull);
+            return d;
+        }
         if (id.equals("mara")) {
             Def d = new Def();
             d.id = id;
@@ -4545,6 +4818,12 @@ final class Creatures implements Listener {
                 save();
                 openEditor(p, d);
             })));
+            b.add(pl.btn("Грозовий Блукач (дощ-струм, блискавки, ланцюги; спавн лише в грозу): " + onOff(d.storm), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.storm = !d.storm;
+                save();
+                openEditor(p, d);
+            })));
             b.add(pl.btn("Природний спавн у воді: " + onOff(d.naturalWater), v -> pl.sync(() -> {
                 applyFields(p, d, v);
                 d.naturalWater = !d.naturalWater;
@@ -5010,12 +5289,12 @@ final class Creatures implements Listener {
             }
             case "preset" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara> §7- створити готового ворога (перезаписує, якщо вже є)");
+                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara|storm_wanderer> §7- створити готового ворога (перезаписує, якщо вже є)");
                     return true;
                 }
                 Def d = preset(a[1].toLowerCase(Locale.ROOT));
                 if (d == null) {
-                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara");
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara, storm_wanderer");
                     return true;
                 }
                 defs.put(d.id, d);
