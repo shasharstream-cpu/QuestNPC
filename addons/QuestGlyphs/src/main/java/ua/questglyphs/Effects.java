@@ -674,6 +674,47 @@ final class Effects implements Listener {
         }
     }
 
+    /** Чи це призваний дух або снаряд, випущений духом. */
+    private boolean fromSummon(Entity e) {
+        if (e == null) {
+            return false;
+        }
+        if (isSummon(e)) {
+            return true;
+        }
+        return e instanceof org.bukkit.entity.Projectile pr && pr.getShooter() instanceof Entity sh && isSummon(sh);
+    }
+
+    /** Духи (вогняні блейзи тощо) не підпалюють і не ламають місцевість. */
+    @EventHandler(ignoreCancelled = true)
+    public void onSummonShoot(org.bukkit.event.entity.ProjectileLaunchEvent e) {
+        if (e.getEntity() instanceof org.bukkit.entity.Fireball fb && fromSummon(fb)) {
+            fb.setIsIncendiary(false);
+            fb.setYield(0f);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSummonIgnite(org.bukkit.event.block.BlockIgniteEvent e) {
+        if (fromSummon(e.getIgnitingEntity())) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSummonExplode(org.bukkit.event.entity.EntityExplodeEvent e) {
+        if (fromSummon(e.getEntity())) {
+            e.blockList().clear();
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSummonBlock(org.bukkit.event.entity.EntityChangeBlockEvent e) {
+        if (fromSummon(e.getEntity())) {
+            e.setCancelled(true);
+        }
+    }
+
     @EventHandler
     public void onSummonDeath(EntityDeathEvent e) {
         if (e.getEntity().getPersistentDataContainer().has(summonKey, PersistentDataType.STRING)) {

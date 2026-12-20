@@ -684,7 +684,8 @@ final class Menhir implements Listener {
                 save();
                 p.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, b.getLocation().add(0.5, 1.2, 0.5), 30, 0.3, 0.5, 0.3, 0.2);
                 s.sendMessage(pl.text((fresh ? "&aМенгір створено: &f" : "&aМенгір оновлено: &f") + st.id + " &7(" + b.getType().name()
-                    + "), плата &f" + costName(st) + "&7, час &f" + st.minutes + " хв"));
+                    + "), плата &f" + costName(st) + "&7, час &f" + st.minutes + " хв"
+                    + (fresh && !st.model ? "\n&7Це менгір зі звичайного блоку, без моделі. Кам'яний менгір з моделлю ставить &f/mizkoprav menhir place" : "")));
             }
             case "place" -> {
                 if (!(s instanceof Player p)) {
