@@ -16,6 +16,9 @@ NS = os.path.join(ROOT, "resourcepack", "assets", "questglyphs")
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/qg-bedrock"
 RP = os.path.join(OUT, "QuestGlyphs-Bedrock")
 
+# Грона гліцинії на Bedrock: стани tripwire, яких у звичайній грі майже не буває (так само в Bedrock.CLUSTER)
+CLUSTER_STATES = [f"attached=true,disarmed=true,east={e},north={n},powered=true,south={s},west=true"
+                  for e, n, s in (("true", "true", "true"), ("false", "true", "true"), ("true", "false", "true"), ("true", "true", "false"))]
 MAGIC = os.path.join(ROOT, "resourcepack", "assets", "questmagic")
 # Печаті (так само в коді, Seals.ALL): id і назва для Bedrock
 SEALS = [("thurisaz", "Печать Турисаз"), ("raidho", "Печать Райдо"), ("perthro", "Печать Перто"), ("algiz", "Печать Альгіз"),
@@ -35,6 +38,9 @@ FURNITURE = [
     ("menhir", "@" + os.path.join(os.path.dirname(ROOT), "..", "tools", "menhir", "menhir_bedrock_model.json"), "Менгір відродження", "up_west", 7),
 ]
 
+
+# Меблі на підставному structure_block[mode=...] (стани jigsaw уже всі зайняті); так само в Bedrock.FAKE
+STRUCT = [("spell_table", "block/spell_table", "Стіл Заклинача", "save", 3)]
 
 # Вівтар 2×2: Bedrock не малює блок більший за ~1×1, тож модель ріжемо на 4 чверті (кожна - свій стан jigsaw).
 # Модель вівтаря - 16 одиниць на 2 блоки (на Java дисплей ×2), тож чверть = 8×8 одиниць, розтягнута ×2.
@@ -100,6 +106,31 @@ def split_big(model, qx, qz):
     return {"textures": model["textures"], "elements": els}
 
 
+# Java-предмет, на якому живе модель questmagic (як у MagicItems / Wisteria)
+def magic_base(mid):
+    if mid.startswith(("focus_", "stylus", "thunder_stylus")):
+        return "minecraft:stick"
+    if mid == "wisteria_sapling":
+        return "minecraft:cherry_sapling"
+    return "minecraft:paper"
+
+
+def magic_items():
+    out = []
+    for f in sorted(os.listdir(os.path.join(MAGIC, "items"))):
+        mid = f[:-5]
+        ref = json.load(open(os.path.join(MAGIC, "items", f)))["model"]["model"]
+        ns, path = ref.split(":")
+        model = json.load(open(os.path.join(ROOT, "resourcepack", "assets", ns, "models", path + ".json")))
+        out.append((mid, magic_base(mid), model))
+    return out
+
+
+MAGIC_TITLES = {"parchment": "Пергамент заклинання", "pouch": "Сумочка компонентів", "pouch_full": "Сумочка компонентів",
+                "stylus": "Стилус Заклинача", "thunder_stylus": "Громовий стилус", "wisteria_petals": "Пелюстки гліцинії",
+                "wisteria_sapling": "Саджанець гліцинії", "wisteria_cluster": "Грона гліцинії"}
+
+
 def conv_cube(el, mat_of):
     f, t = el["from"], el["to"]
     size = [round(t[i] - f[i], 4) for i in range(3)]
@@ -126,14 +157,22 @@ def tex_path(ref):
     return os.path.join(ROOT, "resourcepack", "assets", ns, "textures", path + ".png")
 
 
-def icon(model, out, size=64):
+def icon(model, out, size=64, fit=False):
     texs = {k: np.asarray(Image.open(tex_path(v)).convert("RGBA")).astype(np.float32)
             for k, v in model["textures"].items() if not v.startswith("#")}
     big = render(model, None, size=size * 4, yaw=40, pitch=26, scale=size * 4 / 30, center_y=8, texs=texs, bg=(255, 0, 255))
     arr = np.asarray(big).copy()
     mask = ~((arr[..., 0] > 150) & (arr[..., 2] > 150) & (arr[..., 1] < 60))
     arr[~mask] = 0
-    Image.fromarray(np.dstack([arr, (mask * 255).astype(np.uint8)]), "RGBA").resize((size, size), Image.LANCZOS).save(out)
+    im = Image.fromarray(np.dstack([arr, (mask * 255).astype(np.uint8)]), "RGBA")
+    if fit and im.getbbox():
+        # тонкі предмети (фокуси) займають крихту кадру: обрізати й вписати в квадрат
+        im = im.crop(im.getbbox())
+        side = max(im.size)
+        sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        sq.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+        im = sq
+    im.resize((size, size), Image.LANCZOS).save(out)
 
 
 def main():
@@ -154,6 +193,9 @@ def main():
         items_tex["questglyphs." + fid] = {"textures": ["textures/items/" + fid]}
         for i, (qx, qz) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1))):
             todo.append((f"{fid}_{qx}{qz}", split_big(whole, qx, qz), title, states[i], light))
+    todo += [(fid, json.load(open(os.path.join(NS, "models", mpath + ".json"))), title, "struct:" + state, light)
+             for fid, mpath, title, state, light in STRUCT]
+    struct_overrides = {}
     for fid, m, title, state, light in todo:
         mats = {}
         for key, ref in m["textures"].items():
@@ -174,7 +216,9 @@ def main():
         inst = {"*": mi(next(iter(mats.values())))}
         for key, tex in mats.items():
             inst[key] = mi(tex, key in ("crystal", "rune", "rune_stone") and light > 0)
-        blocks_overrides["orientation=" + state] = {
+        target = struct_overrides if state.startswith("struct:") else blocks_overrides
+        key = "mode=" + state[7:] if state.startswith("struct:") else "orientation=" + state
+        target[key] = {
             "display_name": title, "geometry": "geometry.questglyphs." + fid,
             "material_instances": inst, "light_emission": light, "light_dampening": 0}
         icon(m, os.path.join(RP, "textures", "items", fid + ".png"))
@@ -190,12 +234,16 @@ def main():
         shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
         items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
 
-    # печаті (questmagic) - пласкі іконки, ті самі текстури
-    for sid, _ in SEALS:
-        shutil.copy(os.path.join(MAGIC, "textures", "item", "seal_" + sid + ".png"), os.path.join(RP, "textures", "items", "seal_" + sid + ".png"))
-        items_tex["questmagic.seal_" + sid] = {"textures": ["textures/items/seal_" + sid]}
+    # усі предмети магії (questmagic): пласкі - тією ж текстурою, об'ємні (фокуси) - відрендереною іконкою
+    for mid, base, model in magic_items():
+        out = os.path.join(RP, "textures", "items", "qm_" + mid + ".png")
+        if model.get("parent", "").startswith("minecraft:item/"):
+            shutil.copy(tex_path(model["textures"]["layer0"]), out)
+        else:
+            icon(model, out, fit=True)
+        items_tex["questmagic." + mid] = {"textures": ["textures/items/qm_" + mid]}
 
-    # грона гліцинії: на Java це ItemDisplay, а Bedrock-гравцям аддон шле підставний light[level=1..4] у повітря
+    # грона гліцинії: на Java це ItemDisplay, а Bedrock-гравцям аддон шле підставну нитку-розтяжку (рідкісні стани) у повітря
     # під листям; тут він малюється двома схрещеними площинами (верх і низ грона, звичайне й світне)
     shutil.copy(os.path.join(MAGIC, "textures", "item", "wisteria_cluster.png"), os.path.join(RP, "textures", "blocks", "wisteria_cluster.png"))
     terrain["questmagic.wisteria_cluster"] = {"textures": "textures/blocks/wisteria_cluster"}
@@ -211,8 +259,8 @@ def main():
         json.dump(geo, open(os.path.join(RP, "models", "blocks", "wisteria_" + half + ".geo.json"), "w"), indent=1)
     empty = {"origin": [0, 0, 0], "size": [0, 0, 0]}
     cluster_overrides = {}
-    for level, half, glow in ((1, "upper", False), (2, "lower", False), (3, "upper", True), (4, "lower", True)):
-        cluster_overrides[f"level={level},waterlogged=false"] = {
+    for state, half, glow in zip(CLUSTER_STATES, ("upper", "lower", "upper", "lower"), (False, False, True, True)):
+        cluster_overrides[state] = {
             "display_name": "Грона гліцинії", "geometry": "geometry.questmagic.wisteria_" + half,
             "material_instances": {"*": {"texture": "questmagic.wisteria_cluster", "render_method": "alpha_test",
                                          "face_dimming": False, "ambient_occlusion": False}},
@@ -225,8 +273,8 @@ def main():
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 5], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 5]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 7], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 7]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:
@@ -242,8 +290,14 @@ def main():
         "only_override_states": True, "included_in_creative_inventory": False,
         **{k: v for k, v in blocks_overrides["orientation=" + first[3]].items() if k != "display_name"},
         "state_overrides": blocks_overrides}}
-    first_cl = cluster_overrides["level=1,waterlogged=false"]
-    blocks["minecraft:light"] = {
+    first_st = next(iter(struct_overrides.values()))
+    blocks["minecraft:structure_block"] = {
+        "name": "questglyphs_furniture2", "display_name": "Меблі QuestGlyphs",
+        "only_override_states": True, "included_in_creative_inventory": False,
+        **{k: v for k, v in first_st.items() if k != "display_name"},
+        "state_overrides": struct_overrides}
+    first_cl = cluster_overrides[CLUSTER_STATES[0]]
+    blocks["minecraft:tripwire"] = {
         "name": "questmagic_wisteria_cluster", "display_name": "Грона гліцинії",
         "only_override_states": True, "included_in_creative_inventory": False,
         **{k: v for k, v in first_cl.items() if k != "display_name"},
@@ -257,16 +311,22 @@ def main():
                 "display_name": name, "bedrock_options": {"icon": "questglyphs." + icon_name, "allow_offhand": True, **opts}}
     paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
     paper += [d(fid, title, fid) for fid, _, title, _, _ in BIG]
-    paper += [{"type": "definition", "model": "questmagic:seal_" + sid, "bedrock_identifier": "questmagic:seal_" + sid,
-               "display_name": title, "bedrock_options": {"icon": "questmagic.seal_" + sid, "allow_offhand": True}}
-              for sid, title in SEALS]
+    seal_titles = dict(("seal_" + sid, t) for sid, t in SEALS)
+    by_base = {"minecraft:paper": paper, "minecraft:stick": [], "minecraft:cherry_sapling": []}
+    for mid, base, _ in magic_items():
+        title = seal_titles.get(mid) or MAGIC_TITLES.get(mid) or mid.replace("_", " ")
+        by_base[base].append({"type": "definition", "model": "questmagic:" + mid, "bedrock_identifier": "questmagic:" + mid,
+                              "display_name": title, "bedrock_options": {"icon": "questmagic." + mid, "allow_offhand": True,
+                                                                          **({"display_handheld": True} if base == "minecraft:stick" else {})}})
     roman = {1: "I", 2: "II", 3: "III"}
     echo = [d(f"glyph_{fid}_{l}", f"Гліф: {title} {roman[l]}", f"glyph_{fid}_{l}") for fid, title, _ in FLOWS for l in (1, 2, 3)]
     shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"),
              d("charged_amethyst_conc", "Заряджений аметист", "charged_amethyst_conc"),
              d("charged_amethyst_inf", "Заряджений аметист", "charged_amethyst_inf"),
              d("radiant_amethyst", "Сяючий аметист", "radiant_amethyst")]
-    json.dump({"format_version": 2, "items": {"minecraft:paper": paper, "minecraft:echo_shard": echo, "minecraft:amethyst_shard": shard}},
+    json.dump({"format_version": 2, "items": {"minecraft:paper": paper, "minecraft:stick": by_base["minecraft:stick"],
+                                           "minecraft:cherry_sapling": by_base["minecraft:cherry_sapling"],
+                                           "minecraft:echo_shard": echo, "minecraft:amethyst_shard": shard}},
               open(os.path.join(OUT, "custom_mappings", "questglyphs_items.json"), "w"), indent=2, ensure_ascii=False)
     print("built", OUT)
 

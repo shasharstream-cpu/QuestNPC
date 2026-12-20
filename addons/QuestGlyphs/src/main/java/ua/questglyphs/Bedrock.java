@@ -42,6 +42,8 @@ final class Bedrock implements Listener {
             Map.entry("concentrator", "up_east"),
             Map.entry("infuser", "up_north"),
             Map.entry("lightning_catcher", "up_south"),
+            // стани jigsaw скінчились: Стіл Заклинача - на structure_block[mode=save]
+            Map.entry("spell_table", "struct:save"),
             // Ритуальний Вівтар 2×2: чотири чверті моделі, по одній на блок (origin, +X, +Z, +X+Z)
             Map.entry("ritual_altar_00", "west_up"),
             Map.entry("ritual_altar_10", "east_up"),
@@ -50,7 +52,18 @@ final class Bedrock implements Listener {
 
     private final QuestGlyphs pl;
     private final Set<UUID> tracked = new HashSet<>();
-    /** Грона гліцинії (ItemDisplay) і де вони висять: Bedrock-гравцям там підставні light[level=1..4]. */
+    /** Підставні блоки грона для Bedrock: рідкісні стани нитки-розтяжки (верх, низ, верх світний, низ світний). */
+    private static final BlockData[] CLUSTER = new BlockData[4];
+
+    static {
+        String[][] ens = {{"true", "true", "true"}, {"false", "true", "true"}, {"true", "false", "true"}, {"true", "true", "false"}};
+        for (int i = 0; i < 4; i++) {
+            CLUSTER[i] = Bukkit.createBlockData("minecraft:tripwire[attached=true,disarmed=true,east=" + ens[i][0] + ",north="
+                    + ens[i][1] + ",powered=true,south=" + ens[i][2] + ",west=true]");
+        }
+    }
+
+    /** Грона гліцинії (ItemDisplay) і де вони висять: Bedrock-гравцям там підставні блоки CLUSTER. */
     private final Map<UUID, Location> clusters = new java.util.HashMap<>();
     private boolean scanned;
 
@@ -118,7 +131,12 @@ final class Bedrock implements Listener {
 
     private static BlockData jigsaw(String state) {
         try {
-            return state == null ? null : Bukkit.createBlockData("minecraft:jigsaw[orientation=" + state + "]");
+            if (state == null) {
+                return null;
+            }
+            return state.startsWith("struct:")
+                    ? Bukkit.createBlockData("minecraft:structure_block[mode=" + state.substring(7) + "]")
+                    : Bukkit.createBlockData("minecraft:jigsaw[orientation=" + state + "]");
         } catch (IllegalArgumentException ex) {
             return null;
         }
@@ -136,11 +154,7 @@ final class Bedrock implements Listener {
         if (state == null) {
             return null;
         }
-        try {
-            return Bukkit.createBlockData("minecraft:jigsaw[orientation=" + state + "]");
-        } catch (IllegalArgumentException ex) {
-            return null;
-        }
+        return jigsaw(state);
     }
 
     private void send(Player p, ItemDisplay d) {
@@ -202,16 +216,16 @@ final class Bedrock implements Listener {
         }
     }
 
-    /** Верхній і нижній блок грона: light 1/2 (звичайне) чи 3/4 (світне), лише в повітрі. */
+    /** Верхній і нижній блок грона (звичайне чи світне), лише в повітрі. */
     private void sendCluster(Player p, ItemDisplay d) {
         Block upper = d.getLocation().getBlock();
         Block lower = upper.getRelative(0, -1, 0);
         boolean glow = d.getBrightness() != null;
         if (upper.getType().isAir()) {
-            p.sendBlockChange(upper.getLocation(), Bukkit.createBlockData("minecraft:light[level=" + (glow ? 3 : 1) + ",waterlogged=false]"));
+            p.sendBlockChange(upper.getLocation(), CLUSTER[glow ? 2 : 0]);
         }
         if (lower.getType().isAir()) {
-            p.sendBlockChange(lower.getLocation(), Bukkit.createBlockData("minecraft:light[level=" + (glow ? 4 : 2) + ",waterlogged=false]"));
+            p.sendBlockChange(lower.getLocation(), CLUSTER[glow ? 3 : 1]);
         }
     }
 
@@ -235,6 +249,31 @@ final class Bedrock implements Listener {
                 }
             }
         }
+    }
+
+    /** Для /glyphs bedrock: скільки меблів і грон відстежується і що надіслано гравцю зараз. */
+    List<String> debug(Player p) {
+        List<String> out = new ArrayList<>();
+        out.add("&dBedrock: &7гравець " + p.getName() + " - " + (isBedrock(p) ? "&aBedrock" : "&cне Bedrock")
+                + "&7, увімкнено: " + enabled());
+        int near = 0;
+        double best = Double.MAX_VALUE;
+        for (Location l : clusters.values()) {
+            if (p.getWorld().equals(l.getWorld())) {
+                double d = l.distance(p.getLocation());
+                best = Math.min(best, d);
+                if (d < 48) {
+                    near++;
+                }
+            }
+        }
+        out.add("&7Меблів: &f" + tracked.size() + "&7, грон: &f" + clusters.size() + "&7, поруч (48): &f" + near
+                + (best < Double.MAX_VALUE ? "&7, найближче: &f" + (int) best + " бл." : ""));
+        if (isBedrock(p)) {
+            refresh(p);
+            out.add("&7Підставні блоки надіслано заново.");
+        }
+        return out;
     }
 
     private void refreshAll() {

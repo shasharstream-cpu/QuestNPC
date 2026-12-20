@@ -242,6 +242,17 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
                 menu.open(p, 0);
             }
             case "list" -> s.sendMessage(text("&7" + String.join(", ", giveIds())));
+            case "bedrock" -> {
+                // діагностика Bedrock: що бачить аддон і що шле гравцеві
+                Player t = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : s instanceof Player p ? p : null;
+                if (t == null) {
+                    s.sendMessage(text("&c/glyphs bedrock [гравець]"));
+                    return true;
+                }
+                for (String line : bedrock.debug(t)) {
+                    s.sendMessage(text(line));
+                }
+            }
             case "energy" -> {
                 Player p = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : s instanceof Player pp ? pp : null;
                 if (p == null) {
