@@ -72,10 +72,11 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
         combat.start();
         visuals.start();
         bedrock.start();
-        Recipes.register(this);
         installDatapack();
         magic = new Magic(this);
         magic.start();
+        Recipes.register(this); // після магії: Ловець бере сигіли
+        Bukkit.getPluginManager().registerEvents(new Recipes.Guard(this), this);
         if (getCommand("glyphs") != null) {
             getCommand("glyphs").setExecutor(this);
             getCommand("glyphs").setTabCompleter(this);

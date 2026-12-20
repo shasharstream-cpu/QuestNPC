@@ -54,6 +54,7 @@ furniture:
   base: BARRIER                # невидима тверда основа під моделлю (для Bedrock можна видимий блок)
 recipes:
   enabled: true
+  charged-amethyst-min: 90     # % заряду аметиста, щоб він годився в рецепт Наповнювальної станції
 
 # ---- Вигляд
 icon-runes: true               # руна Потоку в кутку іконки зброї (custom_model_data, ресурс-пак)
