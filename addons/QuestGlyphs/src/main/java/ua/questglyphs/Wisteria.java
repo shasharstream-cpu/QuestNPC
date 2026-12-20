@@ -141,88 +141,158 @@ final class Wisteria implements Listener {
 
     // ================================================================== ріст
 
-    /** Вирощує гліцинію з основою стовбура в base (блок над землею). */
+    /** Блоки дерева (можна замінити в конфігу, напр. на перефарбований набір). */
+    private Material mat(String key, Material def) {
+        Material m = Material.matchMaterial(cfg().getString("blocks." + key, def.name()));
+        return m == null || !m.isBlock() ? def : m;
+    }
+
+    /**
+     * Вирощує гліцинію з основою в base: кілька стовбурів, що спіраллю обвивають один одного, коріння над землею,
+     * широкі арки-гілки з плескатими шапками листя і довгі завіси гронів під ними.
+     */
     void grow(Block base, boolean awakened, long seed) {
         Random r = new Random(seed);
         World w = base.getWorld();
-        int height = awakened ? 6 + r.nextInt(2) : 4 + r.nextInt(2);
-        int rad = awakened ? 4 : 3;
-        Material log = Material.DARK_OAK_LOG;
-        // кручений стовбур: зміщується на 1 блок на середині
-        int x = base.getX(), z = base.getZ();
-        int y0 = base.getY();
-        int dx = r.nextInt(3) - 1, dz = r.nextInt(3) - 1;
-        int top = y0;
-        for (int i = 0; i < height; i++) {
-            if (i == height / 2 && (dx != 0 || dz != 0)) {
-                setLog(w.getBlockAt(x, y0 + i, z), log, null);
-                x += dx;
-                z += dz;
+        Material wood = mat("wood", Material.DARK_OAK_WOOD);
+        Material log = mat("log", Material.DARK_OAK_LOG);
+        int bx = base.getX(), by = base.getY(), bz = base.getZ();
+        int trunks = awakened ? 3 : 2 + r.nextInt(2);
+        int height = awakened ? 7 + r.nextInt(2) : 5 + r.nextInt(2);
+        double twist = (r.nextBoolean() ? 1 : -1) * (0.55 + r.nextDouble() * 0.3);
+        double a0 = r.nextDouble() * Math.PI * 2;
+        List<int[]> tops = new ArrayList<>();
+        // переплетені стовбури
+        for (int t = 0; t < trunks; t++) {
+            double a = a0 + t * Math.PI * 2 / trunks;
+            int px = Integer.MIN_VALUE, pz = 0;
+            for (int y = 0; y < height; y++) {
+                double rr = 0.55 + 0.35 * Math.sin(y * 0.7 + t);
+                int x = bx + (int) Math.round(Math.cos(a + y * twist) * rr);
+                int z = bz + (int) Math.round(Math.sin(a + y * twist) * rr);
+                if (px != Integer.MIN_VALUE && Math.abs(x - px) + Math.abs(z - pz) > 1) {
+                    setLog(w.getBlockAt(x, by + y, pz), wood, null); // зʼєднання по діагоналі
+                }
+                setLog(w.getBlockAt(x, by + y, z), y == 0 ? wood : (y % 3 == 1 ? log : wood), null);
+                px = x;
+                pz = z;
             }
-            setLog(w.getBlockAt(x, y0 + i, z), log, null);
-            top = y0 + i;
+            tops.add(new int[]{px, by + height - 1, pz});
         }
-        int cx = x, cz = z, cy = top;
-        // гілки в 2-4 боки
-        BlockFace[] faces = {BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST};
-        int branches = 2 + r.nextInt(awakened ? 3 : 2);
-        for (int b = 0; b < branches; b++) {
-            BlockFace f = faces[r.nextInt(4)];
-            int len = 1 + r.nextInt(2);
-            for (int i = 1; i <= len; i++) {
-                setLog(w.getBlockAt(cx + f.getModX() * i, cy - (i == len ? 0 : 1) + (b % 2), cz + f.getModZ() * i), log,
-                        f.getModX() != 0 ? org.bukkit.Axis.X : org.bukkit.Axis.Z);
+        // коріння, що виступає з землі
+        int roots = awakened ? 6 : 4;
+        for (int i = 0; i < roots; i++) {
+            double a = a0 + i * Math.PI * 2 / roots + r.nextDouble() * 0.5;
+            int len = 2 + r.nextInt(awakened ? 3 : 2);
+            for (int s = 1; s <= len; s++) {
+                int x = bx + (int) Math.round(Math.cos(a) * s);
+                int z = bz + (int) Math.round(Math.sin(a) * s);
+                int y = by - (s > len / 2 + 1 ? 1 : 0);
+                Block b = w.getBlockAt(x, y, z);
+                if (y < by && (b.getType() == Material.GRASS_BLOCK || b.getType() == Material.DIRT || b.getType() == Material.PODZOL)) {
+                    b.setType(Material.ROOTED_DIRT, false);
+                } else {
+                    setLog(b, wood, null);
+                }
             }
         }
-        // приплюснута крона-парасоля
-        for (int yy = -1; yy <= 1; yy++) {
-            int rr = yy == 1 ? rad - 1 : rad;
-            for (int xx = -rr; xx <= rr; xx++) {
-                for (int zz = -rr; zz <= rr; zz++) {
-                    double d = (xx * xx + zz * zz) / (double) (rr * rr) + (yy == -1 ? 0.25 : 0);
-                    if (d > 1.0 + r.nextDouble() * 0.25) {
-                        continue;
-                    }
-                    Block bl = w.getBlockAt(cx + xx, cy + 1 + yy, cz + zz);
-                    if (bl.getType().isAir() || bl.isReplaceable()) {
-                        Material leaf = r.nextDouble() < (awakened ? 0.5 : 0.3) ? Material.FLOWERING_AZALEA_LEAVES : Material.AZALEA_LEAVES;
-                        bl.setType(leaf, false);
-                        if (bl.getBlockData() instanceof Leaves lv) {
-                            lv.setPersistent(true);
-                            bl.setBlockData(lv, false);
+        // арки-гілки: спершу вгору й назовні, далі схиляються
+        int branches = awakened ? 6 + r.nextInt(2) : 4 + r.nextInt(2);
+        List<int[]> ends = new ArrayList<>();
+        List<int[]> mids = new ArrayList<>();
+        int cy = by + height - 1;
+        for (int i = 0; i < branches; i++) {
+            int[] from = tops.get(i % tops.size());
+            double a = a0 + i * Math.PI * 2 / branches + (r.nextDouble() - 0.5) * 0.6;
+            double len = (awakened ? 5 : 3.5) + r.nextDouble() * 2;
+            double rise = 1.5 + r.nextDouble() * 1.5;
+            int lx = Integer.MIN_VALUE, ly = 0, lz = 0;
+            for (double s = 0; s <= 1.0001; s += 0.08) {
+                double d = len * s;
+                double y = from[1] + rise * Math.sin(Math.PI * s * 0.8) - (s > 0.75 ? (s - 0.75) * 4 : 0);
+                int x = (int) Math.round(from[0] + Math.cos(a) * d);
+                int z = (int) Math.round(from[2] + Math.sin(a) * d);
+                int yy = (int) Math.round(y);
+                if (x == lx && yy == ly && z == lz) {
+                    continue;
+                }
+                org.bukkit.Axis ax = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? org.bukkit.Axis.X : org.bukkit.Axis.Z;
+                setLog(w.getBlockAt(x, yy, z), s < 0.5 ? wood : log, s < 0.5 ? null : ax);
+                if (Math.abs(s - 0.48) < 0.04) {
+                    mids.add(new int[]{x, yy, z});
+                }
+                lx = x;
+                ly = yy;
+                lz = z;
+            }
+            ends.add(new int[]{lx, ly, lz});
+        }
+        // горбисті шапки листя: на кінці кожної гілки, на її вигині і над стовбурами
+        List<double[]> blobs = new ArrayList<>();
+        for (int[] e : ends) {
+            blobs.add(new double[]{e[0], e[1], e[2], 2.1 + r.nextDouble() * (awakened ? 1.1 : 0.7)});
+        }
+        for (int[] m : mids) {
+            blobs.add(new double[]{m[0], m[1], m[2], 1.5 + r.nextDouble() * 0.7});
+        }
+        blobs.add(new double[]{bx, cy + 1, bz, 2.0});
+        double flower = awakened ? 0.5 : 0.3;
+        for (double[] e : blobs) {
+            double rad = e[3];
+            for (int xx = -4; xx <= 4; xx++) {
+                for (int zz = -4; zz <= 4; zz++) {
+                    for (int yy = 0; yy <= 2; yy++) {
+                        double dd = (xx * xx + zz * zz) / (rad * rad) + yy * 0.38;
+                        if (dd > 1.0 + r.nextDouble() * 0.2) {
+                            continue;
+                        }
+                        Block bl = w.getBlockAt((int) e[0] + xx, (int) e[1] + yy, (int) e[2] + zz);
+                        if (bl.getType().isAir() || bl.isReplaceable()) {
+                            bl.setType(r.nextDouble() < flower ? Material.FLOWERING_AZALEA_LEAVES : Material.AZALEA_LEAVES, false);
+                            if (bl.getBlockData() instanceof Leaves lv) {
+                                lv.setPersistent(true);
+                                bl.setBlockData(lv, false);
+                            }
                         }
                     }
                 }
             }
         }
         if (awakened) {
-            // світло всередині крони
-            for (int i = 0; i < 3; i++) {
-                Block bl = w.getBlockAt(cx + r.nextInt(5) - 2, cy + 1, cz + r.nextInt(5) - 2);
-                if (bl.getType().name().endsWith("_LEAVES")) {
+            for (int[] e : ends) {
+                Block bl = w.getBlockAt(e[0], e[1] + 1, e[2]);
+                if (isLeaf(bl) && r.nextBoolean()) {
                     bl.setType(Material.SHROOMLIGHT, false);
                 }
             }
         }
-        // грона під нижнім шаром листя
-        double chance = awakened ? 0.75 : 0.55;
-        for (int xx = -rad - 1; xx <= rad + 1; xx++) {
-            for (int zz = -rad - 1; zz <= rad + 1; zz++) {
-                for (int yy = 2; yy >= -1; yy--) {
-                    Block leaf = w.getBlockAt(cx + xx, cy + yy, cz + zz);
+        // завіси гронів: під кожним нижнім листком, довші ближче до краю
+        double chance = awakened ? 0.8 : 0.6;
+        int reach = awakened ? 11 : 9;
+        for (int xx = -reach; xx <= reach; xx++) {
+            for (int zz = -reach; zz <= reach; zz++) {
+                for (int yy = cy + 7; yy >= cy - 4; yy--) {
+                    Block leaf = w.getBlockAt(bx + xx, yy, bz + zz);
                     if (!isLeaf(leaf)) {
+                        if (!leaf.getType().isAir()) {
+                            break;
+                        }
                         continue;
                     }
-                    Block below = leaf.getRelative(BlockFace.DOWN);
-                    if (below.getType().isAir() && r.nextDouble() < chance) {
-                        spawnCluster(leaf, awakened, r);
+                    if (leaf.getRelative(BlockFace.DOWN).getType().isAir() && r.nextDouble() < chance) {
+                        double edge = Math.sqrt(xx * xx + zz * zz) / reach;
+                        int segs = 1 + (r.nextDouble() < 0.3 + edge * 0.6 ? 1 : 0) + (awakened && r.nextDouble() < edge * 0.5 ? 1 : 0);
+                        spawnCluster(leaf, awakened, r, segs);
                     }
                     break;
                 }
             }
         }
         if (awakened) {
-            Location c = w.getBlockAt(base.getX(), y0, base.getZ()).getLocation().add(0.5, 0.5, 0.5);
+            Location c = w.getBlockAt(bx, by, bz).getLocation().add(0.5, 0.5, 0.5);
+            if (!w.getBlockAt(bx, by, bz).getType().name().endsWith("_LOG") && !w.getBlockAt(bx, by, bz).getType().name().endsWith("_WOOD")) {
+                w.getBlockAt(bx, by, bz).setType(wood, false);
+            }
             w.spawn(c, ItemDisplay.class, d -> {
                 d.setPersistent(true);
                 d.getPersistentDataContainer().set(core, PersistentDataType.BYTE, (byte) 1);
@@ -247,24 +317,37 @@ final class Wisteria implements Listener {
         return m == Material.AZALEA_LEAVES || m == Material.FLOWERING_AZALEA_LEAVES;
     }
 
-    private void spawnCluster(Block leaf, boolean glow, Random r) {
-        Location at = leaf.getLocation().add(0.5, -0.5, 0.5);
-        float scale = 0.8f + r.nextFloat() * 0.35f;
+    /** Грона з segs ланок (кожна ~2 блоки) під листком; ланки нижче - лише в повітрі. */
+    private void spawnCluster(Block leaf, boolean glow, Random r, int segs) {
+        float scale = 0.8f + r.nextFloat() * 0.3f;
         float yaw = r.nextFloat() * 360f;
-        leaf.getWorld().spawn(at, ItemDisplay.class, d -> {
-            d.setItemStack(clusterItem());
-            d.setPersistent(true);
-            d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
-            d.setRotation(yaw, 0);
-            d.setTransformation(new Transformation(new Vector3f(0, (1 - scale) * 0.5f, 0), new AxisAngle4f(),
-                    new Vector3f(scale), new AxisAngle4f()));
-            d.setViewRange(1.2f);
-            if (glow) {
-                d.setBrightness(new Display.Brightness(15, 15));
+        String key = leaf.getX() + "," + leaf.getY() + "," + leaf.getZ();
+        double top = 0;
+        for (int s = 0; s < segs; s++) {
+            Block below = leaf.getWorld().getBlockAt(leaf.getX(), (int) Math.floor(leaf.getY() - top - 2 * scale), leaf.getZ());
+            if (s > 0 && !below.getType().isAir()) {
+                break;
             }
-            d.getPersistentDataContainer().set(cluster, PersistentDataType.STRING, leaf.getX() + "," + leaf.getY() + "," + leaf.getZ());
-        });
+            Location at = leaf.getLocation().add(0.5, -0.5 - top, 0.5);
+            float sc = s == segs - 1 && s > 0 ? scale * 0.85f : scale;
+            final float fyaw = yaw + s * 40;
+            leaf.getWorld().spawn(at, ItemDisplay.class, d -> {
+                d.setItemStack(clusterItem());
+                d.setPersistent(true);
+                d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
+                d.setRotation(fyaw, 0);
+                d.setTransformation(new Transformation(new Vector3f(0, (1 - sc) * 0.5f, 0), new AxisAngle4f(),
+                        new Vector3f(sc), new AxisAngle4f()));
+                d.setViewRange(1.2f);
+                if (glow) {
+                    d.setBrightness(new Display.Brightness(15, 15));
+                }
+                d.getPersistentDataContainer().set(cluster, PersistentDataType.STRING, key);
+            });
+            top += 2 * sc - 0.15;
+        }
     }
+
 
     // ================================================================== саджанці
 
@@ -331,25 +414,29 @@ final class Wisteria implements Listener {
             return;
         }
         if (isLeaf(b)) {
-            ItemDisplay d = clusterAt(b);
-            if (d != null) {
-                boolean ripe = d.getItemStack() != null && !d.getItemStack().isEmpty();
-                d.remove();
-                if (ripe && e.getPlayer().getGameMode() != GameMode.CREATIVE) {
-                    b.getWorld().dropItemNaturally(b.getLocation().add(0.5, -0.5, 0.5), petals(1 + rnd.nextInt(2)));
+            int ripe = 0;
+            for (ItemDisplay d : clustersAt(b)) {
+                if (d.getItemStack() != null && !d.getItemStack().isEmpty()) {
+                    ripe++;
                 }
+                d.remove();
+            }
+            if (ripe > 0 && e.getPlayer().getGameMode() != GameMode.CREATIVE) {
+                b.getWorld().dropItemNaturally(b.getLocation().add(0.5, -0.5, 0.5), petals(ripe + rnd.nextInt(2)));
             }
         }
     }
 
-    private ItemDisplay clusterAt(Block leaf) {
+    /** Усі ланки грона під цим листком. */
+    private List<ItemDisplay> clustersAt(Block leaf) {
         String key = posKey(leaf);
-        for (Entity en : leaf.getWorld().getNearbyEntities(leaf.getLocation().add(0.5, -0.5, 0.5), 0.3, 0.3, 0.3)) {
+        List<ItemDisplay> out = new ArrayList<>();
+        for (Entity en : leaf.getWorld().getNearbyEntities(leaf.getLocation().add(0.5, -3.5, 0.5), 0.3, 3.2, 0.3)) {
             if (en instanceof ItemDisplay d && key.equals(d.getPersistentDataContainer().get(cluster, PersistentDataType.STRING))) {
-                return d;
+                out.add(d);
             }
         }
-        return null;
+        return out;
     }
 
     // ================================================================== ножиці й пробуджена вістерія
@@ -363,16 +450,19 @@ final class Wisteria implements Listener {
         Block b = e.getClickedBlock();
         ItemStack hand = p.getInventory().getItemInMainHand();
         if (hand.getType() == Material.SHEARS && isLeaf(b)) {
-            ItemDisplay d = clusterAt(b);
-            if (d == null || d.getItemStack() == null || d.getItemStack().isEmpty()) {
+            List<ItemDisplay> list = clustersAt(b);
+            list.removeIf(d -> d.getItemStack() == null || d.getItemStack().isEmpty());
+            if (list.isEmpty()) {
                 return;
             }
             e.setCancelled(true);
-            d.setItemStack(new ItemStack(Material.AIR));
             long mins = (long) Math.max(1, cfg().getDouble("regrow-minutes", 15));
-            d.getPersistentDataContainer().set(regrow, PersistentDataType.LONG, System.currentTimeMillis() + mins * 60_000);
+            for (ItemDisplay d : list) {
+                d.setItemStack(new ItemStack(Material.AIR));
+                d.getPersistentDataContainer().set(regrow, PersistentDataType.LONG, System.currentTimeMillis() + mins * 60_000);
+            }
             Location at = b.getLocation().add(0.5, -0.6, 0.5);
-            b.getWorld().dropItemNaturally(at, petals(2 + rnd.nextInt(2)));
+            b.getWorld().dropItemNaturally(at, petals(1 + list.size() + rnd.nextInt(2)));
             if (rnd.nextDouble() * 100 < cfg().getDouble("sapling-chance", 8)) {
                 b.getWorld().dropItemNaturally(at, sapling());
             }
@@ -383,7 +473,7 @@ final class Wisteria implements Listener {
             }
             return;
         }
-        if (!b.getType().name().endsWith("_LOG")) {
+        if (!b.getType().name().endsWith("_LOG") && !b.getType().name().endsWith("_WOOD")) {
             return;
         }
         ItemDisplay heart = coreNear(b.getLocation());
@@ -474,7 +564,7 @@ final class Wisteria implements Listener {
 
     private List<ItemDisplay> hungNear(ItemDisplay heart) {
         List<ItemDisplay> out = new ArrayList<>();
-        for (Entity en : heart.getWorld().getNearbyEntities(heart.getLocation(), 2.5, 4, 2.5)) {
+        for (Entity en : heart.getWorld().getNearbyEntities(heart.getLocation().clone().add(0, 2, 0), 2.5, 3, 2.5)) {
             if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(hung, PersistentDataType.STRING)) {
                 out.add(d);
             }
@@ -536,7 +626,7 @@ final class Wisteria implements Listener {
 
     private void tickCore(ItemDisplay heart, double perMin) {
         Block base = heart.getLocation().getBlock();
-        if (!base.getType().name().endsWith("_LOG")) {
+        if (!base.getType().name().endsWith("_LOG") && !base.getType().name().endsWith("_WOOD")) {
             // вістерію зрубали: аметисти падають
             for (ItemDisplay d : hungNear(heart)) {
                 heart.getWorld().dropItemNaturally(d.getLocation(), d.getItemStack());
@@ -615,7 +705,7 @@ final class Wisteria implements Listener {
             return;
         }
         Block base = ground.getRelative(BlockFace.UP);
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 10; i++) {
             if (!base.getRelative(0, i, 0).getType().isAir() && !base.getRelative(0, i, 0).isReplaceable()) {
                 return;
             }

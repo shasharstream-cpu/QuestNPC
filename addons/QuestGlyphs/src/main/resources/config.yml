@@ -143,6 +143,9 @@ magic:
       chance: 7
   inscribe-cost: 25            # енергії за кожен сигіл сувою; вписують Стилусом Заклинача
   wisteria:
+    blocks:
+      log: DARK_OAK_LOG          # колода (гілки)
+      wood: DARK_OAK_WOOD        # деревина (кручені стовбури, коріння)
     sapling-chance: 8            # % шанс саджанця, коли зрізаєш грона ножицями
     regrow-minutes: 15           # грона відростають після ножиць
     planted-awakened-chance: 0   # % шанс, що посаджена гліцинія виросте Пробудженою
