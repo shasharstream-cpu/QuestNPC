@@ -1535,7 +1535,7 @@ final class Creatures implements Listener {
         }
         Def d = new Def();
         d.id = id;
-        d.name = "&#3aa0e0Водяний Елементаль";
+        d.name = "&#3aa0e0Дух Ріки";
         d.type = "DROWNED";
         d.health = 80;
         d.damage = 7;
