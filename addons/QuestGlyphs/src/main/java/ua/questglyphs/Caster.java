@@ -360,17 +360,10 @@ final class Caster implements Listener {
     // ================================================================== компоненти в сумочці
 
     int countComp(Player p, Comp c) {
-        int n = 0;
+        int n = pl.pouch.count(p.getInventory(), c);
         for (ItemStack it : p.getInventory().getContents()) {
             if (pl.items.compOf(it) == c) {
                 n += it.getAmount();
-            }
-            if (pl.items.is(it, "pouch") && it.getItemMeta() instanceof BundleMeta bm) {
-                for (ItemStack in : bm.getItems()) {
-                    if (pl.items.compOf(in) == c) {
-                        n += in.getAmount();
-                    }
-                }
             }
         }
         return n;
@@ -379,7 +372,7 @@ final class Caster implements Listener {
     /** Спершу з Сумочок, потім з інвентаря. */
     private void takeComp(Player p, Comp c, int amount) {
         PlayerInventory inv = p.getInventory();
-        amount = takeFromPouches(inv, c, amount);
+        amount = pl.pouch.take(inv, c, amount);
         for (int slot = 0; slot < inv.getSize() && amount > 0; slot++) {
             ItemStack it = inv.getItem(slot);
             if (pl.items.compOf(it) != c) {
@@ -390,39 +383,6 @@ final class Caster implements Listener {
             it.setAmount(it.getAmount() - take);
             inv.setItem(slot, it.getAmount() > 0 ? it : null);
         }
-    }
-
-    private int takeFromPouches(PlayerInventory inv, Comp c, int amount) {
-        for (int slot = 0; slot < inv.getSize() && amount > 0; slot++) {
-            ItemStack it = inv.getItem(slot);
-            if (!pl.items.is(it, "pouch") || !(it.getItemMeta() instanceof BundleMeta bm)) {
-                continue;
-            }
-            List<ItemStack> items = new ArrayList<>(bm.getItems());
-            boolean changed = false;
-            for (int i = 0; i < items.size() && amount > 0; i++) {
-                ItemStack in = items.get(i);
-                if (pl.items.compOf(in) != c) {
-                    continue;
-                }
-                int take = Math.min(amount, in.getAmount());
-                amount -= take;
-                changed = true;
-                if (take >= in.getAmount()) {
-                    items.remove(i--);
-                } else {
-                    ItemStack cp = in.clone();
-                    cp.setAmount(in.getAmount() - take);
-                    items.set(i, cp);
-                }
-            }
-            if (changed) {
-                bm.setItems(items);
-                it.setItemMeta(bm);
-                inv.setItem(slot, it);
-            }
-        }
-        return amount;
     }
 
     static Vector flat(Vector v) {

@@ -21,25 +21,7 @@ final class MagicGuard implements Listener {
         this.pl = pl;
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onClick(InventoryClickEvent e) {
-        if (!(e.getWhoClicked() instanceof Player p) || p.getGameMode() == GameMode.CREATIVE) {
-            return;
-        }
-        ItemStack cur = e.getCurrentItem();
-        ItemStack cursor = e.getCursor();
-        MagicItems it = pl.items;
-        // ---- сумочка приймає лише компоненти
-        boolean curPouch = it.is(cur, "pouch");
-        boolean cursorPouch = it.is(cursor, "pouch");
-        if (curPouch && cursor != null && !cursor.isEmpty() && it.compOf(cursor) == null) {
-            e.setCancelled(true);
-            pl.actionbar(p, "&cУ Сумочку компонентів можна класти лише компоненти.");
-        } else if (cursorPouch && cur != null && !cur.isEmpty() && it.compOf(cur) == null && e.getClick().isRightClick()) {
-            e.setCancelled(true);
-            pl.actionbar(p, "&cУ Сумочку компонентів можна класти лише компоненти.");
-        }
-    }
+    // сумочку компонентів веде Pouch
 
     @EventHandler
     public void onCraft(PrepareItemCraftEvent e) {

@@ -165,8 +165,9 @@ final class MagicItems {
     }
 
     ItemStack pouch() {
-        return base(Material.BUNDLE, "pouch", "pouch", "pouch", "&6Сумочка компонентів",
-                List.of("&7Тут лежать цінні компоненти заклинань.", "&8Приймає лише компоненти."), 1);
+        ItemStack it = base(Material.PAPER, "pouch", "pouch", "pouch", "&6Сумочка компонентів",
+                List.of("&7ПКМ - відкрити. Компонент на сумочку (ПКМ) - вкласти.", "&7Автозбір: &aувімкнено", "&8Порожньо."), 1);
+        return it;
     }
 
     ItemStack comp(Comp c, int amount) {

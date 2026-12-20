@@ -22,6 +22,7 @@ import org.bukkit.inventory.meta.BundleMeta;
 final class Magic implements org.bukkit.command.TabExecutor {
     final QuestGlyphs plugin;
     MagicItems items;
+    Pouch pouch;
     Caster caster;
     Effects effects;
     SpellTable table;
@@ -52,6 +53,8 @@ final class Magic implements org.bukkit.command.TabExecutor {
         Bukkit.getPluginManager().registerEvents(caster, plugin);
         Bukkit.getPluginManager().registerEvents(effects, plugin);
         Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
+        pouch = new Pouch(this);
+        Bukkit.getPluginManager().registerEvents(pouch, plugin);
         Bukkit.getPluginManager().registerEvents(new CreatureDrops(this), plugin);
         caster.start();
         registerRecipes();
@@ -244,13 +247,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
     }
 
     ItemStack fullPouch(int each) {
-        ItemStack pouch = items.pouch();
-        BundleMeta bm = (BundleMeta) pouch.getItemMeta();
-        for (Comp c : Comp.values()) {
-            bm.addItem(items.comp(c, Math.min(each, 4)));
-        }
-        pouch.setItemMeta(bm);
-        return pouch;
+        return pouch.full(each);
     }
 
     /** Тестовий набір: Стіл, фокус Майстра, 3 пергаменти, сумочка з компонентами, усі 24 сигіли. */
