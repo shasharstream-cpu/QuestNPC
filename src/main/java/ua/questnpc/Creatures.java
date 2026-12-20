@@ -154,6 +154,8 @@ final class Creatures implements Listener {
         int repGain = 0;
         /** 0.25: модель BetterModel (назва .bbmodel без розширення; порожньо = ванільний вигляд). */
         String model = "";
+        /** 0.25: постійні ефекти істоти, напр. DOLPHINS_GRACE:0, WATER_BREATHING:0 (через кому). */
+        String effects = "";
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -384,6 +386,7 @@ final class Creatures implements Listener {
                 d.repGain = s.getInt("rep-gain", 0);
                 d.hitEffect = s.getString("hit-effect", "");
                 d.model = s.getString("model", "");
+                d.effects = s.getString("effects", "");
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
                 d.naturalChance = s.getDouble("natural.chance", 10.0);
@@ -498,6 +501,7 @@ final class Creatures implements Listener {
             y.set(b + "rep-gain", d.repGain);
             y.set(b + "hit-effect", d.hitEffect);
             y.set(b + "model", d.model.isEmpty() ? null : d.model);
+            y.set(b + "effects", d.effects.isEmpty() ? null : d.effects);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -649,10 +653,94 @@ final class Creatures implements Listener {
             BossBar bar = BossBar.bossBar(QuestNPC.colored(d.name), 1.0f, BossBar.Color.RED, BossBar.Overlay.PROGRESS);
             bars.put(le.getUniqueId(), bar);
         }
+        for (String raw : d.effects.split("[,;\\s]+")) {
+            if (raw.isBlank()) {
+                continue;
+            }
+            String[] part = raw.split(":");
+            PotionEffectType t = Places.potionType(part[0]);
+            if (t != null) {
+                le.addPotionEffect(new PotionEffect(t, PotionEffect.INFINITE_DURATION, part.length > 1 ? Math.max(0, intOf(part[1], 0)) : 0, false, false));
+            }
+        }
         if (!d.model.isBlank()) {
             applyModel(le, d.model);
         }
         return le;
+    }
+
+    // ======================= 0.25: водяні атаки =======================
+
+    /** Згусток води летить у ціль: шкода, відкидання, сповільнення, гасить вогонь. Стіни його зупиняють. */
+    private void spit(org.bukkit.entity.Mob mob, Player target, double dmg) {
+        Location from = mob.getEyeLocation();
+        from.getWorld().playSound(from, Sound.ENTITY_LLAMA_SPIT, 1.0f, 0.6f);
+        from.getWorld().playSound(from, Sound.ENTITY_GENERIC_SPLASH, 0.8f, 1.2f);
+        final Location pos = from.clone();
+        final org.bukkit.util.Vector dir = target.getEyeLocation().toVector().subtract(from.toVector()).normalize().multiply(0.9);
+        final int[] life = {24};
+        Bukkit.getScheduler().runTaskTimer(pl, task -> {
+            if (life[0]-- <= 0 || !target.isOnline() || pos.getWorld() != target.getWorld()) {
+                task.cancel();
+                return;
+            }
+            pos.add(dir);
+            World w = pos.getWorld();
+            w.spawnParticle(Particle.SPLASH, pos, 10, 0.12, 0.12, 0.12, 0.0);
+            w.spawnParticle(Particle.BUBBLE, pos, 3, 0.08, 0.08, 0.08, 0.0);
+            w.spawnParticle(Particle.FALLING_WATER, pos, 2, 0.1, 0.1, 0.1, 0.0);
+            if (pos.getBlock().getType().isSolid()) {
+                w.spawnParticle(Particle.SPLASH, pos, 40, 0.4, 0.4, 0.4, 0.1);
+                task.cancel();
+                return;
+            }
+            if (pos.distanceSquared(target.getLocation().add(0, 1, 0)) < 1.3 * 1.3) {
+                target.damage(dmg, mob);
+                target.setFireTicks(0);
+                target.setVelocity(dir.clone().normalize().multiply(0.7).setY(0.25));
+                target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1));
+                w.spawnParticle(Particle.SPLASH, pos, 60, 0.5, 0.5, 0.5, 0.2);
+                w.playSound(pos, Sound.ENTITY_PLAYER_SPLASH, 1.0f, 1.0f);
+                task.cancel();
+            }
+        }, 1L, 1L);
+    }
+
+    /** Кільце води розходиться від істоти на 6 блоків і відкидає всіх гравців, яких зачепило. */
+    private void wave(org.bukkit.entity.Mob mob, double dmg) {
+        Location c = mob.getLocation();
+        c.getWorld().playSound(c, Sound.ENTITY_PLAYER_SPLASH_HIGH_SPEED, 1.2f, 0.7f);
+        Set<UUID> hit = new HashSet<>();
+        final double[] r = {0.8};
+        Bukkit.getScheduler().runTaskTimer(pl, task -> {
+            if (r[0] > 6.0 || !mob.isValid()) {
+                task.cancel();
+                return;
+            }
+            World w = c.getWorld();
+            int steps = (int) (r[0] * 10);
+            for (int i = 0; i < steps; i++) {
+                double a = Math.PI * 2 * i / steps;
+                Location l = c.clone().add(Math.cos(a) * r[0], 0.3, Math.sin(a) * r[0]);
+                w.spawnParticle(Particle.SPLASH, l, 3, 0.1, 0.2, 0.1, 0.0);
+                if (i % 3 == 0) {
+                    w.spawnParticle(Particle.BUBBLE_POP, l, 1, 0.1, 0.1, 0.1, 0.0);
+                }
+            }
+            for (Player p : w.getPlayers()) {
+                double dd = p.getLocation().distance(c);
+                if (Math.abs(dd - r[0]) < 0.9 && Math.abs(p.getLocation().getY() - c.getY()) < 2.5 && hit.add(p.getUniqueId())) {
+                    org.bukkit.util.Vector away = p.getLocation().toVector().subtract(c.toVector()).setY(0);
+                    if (away.lengthSquared() < 0.01) {
+                        away = new org.bukkit.util.Vector(1, 0, 0);
+                    }
+                    p.damage(dmg, mob);
+                    p.setFireTicks(0);
+                    p.setVelocity(away.normalize().multiply(1.1).setY(0.4));
+                }
+            }
+            r[0] += 0.6;
+        }, 0L, 1L);
     }
 
     // ======================= 0.25: моделі BetterModel =======================
@@ -900,9 +988,10 @@ final class Creatures implements Listener {
         d.xp = 30;
         d.noBurn = true;
         d.hitEffect = "SLOWNESS:3:1";
-        d.abilities = "pull,snare,push";
-        d.abilityCd = 10;
+        d.abilities = "spit,wave,pull,snare";
+        d.abilityCd = 6;
         d.model = "water_elemental";
+        d.effects = "DOLPHINS_GRACE:0,WATER_BREATHING:0";
         d.naturalBiomes = "!ocean,!beach";
         d.naturalWater = true;
         d.naturalChance = 6.0;
@@ -950,7 +1039,8 @@ final class Creatures implements Listener {
         List<String> ok = new ArrayList<>();
         for (String a : raw.toLowerCase(Locale.ROOT).split("[,;\\s]+")) {
             if (a.equals("push") || a.equals("pull") || a.equals("smash") || a.equals("teleport") || a.equals("snare")
-                || a.equals("leap") || a.equals("heal") || a.equals("shield") || a.equals("bolt")) {
+                || a.equals("leap") || a.equals("heal") || a.equals("shield") || a.equals("bolt")
+                || a.equals("spit") || a.equals("wave")) {
                 if (!ok.contains(a)) {
                     ok.add(a);
                 }
@@ -1120,6 +1210,14 @@ final class Creatures implements Listener {
                     target.getWorld().strikeLightningEffect(target.getLocation());
                     target.damage(d.damage > 0 ? d.damage : 6.0, mob);
                 }
+                case "spit" -> {
+                    spit(mob, target, d.damage > 0 ? d.damage * 0.8 : 5.0);
+                    animate(mob, "attack");
+                }
+                case "wave" -> {
+                    wave(mob, d.damage > 0 ? d.damage * 0.6 : 4.0);
+                    animate(mob, "attack");
+                }
                 case "snare" -> {
                     target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS, 80, 3));
                     target.getWorld().playSound(target.getLocation(), org.bukkit.Sound.ENTITY_SPIDER_AMBIENT, 1.0f, 0.5f);
@@ -1256,6 +1354,8 @@ final class Creatures implements Listener {
         {"heal", "Зцілення", "бос відновлює 10% здоровʼя"},
         {"shield", "Щит", "3 секунди невразливості"},
         {"bolt", "Блискавка", "удар блискавкою по цілі зі шкодою боса"},
+        {"spit", "Плювок водою", "згусток води летить у ціль: шкода, відкидання, сповільнення, гасить вогонь"},
+        {"wave", "Хвиля", "кільце води розходиться на 6 блоків і відкидає всіх гравців"},
     };
 
     static String abilityLabel(String code) {
@@ -2679,6 +2779,7 @@ final class Creatures implements Listener {
         d.phases = ph;
         d.abilityCd = Math.max(2, intOf(v.apply("abilcd"), 8));
         d.model = QuestNPC.clean(v.apply("model"), "").toLowerCase(Locale.ROOT);
+        d.effects = QuestNPC.clean(v.apply("effs"), "").toUpperCase(Locale.ROOT);
         if (!d.ally) {
             d.naturalBiomes = QuestNPC.clean(v.apply("nat"), "").toLowerCase(Locale.ROOT);
             d.naturalChance = Math.max(0.0, Math.min(100.0, dbl(v.apply("natc"), d.naturalChance)));
@@ -2712,10 +2813,11 @@ final class Creatures implements Listener {
         in.add(pl.line("beh", "Поведінка: aggressive / guard / neutral / coward", d.behavior, 12));
         in.add(pl.line("xp", "Досвід за вбивство", String.valueOf(d.xp), 6));
         in.add(pl.line("hit", "Ефект при ударі (напр. POISON:5:0 = отрута 5 с, рівень 1)", d.hitEffect, 40));
-        in.add(pl.line("abil", "Здібності (зручніше - кнопкою «Здібності боса»): push відштовх., pull притяг., smash удар, teleport, snare пастка, leap стрибок, heal, shield щит, bolt блискавка", d.abilities, 60));
+        in.add(pl.line("abil", "Здібності (зручніше - кнопкою «Здібності боса»): push відштовх., pull притяг., smash удар, teleport, snare пастка, leap стрибок, heal, shield щит, bolt блискавка, spit плювок, wave хвиля", d.abilities, 80));
         in.add(pl.block("phases", "Фази боса, по рядку: % здоров'я|дія|значення. Дії: summon (id ворога:кількість), say (текст), abilities (список), speed (множник), heal (% здоров'я), shield (секунди). Приклад: 50|summon|zombie_guard:2", String.join("\n", d.phases), 600));
         in.add(pl.line("abilcd", "Перезарядка здібностей, секунди", String.valueOf(d.abilityCd), 4));
         in.add(pl.line("model", "3D-модель BetterModel: назва .bbmodel (порожньо = ванільний вигляд)", d.model, 40));
+        in.add(pl.line("effs", "Постійні ефекти через кому (напр. DOLPHINS_GRACE:0, FIRE_RESISTANCE:0)", d.effects, 120));
         if (!d.ally) {
             in.add(pl.line("nat", "Природний спавн: біоми через кому (river, swamp...; !ocean виключає; * = будь-який; порожньо = вимкнено)", d.naturalBiomes, 80));
             in.add(pl.line("natc", "Природний спавн: шанс кожні 10 с біля гравця, %", fmt(d.naturalChance), 6));
