@@ -52,6 +52,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         Bukkit.getPluginManager().registerEvents(caster, plugin);
         Bukkit.getPluginManager().registerEvents(effects, plugin);
         Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
+        Bukkit.getPluginManager().registerEvents(new CreatureDrops(this), plugin);
         caster.start();
         registerRecipes();
         if (plugin.getCommand("magic") != null) {

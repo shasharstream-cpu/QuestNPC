@@ -158,6 +158,12 @@ final class Creatures implements Listener {
         String effects = "";
         /** 0.25: водяна істота - швидка у воді, висихає на суші, мститься за вбитих водяних тварин. */
         boolean aquatic;
+        /** 0.25: вогняна істота - іскрить, не боїться вогню, гасне від води, відкуповується вугіллям. */
+        boolean fiery;
+        /** 0.25: злодій - ударом краде річ з інвентаря і тікає в лаву. */
+        boolean thief;
+        /** 0.25: природний спавн у лаві / біля лави (Верхній світ і Незер). */
+        boolean naturalLava;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -191,6 +197,7 @@ final class Creatures implements Listener {
     private final NamespacedKey keyOwner;
     private final NamespacedKey keyProvoked;
     private final NamespacedKey keyAlly;
+    private final NamespacedKey keyRevenge;
     final Map<String, Def> defs = new LinkedHashMap<>();
     final Map<String, Spawner> spawners = new LinkedHashMap<>();
     private final Map<UUID, List<Contract>> contracts = new HashMap<>();
@@ -209,6 +216,7 @@ final class Creatures implements Listener {
         this.keyOwner = new NamespacedKey(plugin, "creature_owner");
         this.keyProvoked = new NamespacedKey(plugin, "creature_provoked");
         this.keyAlly = new NamespacedKey(plugin, "creature_ally");
+        this.keyRevenge = new NamespacedKey(plugin, "creature_revenge");
         this.file = new File(plugin.getDataFolder(), "creatures.yml");
     }
 
@@ -221,6 +229,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickAbilities, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickNatural, 200L, 200L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickAquatic, 40L, 4L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickFiery, 41L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
@@ -391,6 +400,9 @@ final class Creatures implements Listener {
                 d.model = s.getString("model", "");
                 d.effects = s.getString("effects", "");
                 d.aquatic = s.getBoolean("aquatic", false);
+                d.fiery = s.getBoolean("fiery", false);
+                d.thief = s.getBoolean("thief", false);
+                d.naturalLava = s.getBoolean("natural.lava", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
                 d.naturalChance = s.getDouble("natural.chance", 10.0);
@@ -507,9 +519,12 @@ final class Creatures implements Listener {
             y.set(b + "model", d.model.isEmpty() ? null : d.model);
             y.set(b + "effects", d.effects.isEmpty() ? null : d.effects);
             y.set(b + "aquatic", d.aquatic ? Boolean.TRUE : null);
+            y.set(b + "fiery", d.fiery ? Boolean.TRUE : null);
+            y.set(b + "thief", d.thief ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
+                y.set(b + "natural.lava", d.naturalLava);
                 y.set(b + "natural.chance", d.naturalChance);
                 y.set(b + "natural.max", d.naturalMax);
             }
@@ -839,6 +854,7 @@ final class Creatures implements Listener {
             if (le instanceof org.bukkit.entity.Mob mob) {
                 natural.add(le.getUniqueId());
                 le.setPersistent(false);
+                le.getPersistentDataContainer().set(keyRevenge, PersistentDataType.BYTE, (byte) 1);
                 mob.setTarget(killer);
                 w.getWorld().spawnParticle(Particle.SPLASH, w.clone().add(0, 1, 0), 80, 0.8, 0.5, 0.8, 0.3);
                 w.getWorld().playSound(w, Sound.ENTITY_ELDER_GUARDIAN_CURSE, 0.6f, 1.4f);
@@ -861,6 +877,294 @@ final class Creatures implements Listener {
             }
         }
         return null;
+    }
+
+    // ======================= 0.25: вогняні бісики й злодії =======================
+
+    private static final class Loot {
+        final List<ItemStack> items = new ArrayList<>();
+        UUID victim;
+        int inLava;
+    }
+
+    /** Що вкрав кожен злодій. Зникає разом із ним, якщо він пірне в лаву. */
+    private final Map<UUID, Loot> stolen = new HashMap<>();
+    private final Map<UUID, Long> doused = new HashMap<>();
+    private final Map<UUID, Long> fedUntil = new HashMap<>();
+    private long fTick;
+
+    private boolean isDef(Entity en, java.util.function.Predicate<Def> test) {
+        String did = defIdOf(en);
+        Def d = did == null ? null : defs.get(did);
+        return d != null && test.test(d);
+    }
+
+    private static Location nearestLava(Location c, int r) {
+        Location best = null;
+        double bd = Double.MAX_VALUE;
+        for (int dx = -r; dx <= r; dx += 2) {
+            for (int dz = -r; dz <= r; dz += 2) {
+                for (int dy = -4; dy <= 3; dy++) {
+                    Block b = c.getWorld().getBlockAt(c.getBlockX() + dx, c.getBlockY() + dy, c.getBlockZ() + dz);
+                    if (b.getType() == Material.LAVA) {
+                        double d = dx * dx + dz * dz + dy * dy * 2;
+                        if (d < bd) {
+                            bd = d;
+                            best = b.getLocation().add(0.5, 0, 0.5);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private void tickFiery() {
+        fTick++;
+        long now = System.currentTimeMillis();
+        for (UUID u : live) {
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid()) {
+                continue;
+            }
+            Def d = defs.get(String.valueOf(defIdOf(mob)));
+            if (d == null || !(d.fiery || d.thief)) {
+                continue;
+            }
+            Location ml = mob.getLocation();
+            World w = ml.getWorld();
+            if (d.fiery) {
+                mob.setFireTicks(0);
+                Long out = doused.get(u);
+                boolean wet = mob.isInWaterOrRainOrBubbleColumn();
+                if (wet && (out == null || out < now)) {
+                    douse(mob);
+                    out = doused.get(u);
+                }
+                if (out != null && out > now) {
+                    w.spawnParticle(Particle.SMOKE, ml.clone().add(0, 0.8, 0), 2, 0.15, 0.2, 0.15, 0.01);
+                    continue;
+                }
+                w.spawnParticle(Particle.SMALL_FLAME, ml.clone().add(0, 1.0, 0), 1, 0.08, 0.1, 0.08, 0.01);
+                if (fTick % 3 == 0) {
+                    w.spawnParticle(Particle.LAVA, ml.clone().add(0, 0.6, 0), 1, 0.1, 0.1, 0.1, 0.0);
+                }
+                // підкуп: кинуте поруч вугілля він зʼїдає і на хвилину відстає
+                if (fTick % 5 == 0) {
+                    for (Entity near : mob.getNearbyEntities(2.5, 1.5, 2.5)) {
+                        if (near instanceof Item it && (it.getItemStack().getType() == Material.COAL || it.getItemStack().getType() == Material.CHARCOAL)) {
+                            ItemStack st = it.getItemStack();
+                            st.setAmount(st.getAmount() - 1);
+                            if (st.getAmount() <= 0) {
+                                it.remove();
+                            } else {
+                                it.setItemStack(st);
+                            }
+                            fedUntil.put(u, now + 60_000L);
+                            mob.setTarget(null);
+                            w.playSound(ml, Sound.ENTITY_GENERIC_EAT, 1.0f, 1.6f);
+                            w.spawnParticle(Particle.FLAME, ml.clone().add(0, 1, 0), 20, 0.2, 0.3, 0.2, 0.03);
+                            w.spawnParticle(Particle.HEART, ml.clone().add(0, 1.3, 0), 2, 0.2, 0.1, 0.2);
+                            break;
+                        }
+                    }
+                }
+            }
+            Loot loot = stolen.get(u);
+            if (d.thief && loot != null) {
+                fleeTick(mob, loot);
+            }
+        }
+        stolen.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+        doused.values().removeIf(t -> t < now - 60_000L);
+        fedUntil.values().removeIf(t -> t < now);
+    }
+
+    private void douse(org.bukkit.entity.Mob mob) {
+        doused.put(mob.getUniqueId(), System.currentTimeMillis() + 5_000L);
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 6, false, false));
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 100, 4, false, false));
+        mob.setTarget(null);
+        Location l = mob.getLocation().add(0, 0.8, 0);
+        l.getWorld().spawnParticle(Particle.CLOUD, l, 15, 0.25, 0.25, 0.25, 0.02);
+        l.getWorld().playSound(l, Sound.BLOCK_FIRE_EXTINGUISH, 1.0f, 1.3f);
+    }
+
+    /** Злодій з награбованим біжить до лави; у лаві за 2 с пірнає і зникає разом із ним. */
+    private void fleeTick(org.bukkit.entity.Mob mob, Loot loot) {
+        Location ml = mob.getLocation();
+        mob.setTarget(null);
+        if (mob.isInLava() || ml.getBlock().getType() == Material.LAVA) {
+            loot.inLava++;
+            ml.getWorld().spawnParticle(Particle.LAVA, ml.clone().add(0, 0.5, 0), 3, 0.2, 0.1, 0.2);
+            if (loot.inLava >= 10) {
+                Player v = loot.victim == null ? null : Bukkit.getPlayer(loot.victim);
+                if (v != null) {
+                    String what = loot.items.isEmpty() ? "здобиччю" : loot.items.get(0).getType().name().toLowerCase(Locale.ROOT).replace('_', ' ');
+                    v.sendActionBar(pl.text("&6Жаринка пірнула в лаву разом із твоїм &f" + what + "&6. Хі-хі."));
+                }
+                ml.getWorld().spawnParticle(Particle.LAVA, ml, 25, 0.3, 0.2, 0.3);
+                ml.getWorld().playSound(ml, Sound.BLOCK_LAVA_POP, 1.2f, 0.7f);
+                stolen.remove(mob.getUniqueId());
+                live.remove(mob.getUniqueId());
+                mob.remove();
+            }
+            return;
+        }
+        loot.inLava = 0;
+        if (fTick % 5 == 0) {
+            Location lava = nearestLava(ml, 20);
+            if (lava != null) {
+                mob.getPathfinder().moveTo(lava, 1.7);
+            } else {
+                Player v = loot.victim == null ? null : Bukkit.getPlayer(loot.victim);
+                if (v != null && v.getWorld() == mob.getWorld()) {
+                    org.bukkit.util.Vector away = ml.toVector().subtract(v.getLocation().toVector()).setY(0);
+                    if (away.lengthSquared() < 0.01) {
+                        away = new org.bukkit.util.Vector(1, 0, 0);
+                    }
+                    mob.getPathfinder().moveTo(ml.clone().add(away.normalize().multiply(10)), 1.7);
+                }
+            }
+            if (ThreadLocalRandom.current().nextInt(4) == 0) {
+                ml.getWorld().playSound(ml, Sound.ENTITY_WITCH_CELEBRATE, 0.8f, 1.9f);
+            }
+        }
+    }
+
+    /** Удар злодія: хапає випадкову річ з інвентаря (не броню й не те, що в руках) і тікає. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onSteal(EntityDamageByEntityEvent e) {
+        if (!(e.getEntity() instanceof Player p) || !(e.getDamager() instanceof org.bukkit.entity.Mob mob)
+                || !isDef(mob, d -> d.thief) || stolen.containsKey(mob.getUniqueId())) {
+            return;
+        }
+        org.bukkit.inventory.PlayerInventory inv = p.getInventory();
+        List<Integer> slots = new ArrayList<>();
+        for (int i = 0; i < 36; i++) {
+            ItemStack it = inv.getItem(i);
+            if (it != null && !it.getType().isAir() && i != inv.getHeldItemSlot()) {
+                slots.add(i);
+            }
+        }
+        if (slots.isEmpty()) {
+            return;
+        }
+        int slot = slots.get(ThreadLocalRandom.current().nextInt(slots.size()));
+        ItemStack took = inv.getItem(slot);
+        inv.setItem(slot, null);
+        Loot loot = new Loot();
+        loot.victim = p.getUniqueId();
+        loot.items.add(took);
+        stolen.put(mob.getUniqueId(), loot);
+        mob.setTarget(null);
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 20 * 30, 1, false, false));
+        Location ml = mob.getLocation();
+        ml.getWorld().playSound(ml, Sound.ENTITY_ALLAY_ITEM_TAKEN, 1.0f, 0.6f);
+        ml.getWorld().playSound(ml, Sound.ENTITY_WITCH_CELEBRATE, 1.0f, 1.8f);
+        p.sendActionBar(pl.text("&6Жаринка вихопила в тебе &f" + took.getAmount() + "× " + took.getType().name().toLowerCase(Locale.ROOT).replace('_', ' ')
+                + "&6 і тікає до лави!"));
+    }
+
+    /** Вбитий злодій віддає награбоване. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onThiefDeath(EntityDeathEvent e) {
+        Loot loot = stolen.remove(e.getEntity().getUniqueId());
+        if (loot != null) {
+            e.getDrops().addAll(loot.items);
+        }
+        live.remove(e.getEntity().getUniqueId());
+    }
+
+    /** Нагодований вугіллям бісик хвилину нікого не чіпає; вогняні не горять. */
+    @EventHandler(ignoreCancelled = true)
+    public void onFedTarget(EntityTargetLivingEntityEvent e) {
+        Long t = fedUntil.get(e.getEntity().getUniqueId());
+        if ((t != null && t > System.currentTimeMillis()) || stolen.containsKey(e.getEntity().getUniqueId())
+                || (doused.getOrDefault(e.getEntity().getUniqueId(), 0L) > System.currentTimeMillis())) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onFieryDamage(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (!isDef(e.getEntity(), d -> d.fiery)) {
+            return;
+        }
+        switch (e.getCause()) {
+            case FIRE, FIRE_TICK, LAVA, HOT_FLOOR, CAMPFIRE -> e.setCancelled(true);
+            default -> {
+                // погаслий бісик - легка здобич
+                if (doused.getOrDefault(e.getEntity().getUniqueId(), 0L) > System.currentTimeMillis()) {
+                    e.setDamage(e.getDamage() * 2);
+                }
+            }
+        }
+    }
+
+    /** Сніжка або пляшка води гасить вогняну істоту. */
+    @EventHandler(ignoreCancelled = true)
+    public void onSplash(org.bukkit.event.entity.ProjectileHitEvent e) {
+        Entity hit = e.getHitEntity();
+        if (hit instanceof org.bukkit.entity.Mob mob && isDef(mob, d -> d.fiery)
+                && (e.getEntity() instanceof org.bukkit.entity.Snowball)) {
+            douse(mob);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onWaterPotion(org.bukkit.event.entity.PotionSplashEvent e) {
+        if (!e.getPotion().getEffects().isEmpty()) {
+            return;
+        }
+        for (LivingEntity le : e.getAffectedEntities()) {
+            if (le instanceof org.bukkit.entity.Mob mob && isDef(mob, d -> d.fiery)) {
+                douse(mob);
+            }
+        }
+    }
+
+    /** Перше відкриття скрині руїн порталу може розбудити бісика. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPortalChest(org.bukkit.event.player.PlayerInteractEvent e) {
+        if (e.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK || e.getClickedBlock() == null
+                || e.getHand() != EquipmentSlot.HAND || e.useInteractedBlock() == org.bukkit.event.Event.Result.DENY) {
+            return;
+        }
+        Block b = e.getClickedBlock();
+        if (!(b.getState() instanceof org.bukkit.loot.Lootable lt) || !lt.hasLootTable()) {
+            return;
+        }
+        boolean portal = false;
+        for (org.bukkit.generator.structure.GeneratedStructure gs : b.getChunk().getStructures()) {
+            if (gs.getStructure().getKey().getKey().startsWith("ruined_portal")
+                    && gs.getBoundingBox().clone().expand(4).contains(b.getLocation().toVector())) {
+                portal = true;
+                break;
+            }
+        }
+        if (!portal) {
+            return;
+        }
+        double chance = pl.getConfig().getDouble("creatures.portal-chest.chance", 35);
+        String id = pl.getConfig().getString("creatures.portal-chest.enemy", "fire_imp");
+        Def d = defs.get(id);
+        if (d == null || ThreadLocalRandom.current().nextDouble() * 100 >= chance) {
+            return;
+        }
+        Player p = e.getPlayer();
+        Location at = spotAround(b.getLocation().add(0.5, 1, 0.5), 3);
+        if (at == null) {
+            return;
+        }
+        LivingEntity le = spawn(d, at, null, null);
+        if (le instanceof org.bukkit.entity.Mob mob) {
+            mob.setTarget(p);
+            at.getWorld().spawnParticle(Particle.FLAME, at.clone().add(0, 0.5, 0), 40, 0.3, 0.3, 0.3, 0.05);
+            at.getWorld().playSound(at, Sound.ENTITY_WITCH_CELEBRATE, 1.0f, 1.9f);
+            p.sendActionBar(pl.text("&6З-під скрині вискочило щось маленьке і дуже вредне..."));
+        }
     }
 
     // ======================= 0.25: водяні атаки =======================
@@ -1120,7 +1424,9 @@ final class Creatures implements Listener {
                 continue;
             }
             for (Player p : Bukkit.getOnlinePlayers()) {
-                if (p.getGameMode() == org.bukkit.GameMode.SPECTATOR || p.getWorld().getEnvironment() != World.Environment.NORMAL) {
+                World.Environment env = p.getWorld().getEnvironment();
+                if (p.getGameMode() == org.bukkit.GameMode.SPECTATOR || env == World.Environment.THE_END
+                        || (env == World.Environment.NETHER && !d.naturalLava)) {
                     continue;
                 }
                 int near = 0;
@@ -1144,7 +1450,29 @@ final class Creatures implements Listener {
                 }
                 Block top = w.getHighestBlockAt(x, z, org.bukkit.HeightMap.MOTION_BLOCKING);
                 Location at;
-                if (d.naturalWater) {
+                if (d.naturalLava) {
+                    at = null;
+                    int py = p.getLocation().getBlockY();
+                    for (int yy = py + 8; yy >= py - 12 && at == null; yy--) {
+                        Block lb = w.getBlockAt(x, yy, z);
+                        if (lb.getType() == Material.LAVA && lb.getRelative(0, 1, 0).getType().isAir()) {
+                            // ставимо на берег поруч, а якщо берега немає - на саму лаву (вогню він не боїться)
+                            at = lb.getRelative(0, 1, 0).getLocation().add(0.5, 0, 0.5);
+                            for (org.bukkit.block.BlockFace f : new org.bukkit.block.BlockFace[]{org.bukkit.block.BlockFace.NORTH,
+                                    org.bukkit.block.BlockFace.SOUTH, org.bukkit.block.BlockFace.EAST, org.bukkit.block.BlockFace.WEST}) {
+                                Block side = lb.getRelative(f);
+                                if (side.getType().isSolid() && side.getRelative(0, 1, 0).isPassable() && !side.getRelative(0, 1, 0).isLiquid()
+                                        && side.getRelative(0, 2, 0).isPassable()) {
+                                    at = side.getRelative(0, 1, 0).getLocation().add(0.5, 0, 0.5);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (at == null) {
+                        continue;
+                    }
+                } else if (d.naturalWater) {
                     if (top.getType() != Material.WATER || top.getRelative(0, -1, 0).getType() != Material.WATER) {
                         continue;
                     }
@@ -1173,6 +1501,35 @@ final class Creatures implements Listener {
 
     /** Готові вороги, які адмін створює однією командою. */
     private Def preset(String id) {
+        if (id.equals("fire_imp")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = "&#ff8a18Жаринка";
+            d.type = "ZOMBIE";
+            d.baby = true;
+            d.health = 14;
+            d.damage = 2;
+            d.speed = 0.36;
+            d.xp = 8;
+            d.noBurn = true;
+            d.fiery = true;
+            d.thief = true;
+            d.model = "fire_imp";
+            d.effects = "FIRE_RESISTANCE:0";
+            d.abilities = "leap";
+            d.abilityCd = 4;
+            d.naturalBiomes = "*";
+            d.naturalLava = true;
+            d.naturalChance = 4.0;
+            d.naturalMax = 2;
+            d.sayAttack = new ArrayList<>(List.of("&6*хі-хі*", "&6*це тепер моє!*", "&6*блищить - значить моє*"));
+            d.sayDeath = new ArrayList<>(List.of("&6*пшшш...*"));
+            d.drops.add(Drop.parse("100|1|3||COAL||"));
+            d.drops.add(Drop.parse("30|1|2||CHARCOAL||"));
+            d.drops.add(Drop.parse("25|1|1||BLAZE_POWDER||"));
+            d.drops.removeIf(java.util.Objects::isNull);
+            return d;
+        }
         if (!id.equals("water_elemental")) {
             return null;
         }
@@ -3070,6 +3427,24 @@ final class Creatures implements Listener {
                 save();
                 openEditor(p, d);
             })));
+            b.add(pl.btn("Вогняна істота (не горить, гасне від води, вугілля - підкуп): " + onOff(d.fiery), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.fiery = !d.fiery;
+                save();
+                openEditor(p, d);
+            })));
+            b.add(pl.btn("Злодій (краде річ і тікає в лаву): " + onOff(d.thief), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.thief = !d.thief;
+                save();
+                openEditor(p, d);
+            })));
+            b.add(pl.btn("Природний спавн біля лави (і в Незері): " + onOff(d.naturalLava), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.naturalLava = !d.naturalLava;
+                save();
+                openEditor(p, d);
+            })));
             b.add(pl.btn("Природний спавн у воді: " + onOff(d.naturalWater), v -> pl.sync(() -> {
                 applyFields(p, d, v);
                 d.naturalWater = !d.naturalWater;
@@ -3535,12 +3910,12 @@ final class Creatures implements Listener {
             }
             case "preset" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav preset water_elemental §7- створити готового ворога (перезаписує, якщо вже є)");
+                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp> §7- створити готового ворога (перезаписує, якщо вже є)");
                     return true;
                 }
                 Def d = preset(a[1].toLowerCase(Locale.ROOT));
                 if (d == null) {
-                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental");
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp");
                     return true;
                 }
                 defs.put(d.id, d);
