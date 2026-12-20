@@ -23,6 +23,7 @@ final class MagicItems {
     final NamespacedKey type;
     final NamespacedKey id;
     final NamespacedKey glyphs;
+    final NamespacedKey charges;
     private final Magic pl;
 
     MagicItems(Magic pl) {
@@ -30,6 +31,7 @@ final class MagicItems {
         this.type = new NamespacedKey(pl.plugin, "magic_type");
         this.id = new NamespacedKey(pl.plugin, "magic_id");
         this.glyphs = new NamespacedKey(pl.plugin, "magic_glyphs");
+        this.charges = new NamespacedKey(pl.plugin, "magic_stylus_charges");
     }
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.builder()
@@ -100,6 +102,66 @@ final class MagicItems {
                 List.of(), 1);
         writeParchment(it, List.of());
         return it;
+    }
+
+    /** Стилус: без власної енергії, тягне її з аметистів в інвентарі за підвищеною ціною. */
+    ItemStack stylus() {
+        double mult = pl.getConfig().getDouble("stylus.cost-multiplier", 1.5);
+        return base(Material.STICK, "stylus", "stylus", "stylus", "&dСтилус Заклинача",
+                List.of("&7Ним вписують сигіли в пергамент на Столі Заклинача.",
+                        "&7Своєї енергії не має: тягне її з заряджених аметистів",
+                        "&7в інвентарі, і бере &f×" + Flow.f(mult) + "&7 від ціни.",
+                        "",
+                        "&8Поклади в Ловця Блискавок під час грози,",
+                        "&8щоб зарядити його небесним вогнем."), 1);
+    }
+
+    /** Громовий стилус: заряди замість аметистів, один заряд на сувій. */
+    ItemStack thunderStylus(int n) {
+        ItemStack it = base(Material.STICK, "stylus", "thunder", "thunder_stylus", "&bГромовий стилус", List.of(), 1);
+        setCharges(it, n);
+        return it;
+    }
+
+    boolean isStylus(ItemStack it) {
+        return is(it, "stylus");
+    }
+
+    int chargesOf(ItemStack it) {
+        if (!isStylus(it)) {
+            return 0;
+        }
+        return it.getItemMeta().getPersistentDataContainer().getOrDefault(charges, PersistentDataType.INTEGER, 0);
+    }
+
+    /** Заряди громового стилуса; 0 повертає його до звичайного. */
+    void setCharges(ItemStack it, int n) {
+        if (n <= 0) {
+            ItemStack plain = stylus();
+            it.setItemMeta(plain.getItemMeta());
+            return;
+        }
+        int max = Math.max(1, pl.getConfig().getInt("stylus.thunder-charges", 4));
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(text("&bГромовий стилус"));
+        StringBuilder bar = new StringBuilder();
+        for (int i = 0; i < max; i++) {
+            bar.append(i < n ? "&e⚡" : "&8⚡");
+        }
+        meta.lore(List.of(text("&7Небесний вогонь у наконечнику."),
+                text("&7Заряди: " + bar + " &f" + n + "&7/&f" + max),
+                text("&7Кожен сувій забирає один заряд,"),
+                text("&7скільки б сигілів у ньому не було. Аметисти не потрібні."),
+                text(""),
+                text("&8Згаснувши, стане звичайним стилусом.")));
+        meta.setEnchantmentGlintOverride(true);
+        if (pl.getConfig().getBoolean("use-item-models", true)) {
+            meta.setItemModel(new NamespacedKey("questmagic", "thunder_stylus"));
+        }
+        PersistentDataContainer pdc = meta.getPersistentDataContainer();
+        pdc.set(id, PersistentDataType.STRING, "thunder");
+        pdc.set(charges, PersistentDataType.INTEGER, n);
+        it.setItemMeta(meta);
     }
 
     ItemStack pouch() {

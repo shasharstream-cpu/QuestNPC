@@ -109,7 +109,7 @@ final class AdminMenu implements Listener {
         m.inv.setItem(TAB_MAGIC, tab(Material.BLAZE_ROD, "&#b07affГліфи Сили (магія)", m.tab == 3));
         if (m.tab == 3) {
             m.inv.setItem(KIT, pl.stations.gui(Material.CHEST, "&6&lТестовий набір магії",
-                    "&7Стіл Заклинача, фокус Майстра, 3 пергаменти,", "&7сумочка з компонентами і всі 24 сигіли."));
+                    "&7Стіл Заклинача, фокус Майстра, 3 пергаменти, стилуси,", "&7сумочка з компонентами і всі 24 сигіли."));
         } else {
             m.inv.setItem(KIT, pl.stations.gui(Material.CHEST, "&6&lТестовий набір",
                     "&7Незеритовий меч (2 гнізда), незеритова броня,", "&7повна шкатулка, Стіл гліфів і по гліфу",
@@ -148,6 +148,8 @@ final class AdminMenu implements Listener {
                 put(m, s++, items.comp(c, 8));
             }
         }
+        put(m, 42, items.stylus());
+        put(m, 43, items.thunderStylus(Math.max(1, pl.magic.getConfig().getInt("stylus.thunder-charges", 4))));
         m.inv.setItem(44, pl.stations.gui(Material.BLAZE_POWDER, "&6Стихійні компоненти", elem.toArray(new String[0])));
         List<String> book = new ArrayList<>();
         book.add("&7Секретні поєднання сигілів:");
@@ -159,7 +161,7 @@ final class AdminMenu implements Listener {
         book.add("");
         book.add("&8Ряд 1: Стихії, ряд 2: Форми, ряд 3: Сили.");
         book.add("&8Праворуч: пергамент, сумочка, Стіл Заклинача.");
-        book.add("&8Ряд 4: фокуси, ряд 5: компоненти.");
+        book.add("&8Ряд 4: фокуси, ряд 5: компоненти і стилуси.");
         book.add("&8ЛКМ - взяти, Шифт+ЛКМ - 16 штук.");
         m.inv.setItem(36, pl.stations.gui(Material.ENCHANTED_BOOK, "&dІменні заклинання", book.toArray(new String[0])));
     }

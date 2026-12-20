@@ -505,6 +505,13 @@ final class Stations implements Listener {
             if (pl.energy.isAmethyst(a) && !pl.energy.isRadiant(a)) {
                 items.set(i, pl.energy.make(true, pl.energy.capacity()));
                 done++;
+            } else if (pl.magic != null && pl.magic.items.isStylus(a)) {
+                int max = Math.max(1, pl.magic.getConfig().getInt("stylus.thunder-charges", 4));
+                if (pl.magic.items.chargesOf(a) < max) {
+                    pl.magic.items.setCharges(a, max);
+                    items.set(i, a);
+                    done++;
+                }
             }
         }
         Location c = d.getLocation().add(0, 0.6, 0);
@@ -588,7 +595,8 @@ final class Stations implements Listener {
                         "&7Постав громовідвід прямо згори.",
                         "&7Природна блискавка в нього робить аметист &dСяючим&7",
                         "&7(не частіше ніж раз на " + Flow.f(cfg(s.kind).getDouble("cooldown-minutes", 10)) + " хв):",
-                        "&7повний заряд і витікає лише 1% за годину."));
+                        "&7повний заряд і витікає лише 1% за годину.",
+                        "&7Стилус блискавка робить &bГромовим&7 на " + (pl.magic != null ? pl.magic.getConfig().getInt("stylus.thunder-charges", 4) : 4) + " сувої."));
                 s.inv.setItem(ROD, rod ? gui(Material.LIME_DYE, "&aГромовідвід на місці", "&7Чекай на грозу.")
                         : gui(Material.GRAY_DYE, "&cНемає громовідводу", "&7Постав його на станцію згори."));
             }
@@ -613,7 +621,10 @@ final class Stations implements Listener {
     }
 
     /** Один предмет у гніздо: заряджений аметист як є, звичайний осколок стає порожнім зарядженим. */
-    private ItemStack asStationAmethyst(ItemStack one) {
+    private ItemStack asStationAmethyst(ItemStack one, Furniture.Kind kind) {
+        if (kind == Furniture.Kind.CATCHER && pl.magic != null && pl.magic.items.isStylus(one)) {
+            return one;
+        }
         if (pl.energy.isAmethyst(one)) {
             return one;
         }
@@ -654,7 +665,7 @@ final class Stations implements Listener {
                     if (in == null || in.getType().isAir()) {
                         ItemStack one = it.clone();
                         one.setAmount(1);
-                        ItemStack conv = asStationAmethyst(one);
+                        ItemStack conv = asStationAmethyst(one, s.kind);
                         if (conv != null) {
                             s.inv.setItem(slot, conv);
                             it.setAmount(it.getAmount() - 1);
@@ -713,16 +724,16 @@ final class Stations implements Listener {
         } else if (!curEmpty) {
             ItemStack one = cur.clone();
             one.setAmount(1);
-            ItemStack conv = asStationAmethyst(one);
+            ItemStack conv = asStationAmethyst(one, s.kind);
             if (conv == null) {
-                p.sendActionBar(pl.text("&cСюди кладуться аметисти."));
+                p.sendActionBar(pl.text(s.kind == Furniture.Kind.CATCHER ? "&cСюди кладуться аметисти або стилус." : "&cСюди кладуться аметисти."));
                 return;
             }
             if (inEmpty) {
                 s.inv.setItem(raw, conv);
                 cur.setAmount(cur.getAmount() - 1);
                 p.setItemOnCursor(cur.getAmount() <= 0 ? null : cur);
-            } else if (cur.getAmount() == 1 && pl.energy.isAmethyst(cur)) {
+            } else if (cur.getAmount() == 1 && (pl.energy.isAmethyst(cur) || pl.magic != null && pl.magic.items.isStylus(cur))) {
                 s.inv.setItem(raw, cur);
                 p.setItemOnCursor(in);
             }

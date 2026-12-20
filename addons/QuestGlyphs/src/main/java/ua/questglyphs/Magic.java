@@ -117,6 +117,13 @@ final class Magic implements org.bukkit.command.TabExecutor {
         parch.addIngredient(Material.AMETHYST_SHARD);
         add(parch);
 
+        ShapedRecipe stylus = new ShapedRecipe(key("stylus"), items.stylus());
+        stylus.shape("  A", " C ", "S  ");
+        stylus.setIngredient('A', Material.AMETHYST_SHARD);
+        stylus.setIngredient('C', Material.COPPER_INGOT);
+        stylus.setIngredient('S', Material.STICK);
+        add(stylus);
+
         ShapedRecipe pouch = new ShapedRecipe(key("pouch"), items.pouch());
         pouch.shape(" S ", "L L", "LLL");
         pouch.setIngredient('S', Material.STRING);
@@ -255,6 +262,8 @@ final class Magic implements org.bukkit.command.TabExecutor {
             out.add(items.parchment());
         }
         out.add(fullPouch(8));
+        out.add(items.stylus());
+        out.add(items.thunderStylus(Math.max(1, getConfig().getInt("stylus.thunder-charges", 4))));
         for (Sigil g : Sigil.values()) {
             out.add(items.sigil(g));
         }
@@ -263,7 +272,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
 
     private void give(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "/magic give <sigil|focus|comp|parchment|pouch|table|kit> [id] [гравець] [кількість]");
+            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|kit> [id] [гравець] [кількість]");
             return;
         }
         String what = a[1].toLowerCase(Locale.ROOT);
@@ -311,11 +320,13 @@ final class Magic implements org.bukkit.command.TabExecutor {
                 out.add(items.comp(c, Math.min(64, amount)));
             }
             case "parchment" -> out.add(items.parchment());
+            case "stylus" -> out.add(items.stylus());
+            case "thunder-stylus" -> out.add(items.thunderStylus(Math.max(1, getConfig().getInt("stylus.thunder-charges", 4))));
             case "pouch" -> out.add(items.pouch());
             case "table" -> out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
             case "kit" -> out.addAll(kit());
             default -> {
-                msg(s, "&cЩо видати? sigil, focus, comp, parchment, pouch, table, kit");
+                msg(s, "&cЩо видати? sigil, focus, comp, parchment, stylus, thunder-stylus, pouch, table, kit");
                 return;
             }
         }
@@ -333,7 +344,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         if (a.length == 1) {
             opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload") : List.of());
         } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
-            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "pouch", "table", "kit"));
+            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "kit"));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "sigil" -> { for (Sigil g : Sigil.values()) opts.add(g.id); }

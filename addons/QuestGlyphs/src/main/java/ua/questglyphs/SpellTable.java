@@ -25,7 +25,7 @@ import org.joml.Vector3f;
 /**
  * Стіл Заклинача без меню: усе кладеться прямо на стіл.
  * ПКМ сигілом - покласти сигіл (до трьох), ПКМ пергаментом - покласти пергамент,
- * ПКМ зарядженим аметистом - ритуал: енергія з аметиста в руці, сигіли згоряють, сувій вилітає гравцю.
+ * ПКМ стилусом - ритуал: енергія з аметистів в інвентарі (×1,5) або заряд громового стилуса, сигіли згоряють, сувій вилітає гравцю.
  * ПКМ порожньою рукою - що вийде; Шифт+ПКМ порожньою рукою - забрати все назад.
  * Вміст зберігається в PDC моделі столу, предмети на столі - окремі ItemDisplay з міткою spell_vis.
  */
@@ -49,6 +49,51 @@ final class SpellTable {
     /** Енергія за один сигіл у сувої. */
     private double cost() {
         return Math.max(0, m.getConfig().getDouble("inscribe-cost", 25));
+    }
+
+    /** Стилус бере дорожче, ніж колись аметист у руці. */
+    private double mult() {
+        return Math.max(1, m.getConfig().getDouble("stylus.cost-multiplier", 1.5));
+    }
+
+    /** Знімає енергію з усіх заряджених аметистів в інвентарі; false - не вистачило, нічого не знято. */
+    private boolean drain(Player p, double need) {
+        List<ItemStack> pool = new ArrayList<>();
+        for (ItemStack it : p.getInventory().getContents()) {
+            if (it != null && m.plugin.energy.isAmethyst(it) && m.plugin.energy.charge(it) > 0) {
+                pool.add(it);
+            }
+        }
+        double have = 0;
+        double usable = 0;
+        for (ItemStack it : pool) {
+            have += m.plugin.energy.charge(it) * it.getAmount();
+            if (it.getAmount() == 1) {
+                usable += m.plugin.energy.charge(it);
+            }
+        }
+        if (have + 1e-9 < need) {
+            deny(p, "&cУ твоїх аметистах разом " + Flow.f(Math.floor(have)) + " енергії, а стилус просить " + Flow.f(need) + ".");
+            return false;
+        }
+        if (usable + 1e-9 < need) {
+            deny(p, "&cНе вдалося зібрати енергію: розклади аметисти по одному в слот.");
+            return false;
+        }
+        double left = need;
+        for (ItemStack it : pool) {
+            if (left <= 1e-9) {
+                break;
+            }
+            if (it.getAmount() != 1) {
+                continue;
+            }
+            double c = m.plugin.energy.charge(it);
+            double take = Math.min(c, left);
+            m.plugin.energy.setCharge(it, c - take);
+            left -= take;
+        }
+        return true;
     }
 
     // ================================================================== стан столу
@@ -135,8 +180,12 @@ final class SpellTable {
             preview(p, list, one);
             return;
         }
-        if (m.plugin.energy.isAmethyst(hand)) {
+        if (m.items.isStylus(hand)) {
             ritual(p, b, d, hand, list, parch);
+            return;
+        }
+        if (m.plugin.energy.isAmethyst(hand) && (parch != null || !list.isEmpty())) {
+            deny(p, "&cАметистом більше не пишуть: потрібен Стилус Заклинача (осколок аметиста, мідь і паличка).");
             return;
         }
         if (hand.getType().isAir() && p.isSneaking()) {
@@ -164,7 +213,7 @@ final class SpellTable {
     private void preview(Player p, List<Sigil> list, ItemStack parch) {
         if (list.isEmpty() && parch == null) {
             p.sendMessage(m.plugin.text("&dСтіл Заклинача: &7поклади на нього сигіли (ПКМ сигілом) і пергамент,"));
-            p.sendMessage(m.plugin.text("&7потім ПКМ зарядженим аметистом - і сувій готовий. Шифт+ПКМ порожньою рукою - забрати все."));
+            p.sendMessage(m.plugin.text("&7потім ПКМ стилусом - і сувій готовий. Шифт+ПКМ порожньою рукою - забрати все."));
             return;
         }
         if (list.isEmpty()) {
@@ -176,7 +225,7 @@ final class SpellTable {
         for (String l : inc.lore()) {
             p.sendMessage(m.plugin.text("  " + l));
         }
-        p.sendMessage(m.plugin.text("  &7Ціна сувою: &d" + Flow.f(cost() * list.size()) + " енергії &7з аметиста в руці."));
+        p.sendMessage(m.plugin.text("  &7Ціна сувою: &d" + Flow.f(cost() * list.size() * mult()) + " енергії &7з аметистів в інвентарі (стилусом) або &b1 заряд &7громового стилуса."));
     }
 
     private static String names(List<Sigil> list) {
@@ -187,7 +236,7 @@ final class SpellTable {
         return sb.toString();
     }
 
-    private void ritual(Player p, Block b, ItemDisplay d, ItemStack ame, List<Sigil> list, ItemStack parch) {
+    private void ritual(Player p, Block b, ItemDisplay d, ItemStack stylus, List<Sigil> list, ItemStack parch) {
         if (parch == null) {
             deny(p, "&cСпершу поклади на стіл пергамент.");
             return;
@@ -196,42 +245,26 @@ final class SpellTable {
             deny(p, "&cПоклади на стіл хоча б один сигіл.");
             return;
         }
-        double need = cost() * list.size();
         boolean free = p.getGameMode() == GameMode.CREATIVE && m.plugin.getConfig().getBoolean("energy.creative-free", true);
+        boolean thunder = false;
+        double need = cost() * list.size() * mult();
         if (!free) {
-            // енергія збирається з аметиста в руці, а далі з усіх заряджених аметистів в інвентарі
-            List<ItemStack> pool = new ArrayList<>();
-            pool.add(ame);
-            for (ItemStack it : p.getInventory().getContents()) {
-                if (it != null && it != ame && m.plugin.energy.isAmethyst(it) && m.plugin.energy.charge(it) > 0) {
-                    pool.add(it);
+            int ch = m.items.chargesOf(stylus);
+            if (ch > 0) {
+                // громовий стилус: один заряд на сувій, аметисти не потрібні
+                m.items.setCharges(stylus, ch - 1);
+                thunder = true;
+                if (ch - 1 <= 0) {
+                    p.sendMessage(m.plugin.text("&7Громовий стилус згас. Наступна гроза зарядить його знову."));
                 }
-            }
-            double have = 0;
-            for (ItemStack it : pool) {
-                have += m.plugin.energy.charge(it) * it.getAmount();
-            }
-            if (have + 1e-9 < need) {
-                deny(p, "&cУ твоїх аметистах разом " + Flow.f(Math.floor(have)) + " енергії, а треба " + Flow.f(need) + ".");
+            } else if (!drain(p, need)) {
                 return;
             }
-            double left = need;
-            for (ItemStack it : pool) {
-                if (left <= 1e-9) {
-                    break;
-                }
-                if (it.getAmount() != 1) {
-                    continue;
-                }
-                double c = m.plugin.energy.charge(it);
-                double take = Math.min(c, left);
-                m.plugin.energy.setCharge(it, c - take);
-                left -= take;
-            }
-            if (left > 1e-9) {
-                deny(p, "&cНе вдалося зібрати енергію: розклади аметисти по одному в слот.");
-                return;
-            }
+        }
+        if (thunder) {
+            Location at = b.getLocation().add(0.5, 1.1, 0.5);
+            b.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, at, 30, 0.3, 0.3, 0.3, 0.2);
+            b.getWorld().playSound(at, Sound.ITEM_TRIDENT_THUNDER, 0.4f, 1.8f);
         }
         m.items.writeParchment(parch, list);
         setParchment(d, null);
@@ -266,7 +299,7 @@ final class SpellTable {
             p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.6f, 1.4f);
             p.sendMessage(m.plugin.text("&d✦ Ти відкрив іменне заклинання: " + inc.tag() + "&l" + inc.title() + "&d!"));
         }
-        p.sendActionBar(m.plugin.text("&7Сувій створено: " + inc.tag() + inc.title() + (free ? "" : " &8(-" + Flow.f(need) + " енергії)")));
+        p.sendActionBar(m.plugin.text("&7Сувій створено: " + inc.tag() + inc.title() + (free ? "" : thunder ? " &8(-1 заряд стилуса)" : " &8(-" + Flow.f(need) + " енергії)")));
     }
 
     /** Стіл зламано: вміст випадає. */
