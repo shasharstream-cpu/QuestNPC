@@ -49,5 +49,20 @@ final class CreatureDrops implements Listener {
         if (ThreadLocalRandom.current().nextDouble() * 100 < chance) {
             e.getDrops().add(m.items.sigil(s));
         }
+        // додаткові трофеї: "id_компонента:шанс"
+        for (String ex : c.getStringList("extra")) {
+            String[] kv = ex.split(":");
+            Comp comp = Comp.of(kv[0].trim());
+            if (comp == null || kv.length < 2) {
+                continue;
+            }
+            try {
+                if (ThreadLocalRandom.current().nextDouble() * 100 < Double.parseDouble(kv[1].trim())) {
+                    e.getDrops().add(m.items.comp(comp, 1));
+                }
+            } catch (NumberFormatException ignored) {
+                // неправильний шанс - пропускаємо
+            }
+        }
     }
 }

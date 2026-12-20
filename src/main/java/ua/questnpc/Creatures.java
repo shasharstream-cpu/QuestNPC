@@ -172,6 +172,8 @@ final class Creatures implements Listener {
         boolean naturalCave;
         /** 0.25: вихор - меч проходить крізь нього, шкодить лише кинуте; підхоплює речі й мобів. */
         boolean whirl;
+        /** 0.26: мара - вночі приходить до безсонних, тікає від погляду, тисне зі спини, боїться світла й ліжка. */
+        boolean mara;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -240,6 +242,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickFiery, 41L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickTroll, 43L, 10L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickWhirl, 44L, 2L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickMara, 46L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickVoice, 45L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
@@ -417,6 +420,7 @@ final class Creatures implements Listener {
                 d.naturalLava = s.getBoolean("natural.lava", false);
                 d.troll = s.getBoolean("troll", false);
                 d.whirl = s.getBoolean("whirl", false);
+                d.mara = s.getBoolean("mara", false);
                 d.naturalCave = s.getBoolean("natural.cave", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
@@ -539,6 +543,7 @@ final class Creatures implements Listener {
             y.set(b + "thief", d.thief ? Boolean.TRUE : null);
             y.set(b + "troll", d.troll ? Boolean.TRUE : null);
             y.set(b + "whirl", d.whirl ? Boolean.TRUE : null);
+            y.set(b + "mara", d.mara ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -1583,6 +1588,332 @@ final class Creatures implements Listener {
         tossed.values().removeIf(v -> v < now);
     }
 
+
+    // ---------------- 0.26: Мара ----------------
+    private static final NamespacedKey SEAL_ASLEEP = new NamespacedKey("questglyphs", "seal_asleep_until");
+    private final NamespacedKey maraFakeKey = new NamespacedKey("questnpc", "mara_fake");
+    private final Map<UUID, Long> maraBlinkCd = new HashMap<>();
+    private final Map<UUID, Long> maraScareAt = new HashMap<>();
+    private final Map<UUID, Long> maraFakes = new HashMap<>();
+    private final Map<UUID, Location> maraStillPos = new HashMap<>();
+    private final Map<UUID, Long> maraStillSince = new HashMap<>();
+    private final Set<UUID> maraGone = new HashSet<>();
+    private long mTick;
+
+    private static boolean lightInOffhand(Player p) {
+        Material m = p.getInventory().getItemInOffHand().getType();
+        return m == Material.TORCH || m == Material.SOUL_TORCH || m == Material.LANTERN || m == Material.SOUL_LANTERN
+                || m == Material.COPPER_TORCH || m.name().endsWith("_LANTERN");
+    }
+
+    /** Мара позаду гравця (гравець дивиться від неї). */
+    private static boolean behind(Player p, Entity e) {
+        Vector look = p.getLocation().getDirection().setY(0);
+        Vector to = e.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
+        if (look.lengthSquared() < 1e-4 || to.lengthSquared() < 1e-4) {
+            return false;
+        }
+        return look.normalize().dot(to.normalize()) < 0.2;
+    }
+
+    private boolean playerStill(Player p) {
+        Long since = maraStillSince.get(p.getUniqueId());
+        return since != null && System.currentTimeMillis() - since >= pl.getConfig().getLong("creatures.mara.still-seconds", 2) * 1000;
+    }
+
+    private void tickMara() {
+        mTick++;
+        long now = System.currentTimeMillis();
+        Set<UUID> watched = new HashSet<>();
+        for (UUID u : live) {
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid() || !isDef(mob, d -> d.mara) || maraGone.contains(u)) {
+                continue;
+            }
+            Location c = mob.getLocation();
+            World w = c.getWorld();
+            // приспана печаткою Перто: сон і народжує, і розвіює її
+            Long asleep = mob.getPersistentDataContainer().get(SEAL_ASLEEP, org.bukkit.persistence.PersistentDataType.LONG);
+            if (asleep != null && asleep > now) {
+                maraVanish(mob, "&8&oМара розвіялась уві сні.");
+                continue;
+            }
+            // серпанок
+            w.spawnParticle(Particle.DUST, c.clone().add(0, 0.4, 0), 3, 0.35, 0.25, 0.35, 0,
+                    new Particle.DustOptions(org.bukkit.Color.fromRGB(70, 68, 82), 1.4f));
+            if (mTick % 3 == 0) {
+                w.spawnParticle(Particle.SMOKE, c.clone().add(0, 1.2, 0), 1, 0.2, 0.5, 0.2, 0.005);
+            }
+            Player t = mob.getTarget() instanceof Player tp ? tp : null;
+            if (t == null) {
+                double best = 20 * 20;
+                for (Player p : w.getPlayers()) {
+                    if (p.getGameMode() == org.bukkit.GameMode.CREATIVE || p.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+                        continue;
+                    }
+                    double d2 = p.getLocation().distanceSquared(c);
+                    if (d2 < best) {
+                        best = d2;
+                        t = p;
+                    }
+                }
+                if (t != null) {
+                    mob.setTarget(t);
+                }
+            }
+            // коні лякаються й тікають
+            if (mTick % 10 == 0) {
+                for (Entity near : mob.getNearbyEntities(8, 4, 8)) {
+                    if (near instanceof org.bukkit.entity.AbstractHorse h) {
+                        Vector away = h.getLocation().toVector().subtract(c.toVector()).setY(0);
+                        if (away.lengthSquared() > 0.01) {
+                            h.setVelocity(away.normalize().multiply(0.9).setY(0.3));
+                        }
+                        w.playSound(h.getLocation(), Sound.ENTITY_HORSE_ANGRY, 1.0f, 1.2f);
+                    }
+                }
+            }
+            if (t == null || t.getWorld() != w) {
+                continue;
+            }
+            watched.add(t.getUniqueId());
+            double dist = t.getLocation().distance(c);
+            // не дивись на неї: від погляду розчиняється й виринає за спиною
+            if (dist < 24 && now >= maraBlinkCd.getOrDefault(u, 0L)) {
+                Vector toMob = mob.getEyeLocation().toVector().subtract(t.getEyeLocation().toVector());
+                if (toMob.lengthSquared() > 0.01 && t.getEyeLocation().getDirection().dot(toMob.normalize()) > 0.965 && t.hasLineOfSight(mob)) {
+                    maraBlinkCd.put(u, now + pl.getConfig().getLong("creatures.mara.blink-cooldown", 3) * 1000);
+                    maraBlinkBehind(mob, t);
+                    continue;
+                }
+            }
+            // смолоскип у лівій руці не пускає її до спини
+            if (dist < 3.5 && lightInOffhand(t) && behind(t, mob)) {
+                Vector away = c.toVector().subtract(t.getLocation().toVector()).setY(0);
+                if (away.lengthSquared() > 0.01) {
+                    mob.setVelocity(away.normalize().multiply(0.7).setY(0.15));
+                }
+                w.spawnParticle(Particle.SMOKE, c.clone().add(0, 1, 0), 8, 0.3, 0.5, 0.3, 0.02);
+            }
+            // жахи: фантомні звуки, примари, шепіт
+            if (dist < 20) {
+                Long at = maraScareAt.get(t.getUniqueId());
+                if (at == null) {
+                    maraScareAt.put(t.getUniqueId(), now + 6000);
+                } else if (now >= at) {
+                    maraScareAt.put(t.getUniqueId(), now + pl.getConfig().getLong("creatures.mara.scare-seconds", 20) * 1000);
+                    maraScare(t);
+                }
+            }
+        }
+        // хто стоїть на місці - на того Мара тисне сильніше
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            UUID pu = p.getUniqueId();
+            if (!watched.contains(pu)) {
+                maraStillPos.remove(pu);
+                maraStillSince.remove(pu);
+                continue;
+            }
+            Location last = maraStillPos.get(pu);
+            if (last == null || last.getWorld() != p.getWorld() || last.distanceSquared(p.getLocation()) > 0.09) {
+                maraStillPos.put(pu, p.getLocation());
+                maraStillSince.put(pu, now);
+            }
+        }
+        maraFakes.entrySet().removeIf(e -> {
+            Entity f = Bukkit.getEntity(e.getKey());
+            if (f == null || !f.isValid()) {
+                return true;
+            }
+            if (e.getValue() < now) {
+                f.getWorld().spawnParticle(Particle.SMOKE, f.getLocation().add(0, 1, 0), 15, 0.3, 0.6, 0.3, 0.02);
+                f.remove();
+                return true;
+            }
+            return false;
+        });
+        maraBlinkCd.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+        maraGone.removeIf(k -> Bukkit.getEntity(k) == null);
+        maraScareAt.keySet().removeIf(k -> Bukkit.getPlayer(k) == null);
+    }
+
+    /** Розчиняється й виринає за спиною гравця. */
+    private void maraBlinkBehind(org.bukkit.entity.Mob mob, Player t) {
+        Location from = mob.getLocation();
+        World w = from.getWorld();
+        Vector back = t.getLocation().getDirection().setY(0);
+        if (back.lengthSquared() < 1e-4) {
+            back = new Vector(0, 0, 1);
+        }
+        back.normalize().multiply(-3.2);
+        Location to = null;
+        Location base = t.getLocation().add(back);
+        for (int dy = 0; dy <= 3 && to == null; dy++) {
+            for (int sgn : new int[]{1, -1}) {
+                Block feet = base.clone().add(0, dy * sgn, 0).getBlock();
+                if (feet.isPassable() && !feet.isLiquid() && feet.getRelative(0, 1, 0).isPassable()
+                        && feet.getRelative(0, -1, 0).getType().isSolid()) {
+                    to = feet.getLocation().add(0.5, 0, 0.5);
+                    break;
+                }
+            }
+        }
+        animate(mob, "vanish");
+        w.spawnParticle(Particle.DUST, from.clone().add(0, 1, 0), 40, 0.4, 0.9, 0.4, 0,
+                new Particle.DustOptions(org.bukkit.Color.fromRGB(60, 58, 72), 1.8f));
+        w.playSound(from, Sound.ENTITY_VEX_CHARGE, 0.6f, 0.5f);
+        if (to == null) {
+            return;
+        }
+        Location dest = to;
+        dest.setDirection(t.getLocation().toVector().subtract(dest.toVector()));
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!mob.isValid()) {
+                return;
+            }
+            mob.teleport(dest);
+            animate(mob, "idle");
+            w.spawnParticle(Particle.DUST, dest.clone().add(0, 1, 0), 30, 0.3, 0.8, 0.3, 0,
+                    new Particle.DustOptions(org.bukkit.Color.fromRGB(60, 58, 72), 1.6f));
+            t.playSound(dest, Sound.ENTITY_ALLAY_AMBIENT_WITHOUT_ITEM, 0.5f, 0.4f);
+        }, 8L);
+    }
+
+    private void maraScare(Player t) {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        Vector back = t.getLocation().getDirection().setY(0);
+        if (back.lengthSquared() < 1e-4) {
+            back = new Vector(0, 0, 1);
+        }
+        Location behindLoc = t.getLocation().add(back.normalize().multiply(-4));
+        Sound[] sounds = {Sound.ENTITY_CREEPER_PRIMED, Sound.BLOCK_WOODEN_DOOR_OPEN, Sound.BLOCK_STONE_STEP,
+                Sound.ENTITY_ZOMBIE_AMBIENT, Sound.ENTITY_SPIDER_AMBIENT, Sound.BLOCK_GRAVEL_STEP};
+        Sound snd = sounds[r.nextInt(sounds.length)];
+        t.playSound(behindLoc, snd, 0.9f, 0.9f);
+        if (snd == Sound.BLOCK_STONE_STEP || snd == Sound.BLOCK_GRAVEL_STEP) {
+            for (int i = 1; i <= 3; i++) {
+                Bukkit.getScheduler().runTaskLater(pl, () -> t.playSound(behindLoc, snd, 0.8f, 0.9f), i * 6L);
+            }
+        }
+        if (r.nextDouble() < 0.35) {
+            t.sendMessage(pl.text("&8&o...чому ти не спиш?.."));
+        }
+        if (r.nextDouble() * 100 < pl.getConfig().getDouble("creatures.mara.phantom-chance", 30)) {
+            // несправжній моб: бачить лише цей гравець, зникає від першого удару
+            Location at = t.getLocation().add(back.normalize().multiply(-6));
+            Block feet = at.getBlock();
+            if (!feet.isPassable() || !feet.getRelative(0, 1, 0).isPassable() || !feet.getRelative(0, -1, 0).getType().isSolid()) {
+                return;
+            }
+            EntityType type = r.nextBoolean() ? EntityType.ZOMBIE : EntityType.SKELETON;
+            Entity f = at.getWorld().spawn(feet.getLocation().add(0.5, 0, 0.5), type.getEntityClass(), e -> {
+                e.setVisibleByDefault(false);
+                e.setPersistent(false);
+                e.setSilent(true);
+                e.getPersistentDataContainer().set(maraFakeKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+                if (e instanceof LivingEntity le) {
+                    le.setAI(false);
+                    le.setCollidable(false);
+                }
+                e.setRotation(t.getLocation().getYaw() + 180, 0);
+            });
+            t.showEntity(pl, f);
+            maraFakes.put(f.getUniqueId(), System.currentTimeMillis() + 10000);
+        }
+    }
+
+    private void maraVanish(org.bukkit.entity.Mob mob, String msg) {
+        maraGone.add(mob.getUniqueId());
+        mob.setAI(false);
+        animate(mob, "vanish");
+        Location l = mob.getLocation().add(0, 1, 0);
+        l.getWorld().spawnParticle(Particle.DUST, l, 60, 0.5, 1.0, 0.5, 0,
+                new Particle.DustOptions(org.bukkit.Color.fromRGB(70, 68, 82), 2.0f));
+        l.getWorld().playSound(l, Sound.ENTITY_VEX_DEATH, 0.8f, 0.5f);
+        if (msg != null) {
+            for (Player p : l.getWorld().getPlayers()) {
+                if (p.getLocation().distanceSquared(l) < 24 * 24) {
+                    p.sendActionBar(pl.text(msg));
+                }
+            }
+        }
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (mob.isValid()) {
+                mob.remove();
+            }
+        }, 8L);
+    }
+
+    /** Удар Мари: зі спини - сліпота й «важкість»; хто стоїть на місці, тому гірше. Смолоскип у лівій руці захищає. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onMaraHit(EntityDamageByEntityEvent e) {
+        if (!(e.getEntity() instanceof Player p) || !isDef(e.getDamager(), d -> d.mara)) {
+            return;
+        }
+        Entity mara = e.getDamager();
+        if (!behind(p, mara)) {
+            return;
+        }
+        if (lightInOffhand(p)) {
+            e.setCancelled(true);
+            Vector away = mara.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
+            if (away.lengthSquared() > 0.01) {
+                mara.setVelocity(away.normalize().multiply(0.8).setY(0.2));
+            }
+            p.sendActionBar(pl.text("&eСвітло в лівій руці відігнало Мару."));
+            return;
+        }
+        boolean still = playerStill(p);
+        int amp = still ? 1 : 0;
+        int dur = still ? 90 : 60;
+        p.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, dur, 0, false, false));
+        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, dur, amp, false, true));
+        p.addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, dur + 40, amp, false, true));
+        p.sendActionBar(pl.text(still ? "&7Мара всілась на груди... &8рухайся!" : "&7Щось важке тисне на груди..."));
+        animate(mara, "attack");
+    }
+
+    /** Залізо Мара не любить: залізна зброя б'є сильніше. Примари зникають від першого удару. */
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onHitMara(EntityDamageByEntityEvent e) {
+        if (e.getEntity().getPersistentDataContainer().has(maraFakeKey, org.bukkit.persistence.PersistentDataType.BYTE)) {
+            e.setCancelled(true);
+            Entity f = e.getEntity();
+            f.getWorld().spawnParticle(Particle.SMOKE, f.getLocation().add(0, 1, 0), 20, 0.3, 0.6, 0.3, 0.02);
+            if (e.getDamager() instanceof Player p) {
+                p.playSound(f.getLocation(), Sound.ENTITY_VEX_DEATH, 0.6f, 1.6f);
+            }
+            maraFakes.remove(f.getUniqueId());
+            f.remove();
+            return;
+        }
+        if (!isDef(e.getEntity(), d -> d.mara) || !(e.getDamager() instanceof Player p)) {
+            return;
+        }
+        Material hand = p.getInventory().getItemInMainHand().getType();
+        if (hand == Material.IRON_SWORD || hand == Material.IRON_AXE) {
+            e.setDamage(e.getDamage() * (1 + pl.getConfig().getDouble("creatures.mara.iron-bonus", 30) / 100.0));
+            Location l = e.getEntity().getLocation().add(0, 1.2, 0);
+            l.getWorld().spawnParticle(Particle.CRIT, l, 6, 0.3, 0.4, 0.3, 0.1);
+        }
+    }
+
+    /** Ліг у ліжко - усі Мари довкола розсипаються. */
+    @EventHandler
+    public void onBedMara(org.bukkit.event.player.PlayerBedEnterEvent e) {
+        Player p = e.getPlayer();
+        boolean any = false;
+        for (Entity en : p.getNearbyEntities(48, 24, 48)) {
+            if (en instanceof org.bukkit.entity.Mob mob && isDef(mob, d -> d.mara) && !maraGone.contains(mob.getUniqueId())) {
+                maraVanish(mob, null);
+                any = true;
+            }
+        }
+        if (any) {
+            p.sendMessage(pl.text("&8&oМари довкола розсипаються сірим пилом. Спи спокійно."));
+        }
+    }
+
     private void whirlFall(org.bukkit.entity.Mob mob) {
         long secs = pl.getConfig().getLong("creatures.whirl.down-seconds", 5);
         whirlDown.put(mob.getUniqueId(), System.currentTimeMillis() + secs * 1000);
@@ -2029,6 +2360,18 @@ final class Creatures implements Listener {
                 if (near >= d.naturalMax || r.nextDouble() * 100.0 >= d.naturalChance) {
                     continue;
                 }
+                boolean maraTired = false;
+                if (d.mara) {
+                    long tm = p.getWorld().getTime();
+                    if (env != World.Environment.NORMAL || tm < 13000 || tm > 23000) {
+                        continue;
+                    }
+                    maraTired = p.getStatistic(org.bukkit.Statistic.TIME_SINCE_REST)
+                            >= pl.getConfig().getInt("creatures.mara.sleepless-days", 3) * 24000;
+                    if (!maraTired && !biomeOk(p.getLocation().getBlock().getBiome().getKey().getKey(), d.naturalBiomes)) {
+                        continue;
+                    }
+                }
                 double ang = r.nextDouble(Math.PI * 2);
                 double dist = 20 + r.nextDouble() * 28;
                 int x = (int) Math.floor(p.getLocation().getX() + Math.cos(ang) * dist);
@@ -2102,6 +2445,13 @@ final class Creatures implements Listener {
                     }
                     at = feet.getLocation().add(0.5, 0, 0.5);
                 }
+                if (d.mara) {
+                    // світло її не пускає; безсонного знайде будь-де
+                    if (at.getBlock().getLightFromBlocks() >= pl.getConfig().getInt("creatures.mara.max-light", 10)) {
+                        continue;
+                    }
+                    anyBiome |= maraTired;
+                }
                 if (!anyBiome && !biomeOk(at.getBlock().getBiome().getKey().getKey(), d.naturalBiomes, at)) {
                     continue;
                 }
@@ -2116,6 +2466,30 @@ final class Creatures implements Listener {
 
     /** Готові вороги, які адмін створює однією командою. */
     private Def preset(String id) {
+        if (id.equals("mara")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = "&#a8a4c0Мара";
+            d.type = "ZOMBIE";
+            d.health = 34;
+            d.damage = 4;
+            d.speed = 0.27;
+            d.xp = 30;
+            d.noBurn = true;
+            d.mara = true;
+            d.model = "mara";
+            d.voice = "ambient=entity.allay.ambient_without_item:0.45;hurt=entity.vex.hurt:0.6;death=entity.vex.death:0.5";
+            d.naturalBiomes = "dark_forest,pale_garden,deep_dark,spooky,haunted,cursed,gloom,shadow";
+            d.naturalChance = 4.0;
+            d.naturalMax = 1;
+            d.sayAttack = new ArrayList<>(List.of("&8&o...чому ти не спиш?..", "&8&o...тихо... тихо...", "&8&o...лежи... не рухайся..."));
+            d.sayDeath = new ArrayList<>(List.of("&8&o*зітхання, ніби хтось нарешті заснув*"));
+            d.drops.add(Drop.parse("60|1|2||PHANTOM_MEMBRANE||"));
+            d.drops.add(Drop.parse("40|1|3||STRING||"));
+            d.drops.add(Drop.parse("25|1|1||INK_SAC||"));
+            d.drops.removeIf(java.util.Objects::isNull);
+            return d;
+        }
         if (id.equals("whirlwind")) {
             Def d = new Def();
             d.id = id;
@@ -4147,6 +4521,12 @@ final class Creatures implements Listener {
                 save();
                 openEditor(p, d);
             })));
+            b.add(pl.btn("Мара (вночі до безсонних, тікає від погляду, боїться світла й ліжка): " + onOff(d.mara), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.mara = !d.mara;
+                save();
+                openEditor(p, d);
+            })));
             b.add(pl.btn("Природний спавн у воді: " + onOff(d.naturalWater), v -> pl.sync(() -> {
                 applyFields(p, d, v);
                 d.naturalWater = !d.naturalWater;
@@ -4612,12 +4992,12 @@ final class Creatures implements Listener {
             }
             case "preset" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind> §7- створити готового ворога (перезаписує, якщо вже є)");
+                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara> §7- створити готового ворога (перезаписує, якщо вже є)");
                     return true;
                 }
                 Def d = preset(a[1].toLowerCase(Locale.ROOT));
                 if (d == null) {
-                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind");
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara");
                     return true;
                 }
                 defs.put(d.id, d);

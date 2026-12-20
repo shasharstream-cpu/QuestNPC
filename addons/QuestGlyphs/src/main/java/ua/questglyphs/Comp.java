@@ -29,7 +29,11 @@ enum Comp {
     EVOKER_FANG("evoker_fang", "Ікло Заклинателя", "&#e8dcb0", null,
             "Зуб із пащі, що виростала з-під землі."),
     RAVAGER_HORN("ravager_horn", "Ріг Спустошувача", "&#8a7a62", null,
-            "Важкий, як таран.");
+            "Важкий, як таран."),
+    MARA_HAZE("mara_haze", "Сірий Серпанок", "&#b8b6c8", null,
+            "Клапоть чужого сну. Холодний на дотик."),
+    MARA_HAIR("mara_hair", "Волосина Мари", "&#8a86a0", null,
+            "Довга й чорна. Сама заплітається в косу.");
 
     final String id;
     final String title;

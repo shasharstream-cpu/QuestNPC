@@ -119,6 +119,41 @@ GRIDS["ravager_horn"] = (dict(O="#241a16", t="#f0e6cc", l="#c4ae86", m="#8e785a"
 "..OOddddddOO....",
 "....OOOOOO......"])
 
+GRIDS["mara_haze"] = (dict(O="#3a3846", L="#e4e2ee", l="#b8b6c8", m="#8c8a9e", s="#605e72", e="#cfe0ff"), [
+"................",
+"......OOOO......",
+"....OOllllOO....",
+"...OlLLllmmsO...",
+"..OlLlmmmmmssO..",
+"..OLlmOOOOmmsO..",
+"..OlmO....OmsO..",
+"...OmO.Oe.OsO...",
+"....OsO..OmO....",
+".....OmOOmsO....",
+"......OsmmO.....",
+".......OsO......",
+"......OsO.......",
+".....OmO........",
+"....OsO.........",
+"....OO.........."])
+GRIDS["mara_hair"] = (dict(O="#08080c", h="#2c2a36", H="#4a4658", d="#16141c", t="#e8e2d2", T="#a49c8a"), [
+"................",
+"..........OOO...",
+".........OHhdO..",
+"........OHhdO...",
+".......OTttO....",
+"......OHhdO.....",
+".....OHhdO......",
+".....OHhdO......",
+".....OHhdO......",
+"......OHhdO.....",
+".......OHhdO....",
+"........OHhdO...",
+"........OHhdO...",
+".......OHhdO....",
+"......OhdOO.....",
+".......OO......."])
+
 
 def draw(key):
     pal, rows = GRIDS[key]
@@ -142,7 +177,7 @@ if __name__ == "__main__":
         with open(os.path.join(QM, "items", n + ".json"), "w", encoding="utf-8") as f:
             json.dump({"model": {"type": "minecraft:model", "model": "questmagic:item/" + n}}, f, indent=2)
     if len(sys.argv) > 1:
-        sheet = Image.new("RGBA", (6 * 112, 112), (40, 34, 46, 255))
+        sheet = Image.new("RGBA", (len(ICONS) * 112, 112), (40, 34, 46, 255))
         for i, fn in enumerate(ICONS.values()):
             sheet.alpha_composite(fn().resize((96, 96), Image.NEAREST), (i * 112 + 8, 8))
         sheet.save(sys.argv[1])
