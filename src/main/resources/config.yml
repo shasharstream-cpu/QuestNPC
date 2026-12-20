@@ -75,6 +75,9 @@ items:
 # ---- v0.9.0 ----
 creatures:
   spawner-range: 56      # спавнер працює, лише коли гравець ближче за стільки блоків
+  troll:                 # 0.25: кам'яний троль (/mizkoprav preset stone_troll)
+    sun-seconds: 3       # скільки секунд на сонці до скам'яніння
+    pickaxe-hits: 5      # ударів киркою, щоб розбити статую
   portal-chest:          # 0.25: перше відкриття скрині біля руїн порталу може розбудити бісика
     chance: 35           # %
     enemy: fire_imp      # id ворога (створи: /mizkoprav preset fire_imp)
