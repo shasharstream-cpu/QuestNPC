@@ -104,6 +104,11 @@ final class MagicItems {
         return it;
     }
 
+    /** Печать: багаторазовий талісман із вівтаря гліцинії (див. Seals). */
+    ItemStack seal(String id, String name, List<String> lore) {
+        return base(Material.PAPER, "seal", id, "seal_" + id, name, lore, 1);
+    }
+
     /** Стилус: без власної енергії, тягне її з аметистів в інвентарі за підвищеною ціною. */
     ItemStack stylus() {
         double mult = pl.getConfig().getDouble("stylus.cost-multiplier", 1.5);

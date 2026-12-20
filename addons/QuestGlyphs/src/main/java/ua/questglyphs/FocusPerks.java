@@ -195,7 +195,7 @@ final class FocusPerks implements Listener {
         }
     }
 
-    /** Ехо-Ліхтар: мобі не помічають гравця здалеку. */
+    /** Ехо-Ліхтар: моби не помічають гравця здалеку. */
     @EventHandler(ignoreCancelled = true)
     public void onNotice(EntityTargetLivingEntityEvent e) {
         if (e.getTarget() instanceof Player p && e.getReason() == EntityTargetEvent.TargetReason.CLOSEST_PLAYER

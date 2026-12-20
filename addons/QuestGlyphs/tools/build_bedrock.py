@@ -16,6 +16,12 @@ NS = os.path.join(ROOT, "resourcepack", "assets", "questglyphs")
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/qg-bedrock"
 RP = os.path.join(OUT, "QuestGlyphs-Bedrock")
 
+MAGIC = os.path.join(ROOT, "resourcepack", "assets", "questmagic")
+# Печаті (так само в коді, Seals.ALL): id і назва для Bedrock
+SEALS = [("thurisaz", "Печать Турисаз"), ("raidho", "Печать Райдо"), ("perthro", "Печать Перто"), ("algiz", "Печать Альгіз"),
+         ("wisteria", "Печать Вістерії"), ("isa", "Печать Іси"), ("ehwaz", "Печать Ехваз"), ("jera", "Печать Йери"),
+         ("ingwaz", "Печать Інгваз")]
+
 # Стан jigsaw для кожної меблі (так само в коді аддона, Bedrock.FAKE)
 FURNITURE = [
     ("glyph_table", "block/glyph_table", "Стіл гліфів", "down_east", 3),
@@ -113,14 +119,19 @@ def main():
         shutil.copy(os.path.join(NS, "textures", "item", n + ".png"), os.path.join(RP, "textures", "items", n + ".png"))
         items_tex["questglyphs." + n] = {"textures": ["textures/items/" + n]}
 
+    # печаті (questmagic) - пласкі іконки, ті самі текстури
+    for sid, _ in SEALS:
+        shutil.copy(os.path.join(MAGIC, "textures", "item", "seal_" + sid + ".png"), os.path.join(RP, "textures", "items", "seal_" + sid + ".png"))
+        items_tex["questmagic.seal_" + sid] = {"textures": ["textures/items/seal_" + sid]}
+
     json.dump({"resource_pack_name": "questglyphs", "texture_name": "atlas.terrain", "padding": 8, "num_mip_levels": 4,
                "texture_data": terrain}, open(os.path.join(RP, "textures", "terrain_texture.json"), "w"), indent=2)
     json.dump({"resource_pack_name": "questglyphs", "texture_name": "atlas.items", "texture_data": items_tex},
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 2], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 2]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 3], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 3]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:
@@ -144,6 +155,9 @@ def main():
         return {"type": "definition", "model": "questglyphs:" + model, "bedrock_identifier": "questglyphs:" + model,
                 "display_name": name, "bedrock_options": {"icon": "questglyphs." + icon_name, "allow_offhand": True, **opts}}
     paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
+    paper += [{"type": "definition", "model": "questmagic:seal_" + sid, "bedrock_identifier": "questmagic:seal_" + sid,
+               "display_name": title, "bedrock_options": {"icon": "questmagic.seal_" + sid, "allow_offhand": True}}
+              for sid, title in SEALS]
     roman = {1: "I", 2: "II", 3: "III"}
     echo = [d(f"glyph_{fid}_{l}", f"Гліф: {title} {roman[l]}", f"glyph_{fid}_{l}") for fid, title, _ in FLOWS for l in (1, 2, 3)]
     shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"),

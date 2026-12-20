@@ -131,6 +131,10 @@ final class Wisteria implements Listener {
         return it;
     }
 
+    boolean isPetals(ItemStack it) {
+        return "petals".equals(kindOf(it));
+    }
+
     private String kindOf(ItemStack it) {
         if (it == null || it.isEmpty() || !it.hasItemMeta()) {
             return null;

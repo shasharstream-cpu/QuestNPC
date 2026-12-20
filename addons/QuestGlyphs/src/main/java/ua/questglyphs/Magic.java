@@ -63,6 +63,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         wisteria.start();
         altar = new Altar(this);
         seals = new Seals(this);
+        Bukkit.getPluginManager().registerEvents(seals, plugin);
         Bukkit.getPluginManager().registerEvents(new CreatureDrops(this), plugin);
         caster.start();
         registerRecipes();
@@ -73,6 +74,9 @@ final class Magic implements org.bukkit.command.TabExecutor {
     }
 
     void stop() {
+        if (seals != null) {
+            seals.stop();
+        }
         if (wisteria != null) {
             wisteria.stop();
         }
@@ -293,11 +297,11 @@ final class Magic implements org.bukkit.command.TabExecutor {
 
     private void give(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|altar|kit|wisteria-sapling|wisteria-petals> [id] [гравець] [кількість]");
+            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|altar|kit|wisteria-sapling|wisteria-petals|seal> [id] [гравець] [кількість]");
             return;
         }
         String what = a[1].toLowerCase(Locale.ROOT);
-        boolean needsId = what.equals("sigil") || what.equals("focus") || what.equals("comp");
+        boolean needsId = what.equals("sigil") || what.equals("focus") || what.equals("comp") || what.equals("seal");
         int pi = needsId ? 3 : 2;
         Player t = a.length > pi ? Bukkit.getPlayerExact(a[pi]) : s instanceof Player p ? p : null;
         if (t == null) {
@@ -350,11 +354,23 @@ final class Magic implements org.bukkit.command.TabExecutor {
                 out.add(sp);
             }
             case "wisteria-petals" -> out.add(wisteria.petals(Math.min(64, amount)));
+            case "seal" -> {
+                if (a.length > 2 && a[2].equalsIgnoreCase("all")) {
+                    for (Seals.Def d : Seals.ALL) {
+                        out.add(seals.item(d.id()));
+                    }
+                } else if (a.length > 2 && Seals.def(a[2].toLowerCase(Locale.ROOT)) != null) {
+                    out.add(seals.item(a[2].toLowerCase(Locale.ROOT)));
+                } else {
+                    msg(s, "&cНевідома печать. Є: all, thurisaz, raidho, perthro, algiz, wisteria, isa, ehwaz, jera, ingwaz");
+                    return;
+                }
+            }
             case "table" -> out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
             case "altar" -> out.add(plugin.furniture.makeItem(Furniture.Kind.RITUAL_ALTAR));
             case "kit" -> out.addAll(kit());
             default -> {
-                msg(s, "&cЩо видати? sigil, focus, comp, parchment, stylus, thunder-stylus, pouch, table, altar, kit, wisteria-sapling, wisteria-petals");
+                msg(s, "&cЩо видати? sigil, focus, comp, parchment, stylus, thunder-stylus, pouch, table, altar, kit, wisteria-sapling, wisteria-petals, seal");
                 return;
             }
         }
@@ -372,12 +388,13 @@ final class Magic implements org.bukkit.command.TabExecutor {
         if (a.length == 1) {
             opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload", "wisteria") : List.of());
         } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
-            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "altar", "kit", "wisteria-sapling", "wisteria-petals"));
+            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "altar", "kit", "wisteria-sapling", "wisteria-petals", "seal"));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "sigil" -> { for (Sigil g : Sigil.values()) opts.add(g.id); }
                 case "focus" -> { for (Focus f : Focus.values()) opts.add(f.id); }
                 case "comp" -> { for (Comp c : Comp.values()) opts.add(c.id); }
+                case "seal" -> { opts.add("all"); for (Seals.Def d : Seals.ALL) opts.add(d.id()); }
                 default -> Bukkit.getOnlinePlayers().forEach(p -> opts.add(p.getName()));
             }
         } else if ((a.length == 2 && a[0].equalsIgnoreCase("rest")) || (a.length == 4 && a[0].equalsIgnoreCase("give"))) {

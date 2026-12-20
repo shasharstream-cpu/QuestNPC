@@ -142,6 +142,17 @@ magic:
       sigil: raidho
       chance: 7
   inscribe-cost: 25            # енергії за кожен сигіл сувою; вписують Стилусом Заклинача
+  seals:                         # печаті з Ритуального Вівтаря: багаторазові, з кулдауном (секунди)
+    energy: 75                   # енергії стилуса за обряд печаті
+    thurisaz: {cooldown: 1200, seconds: 3}           # блискавка в громовідвід за стільки секунд
+    raidho: {cooldown: 300}
+    perthro: {cooldown: 180, seconds: 10, radius: 8} # ширяє: сон мобів у колі
+    algiz: {cooldown: 600, seconds: 30}
+    wisteria: {cooldown: 120, seconds: 8}
+    isa: {cooldown: 240, seconds: 4, radius: 7}      # ширяє: невагомість мобів у колі
+    ehwaz: {cooldown: 60, swap-players: false}
+    jera: {cooldown: 600, seconds: 120}
+    ingwaz: {cooldown: 900, seconds: 120, radius: 8, speed: 10}  # ширяє: ріст рослин у стільки разів швидший
   altar:
     radius: 10                   # Ритуальний Вівтар живий, лише коли гліцинія в межах стількох блоків
   wisteria:
