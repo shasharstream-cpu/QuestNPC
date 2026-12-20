@@ -733,6 +733,26 @@ final class Creatures implements Listener {
         }
     }
 
+    /** Свої вороги не перетворюються (зомбі в утопленика, хаск у зомбі): інакше губиться шкала боса й модель. */
+    @EventHandler(ignoreCancelled = true)
+    public void onTransform(org.bukkit.event.entity.EntityTransformEvent e) {
+        if (defIdOf(e.getEntity()) != null) {
+            e.setCancelled(true);
+        }
+    }
+
+    /** Бос із вивантаженого чанка знову отримує шкалу здоров'я. */
+    @EventHandler
+    public void onBossLoad(org.bukkit.event.world.EntitiesLoadEvent e) {
+        for (Entity en : e.getEntities()) {
+            String did = defIdOf(en);
+            Def d = did == null ? null : defs.get(did);
+            if (d != null && d.boss && !d.ally && en instanceof LivingEntity && !bars.containsKey(en.getUniqueId())) {
+                bars.put(en.getUniqueId(), BossBar.bossBar(QuestNPC.colored(d.name), 1.0f, BossBar.Color.RED, BossBar.Overlay.PROGRESS));
+            }
+        }
+    }
+
     /** Після завантаження чанка повертаємо моделі, якщо BetterModel їх не відновив сам. */
     @EventHandler
     public void onEntitiesLoad(org.bukkit.event.world.EntitiesLoadEvent e) {
@@ -1761,11 +1781,12 @@ final class Creatures implements Listener {
         for (Iterator<Map.Entry<UUID, BossBar>> it = bars.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<UUID, BossBar> en = it.next();
             Entity e = Bukkit.getEntity(en.getKey());
-            if (!(e instanceof LivingEntity le) || !le.isValid()) {
-                if (e != null) {
-                    for (Player p : Bukkit.getOnlinePlayers()) {
-                        p.hideBossBar(en.getValue());
-                    }
+            if (!(e instanceof LivingEntity le) || !le.isValid() || le.isDead()) {
+                // Мертвий чи вивантажений бос: шкалу ховаємо завжди (раніше вона «зависала» після смерті).
+                for (Player p : Bukkit.getOnlinePlayers()) {
+                    p.hideBossBar(en.getValue());
+                }
+                if (e != null || !keepBar(en.getKey())) {
                     it.remove();
                 }
                 continue;
@@ -1785,12 +1806,28 @@ final class Creatures implements Listener {
 
     // ============================================================ events
 
+    /** Чи тримати шкалу боса, якого зараз не видно (чанк вивантажено): так, якщо він живе у спавнері. */
+    private boolean keepBar(UUID id) {
+        for (Spawner sp : spawners.values()) {
+            if (sp.alive.contains(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onDeath(EntityDeathEvent e) {
         LivingEntity le = e.getEntity();
         String id = defIdOf(le);
         if (id == null) {
             return;
+        }
+        BossBar dead = bars.remove(le.getUniqueId());
+        if (dead != null) {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                p.hideBossBar(dead);
+            }
         }
         String sp = le.getPersistentDataContainer().get(keySpawner, PersistentDataType.STRING);
         if (sp != null) {
