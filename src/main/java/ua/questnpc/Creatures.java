@@ -156,6 +156,8 @@ final class Creatures implements Listener {
         String model = "";
         /** 0.25: постійні ефекти істоти, напр. DOLPHINS_GRACE:0, WATER_BREATHING:0 (через кому). */
         String effects = "";
+        /** 0.25: водяна істота - швидка у воді, висихає на суші, мститься за вбитих водяних тварин. */
+        boolean aquatic;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -218,6 +220,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickBars, 40L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickAbilities, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickNatural, 200L, 200L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickAquatic, 40L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
@@ -387,6 +390,7 @@ final class Creatures implements Listener {
                 d.hitEffect = s.getString("hit-effect", "");
                 d.model = s.getString("model", "");
                 d.effects = s.getString("effects", "");
+                d.aquatic = s.getBoolean("aquatic", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
                 d.naturalChance = s.getDouble("natural.chance", 10.0);
@@ -502,6 +506,7 @@ final class Creatures implements Listener {
             y.set(b + "hit-effect", d.hitEffect);
             y.set(b + "model", d.model.isEmpty() ? null : d.model);
             y.set(b + "effects", d.effects.isEmpty() ? null : d.effects);
+            y.set(b + "aquatic", d.aquatic ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -666,7 +671,196 @@ final class Creatures implements Listener {
         if (!d.model.isBlank()) {
             applyModel(le, d.model);
         }
+        if (!d.ally) {
+            live.add(le.getUniqueId());
+        }
         return le;
+    }
+
+    // ======================= 0.25: водяні істоти =======================
+
+    private long aqTick;
+
+    private static boolean wet(Entity en) {
+        return en.isInWater() || en.getLocation().getBlock().getType() == Material.WATER;
+    }
+
+    /** Кожні 4 тіки: у воді пливе до цілі, як дельфін; на суші висихає, повільний і шукає воду. */
+    private void tickAquatic() {
+        aqTick++;
+        boolean second = aqTick % 5 == 0;
+        double swim = pl.getConfig().getDouble("creatures.aquatic.swim-speed", 0.55);
+        double dry = pl.getConfig().getDouble("creatures.aquatic.dry-damage", 2.0);
+        for (UUID u : live) {
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid()) {
+                continue;
+            }
+            Def d = defs.get(String.valueOf(defIdOf(mob)));
+            if (d == null || !d.aquatic) {
+                continue;
+            }
+            LivingEntity tg = mob.getTarget();
+            Location ml = mob.getLocation();
+            if ((tg == null || !tg.isValid()) && second && "aggressive".equals(d.behavior)) {
+                Player best = null;
+                double bd = 16 * 16;
+                for (Player p : mob.getWorld().getPlayers()) {
+                    double dd = p.getLocation().distanceSquared(ml);
+                    if (dd < bd && fair(p) && mob.hasLineOfSight(p)) {
+                        bd = dd;
+                        best = p;
+                    }
+                }
+                if (best != null) {
+                    mob.setTarget(best);
+                    tg = best;
+                }
+            }
+            if (wet(mob)) {
+                if (tg != null && tg.isValid() && tg.getWorld() == mob.getWorld()) {
+                    org.bukkit.util.Vector to = tg.getLocation().add(0, 0.6, 0).toVector().subtract(ml.toVector());
+                    double dist = to.length();
+                    if (dist > 1.6) {
+                        boolean targetDry = !wet(tg);
+                        if (targetDry && dist < 7 && mob.getEyeLocation().getBlock().getType() == Material.WATER) {
+                            // ціль на березі - виринає й кидається до неї
+                            if (second) {
+                                mob.setVelocity(to.clone().setY(0).normalize().multiply(0.9).setY(0.75));
+                                ml.getWorld().spawnParticle(Particle.SPLASH, ml.clone().add(0, 1, 0), 40, 0.5, 0.3, 0.5, 0.2);
+                                ml.getWorld().playSound(ml, Sound.ENTITY_DOLPHIN_JUMP, 1.0f, 0.6f);
+                            }
+                        } else {
+                            mob.setVelocity(mob.getVelocity().multiply(0.3).add(to.normalize().multiply(swim)));
+                            org.bukkit.util.Vector look = to.clone().normalize();
+                            Location face = ml.clone();
+                            face.setDirection(look);
+                            mob.setRotation(face.getYaw(), face.getPitch());
+                        }
+                    }
+                    ml.getWorld().spawnParticle(Particle.BUBBLE, ml.clone().add(0, 1, 0), 4, 0.3, 0.4, 0.3, 0.02);
+                }
+                continue;
+            }
+            // на суші
+            if (!second) {
+                continue;
+            }
+            boolean rain = mob.getWorld().hasStorm() && ml.getBlock().getLightFromSky() >= 15;
+            mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 30, rain ? 0 : 2, false, false));
+            ml.getWorld().spawnParticle(Particle.DRIPPING_WATER, ml.clone().add(0, 1.2, 0), 8, 0.4, 0.6, 0.4, 0.0);
+            if (!rain && dry > 0) {
+                mob.damage(dry);
+                if (aqTick % 15 == 0) {
+                    ml.getWorld().playSound(ml, Sound.BLOCK_FIRE_EXTINGUISH, 0.4f, 1.6f);
+                }
+            }
+            // без цілі або ціль далеко - повзе назад до води
+            if (tg == null || tg.getLocation().distanceSquared(ml) > 10 * 10) {
+                Location water = nearestWater(ml, 16);
+                if (water != null) {
+                    mob.getPathfinder().moveTo(water, 1.2);
+                }
+            }
+        }
+    }
+
+    private static Location nearestWater(Location c, int r) {
+        Location best = null;
+        double bd = Double.MAX_VALUE;
+        for (int dx = -r; dx <= r; dx += 2) {
+            for (int dz = -r; dz <= r; dz += 2) {
+                for (int dy = -3; dy <= 2; dy++) {
+                    Block b = c.getWorld().getBlockAt(c.getBlockX() + dx, c.getBlockY() + dy, c.getBlockZ() + dz);
+                    if (b.getType() == Material.WATER) {
+                        double d = dx * dx + dz * dz + dy * dy;
+                        if (d < bd) {
+                            bd = d;
+                            best = b.getLocation().add(0.5, 0, 0.5);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private static boolean waterAnimal(Entity e) {
+        return e instanceof org.bukkit.entity.WaterMob || e instanceof org.bukkit.entity.Axolotl
+                || e instanceof org.bukkit.entity.Turtle || e instanceof org.bukkit.entity.Tadpole;
+    }
+
+    /** Гравець убив рибу, кальмара, дельфіна... Водяні вороги поруч кидаються на нього, а річка може покликати нового. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWaterKill(EntityDeathEvent e) {
+        Player killer = e.getEntity().getKiller();
+        if (killer == null || !waterAnimal(e.getEntity()) || killer.getGameMode() == org.bukkit.GameMode.CREATIVE
+                || killer.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+            return;
+        }
+        Location at = e.getEntity().getLocation();
+        double r = pl.getConfig().getDouble("creatures.aquatic.revenge-radius", 32);
+        boolean any = false;
+        for (UUID u : live) {
+            Entity en = Bukkit.getEntity(u);
+            if (en instanceof org.bukkit.entity.Mob mob && en.getWorld() == at.getWorld() && en.getLocation().distanceSquared(at) <= r * r) {
+                Def d = defs.get(String.valueOf(defIdOf(mob)));
+                if (d != null && d.aquatic) {
+                    mob.setTarget(killer);
+                    mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 400, 0, false, true));
+                    mob.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 400, 1, false, true));
+                    mob.getWorld().spawnParticle(Particle.ANGRY_VILLAGER, mob.getLocation().add(0, 2, 0), 5, 0.4, 0.3, 0.4);
+                    any = true;
+                }
+            }
+        }
+        if (any) {
+            killer.sendActionBar(pl.text("&3Вода довкола темніє. Річка памʼятає, що ти зробив."));
+            killer.playSound(killer.getLocation(), Sound.AMBIENT_UNDERWATER_ENTER, 1.0f, 0.5f);
+            return;
+        }
+        double chance = pl.getConfig().getDouble("creatures.aquatic.revenge-spawn-chance", 20);
+        if (ThreadLocalRandom.current().nextDouble() * 100 >= chance) {
+            return;
+        }
+        for (Def d : defs.values()) {
+            if (!d.aquatic || d.ally) {
+                continue;
+            }
+            if (!d.naturalBiomes.isBlank() && !biomeOk(at.getBlock().getBiome().getKey().getKey(), d.naturalBiomes)) {
+                continue;
+            }
+            Location w = deepWaterNear(at, 10);
+            if (w == null) {
+                continue;
+            }
+            LivingEntity le = spawn(d, w, null, null);
+            if (le instanceof org.bukkit.entity.Mob mob) {
+                natural.add(le.getUniqueId());
+                le.setPersistent(false);
+                mob.setTarget(killer);
+                w.getWorld().spawnParticle(Particle.SPLASH, w.clone().add(0, 1, 0), 80, 0.8, 0.5, 0.8, 0.3);
+                w.getWorld().playSound(w, Sound.ENTITY_ELDER_GUARDIAN_CURSE, 0.6f, 1.4f);
+                killer.sendActionBar(pl.text("&3Із глибини піднімається щось велике..."));
+            }
+            return;
+        }
+    }
+
+    private static Location deepWaterNear(Location c, int r) {
+        ThreadLocalRandom rnd = ThreadLocalRandom.current();
+        for (int t = 0; t < 30; t++) {
+            int x = c.getBlockX() + rnd.nextInt(-r, r + 1);
+            int z = c.getBlockZ() + rnd.nextInt(-r, r + 1);
+            for (int dy = 3; dy >= -6; dy--) {
+                Block b = c.getWorld().getBlockAt(x, c.getBlockY() + dy, z);
+                if (b.getType() == Material.WATER && b.getRelative(0, 1, 0).getType() == Material.WATER) {
+                    return b.getLocation().add(0.5, 0, 0.5);
+                }
+            }
+        }
+        return null;
     }
 
     // ======================= 0.25: водяні атаки =======================
@@ -835,6 +1029,9 @@ final class Creatures implements Listener {
         for (Entity en : e.getEntities()) {
             String did = defIdOf(en);
             Def d = did == null ? null : defs.get(did);
+            if (d != null && !d.ally && en instanceof LivingEntity) {
+                live.add(en.getUniqueId());
+            }
             if (d != null && d.boss && !d.ally && en instanceof LivingEntity && !bars.containsKey(en.getUniqueId())) {
                 bars.put(en.getUniqueId(), BossBar.bossBar(QuestNPC.colored(d.name), 1.0f, BossBar.Color.RED, BossBar.Overlay.PROGRESS));
             }
@@ -878,6 +1075,8 @@ final class Creatures implements Listener {
     // ======================= 0.25: природний спавн =======================
 
     private final Set<UUID> natural = new HashSet<>();
+    /** Усі живі вороги плагіна (зі спавнерів, команд, природні): для здібностей і поведінки. */
+    private final Set<UUID> live = new HashSet<>();
 
     private static boolean biomeOk(String biome, String spec) {
         boolean any = false;
@@ -994,6 +1193,7 @@ final class Creatures implements Listener {
         d.effects = "DOLPHINS_GRACE:0,WATER_BREATHING:0";
         d.naturalBiomes = "!ocean,!beach";
         d.naturalWater = true;
+        d.aquatic = true;
         d.naturalChance = 6.0;
         d.naturalMax = 2;
         d.sayAttack = new ArrayList<>(List.of("&3*булькає й закручує воду*", "&3*вода довкола тебе стає важкою*"));
@@ -1124,6 +1324,8 @@ final class Creatures implements Listener {
     private void tickAbilities() {
         java.util.Set<UUID> ids = new java.util.HashSet<>(bars.keySet());
         ids.addAll(natural);
+        live.removeIf(u -> Bukkit.getEntity(u) == null);
+        ids.addAll(live);
         for (Spawner sp : spawners.values()) {
             ids.addAll(sp.alive);
         }
@@ -2862,6 +3064,12 @@ final class Creatures implements Listener {
             openEditor(p, d);
         })));
         if (!d.ally) {
+            b.add(pl.btn("Водяна істота (швидка у воді, висихає на суші, мститься за риб): " + onOff(d.aquatic), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.aquatic = !d.aquatic;
+                save();
+                openEditor(p, d);
+            })));
             b.add(pl.btn("Природний спавн у воді: " + onOff(d.naturalWater), v -> pl.sync(() -> {
                 applyFields(p, d, v);
                 d.naturalWater = !d.naturalWater;
