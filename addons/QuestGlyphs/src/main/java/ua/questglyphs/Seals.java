@@ -259,6 +259,82 @@ final class Seals implements Listener {
         return null;
     }
 
+    private static String ingName(String k) {
+        if (k.equals("petals")) {
+            return "пелюстки вістерії";
+        }
+        if (k.startsWith("sigil:")) {
+            Sigil sg = Sigil.of(k.substring(6));
+            return "сигіл " + (sg == null ? k.substring(6) : sg.title);
+        }
+        return k.replace('_', ' ');
+    }
+
+    /**
+     * Підказка, коли рецепт не впізнано: найближча печать і чого бракує чи що зайве.
+     * Чужі предмети (з даними інших плагінів) називає окремо - вони рецепт не складуть.
+     */
+    String hint(List<ItemStack> on) {
+        Map<String, Integer> have = new HashMap<>();
+        List<String> foreign = new ArrayList<>();
+        for (ItemStack it : on) {
+            String id = ingId(it);
+            if (id == null) {
+                foreign.add(it.getType().name().toLowerCase(Locale.ROOT).replace('_', ' '));
+                continue;
+            }
+            have.merge(id, it.getAmount(), Integer::sum);
+        }
+        Def best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (Def d : ALL) {
+            int score = 0;
+            for (Map.Entry<String, Integer> e : d.recipe.entrySet()) {
+                if (have.containsKey(e.getKey())) {
+                    score += e.getKey().startsWith("sigil:") ? 5 : 2;
+                }
+            }
+            for (String k : have.keySet()) {
+                if (!d.recipe.containsKey(k)) {
+                    score -= 1;
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = d;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        if (!foreign.isEmpty()) {
+            sb.append("&cНе підходять (предмети з даними інших плагінів): &f").append(String.join(", ", foreign)).append(". ");
+        }
+        if (best != null && bestScore > 0) {
+            List<String> miss = new ArrayList<>();
+            List<String> extra = new ArrayList<>();
+            for (Map.Entry<String, Integer> e : best.recipe.entrySet()) {
+                int h = have.getOrDefault(e.getKey(), 0);
+                if (h < e.getValue()) {
+                    miss.add(ingName(e.getKey()) + " ×" + (e.getValue() - h));
+                } else if (h > e.getValue()) {
+                    extra.add(ingName(e.getKey()) + " ×" + (h - e.getValue()));
+                }
+            }
+            for (Map.Entry<String, Integer> e : have.entrySet()) {
+                if (!best.recipe.containsKey(e.getKey())) {
+                    extra.add(ingName(e.getKey()) + " ×" + e.getValue());
+                }
+            }
+            sb.append("&7Схоже на ").append(best.color()).append(best.title()).append("&7.");
+            if (!miss.isEmpty()) {
+                sb.append(" &7Бракує: &f").append(String.join(", ", miss)).append("&7.");
+            }
+            if (!extra.isEmpty()) {
+                sb.append(" &7Зайве: &f").append(String.join(", ", extra)).append("&7.");
+            }
+        }
+        return sb.toString();
+    }
+
     /** Рецепт для довідки: «Папір ×1, Пелюстки ×2, ...». */
     static String recipeText(Def d) {
         StringBuilder sb = new StringBuilder();

@@ -197,6 +197,12 @@ final class Altar {
         Seals.Recipe r = m.seals == null ? null : m.seals.match(list);
         if (r == null) {
             m.actionbar(p, "&7Гліцинія не впізнає цього поєднання. Нічого не сталося.");
+            if (m.seals != null) {
+                String h = m.seals.hint(list);
+                if (!h.isEmpty()) {
+                    p.sendMessage(MagicItems.text(h));
+                }
+            }
             b.getWorld().spawnParticle(Particle.SMOKE, b.getLocation().add(1.0, 1.3, 1.0), 10, 0.3, 0.1, 0.3, 0.01);
             return;
         }
