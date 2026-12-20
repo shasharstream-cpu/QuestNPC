@@ -78,6 +78,10 @@ creatures:
   troll:                 # 0.25: кам'яний троль (/mizkoprav preset stone_troll)
     sun-seconds: 3       # скільки секунд на сонці до скам'яніння
     pickaxe-hits: 5      # ударів киркою, щоб розбити статую
+  whirl:                 # 0.25: вихор (/mizkoprav preset whirlwind)
+    hits-to-fall: 3      # влучань кинутим (стріла, тризуб, сніжка), щоб вихор спав
+    down-seconds: 5      # скільки секунд чортик стоїть беззахисний
+    toss: 1.25           # як високо підкидає гравця
   portal-chest:          # 0.25: перше відкриття скрині біля руїн порталу може розбудити бісика
     chance: 35           # %
     enemy: fire_imp      # id ворога (створи: /mizkoprav preset fire_imp)

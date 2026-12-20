@@ -168,6 +168,8 @@ final class Creatures implements Listener {
         boolean troll;
         /** 0.25: природний спавн у темних печерах (а вночі - і на поверхні у naturalBiomes). */
         boolean naturalCave;
+        /** 0.25: вихор - меч проходить крізь нього, шкодить лише кинуте; підхоплює речі й мобів. */
+        boolean whirl;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -235,6 +237,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickAquatic, 40L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickFiery, 41L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickTroll, 43L, 10L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickWhirl, 44L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, () -> {
@@ -409,6 +412,7 @@ final class Creatures implements Listener {
                 d.thief = s.getBoolean("thief", false);
                 d.naturalLava = s.getBoolean("natural.lava", false);
                 d.troll = s.getBoolean("troll", false);
+                d.whirl = s.getBoolean("whirl", false);
                 d.naturalCave = s.getBoolean("natural.cave", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
@@ -529,6 +533,7 @@ final class Creatures implements Listener {
             y.set(b + "fiery", d.fiery ? Boolean.TRUE : null);
             y.set(b + "thief", d.thief ? Boolean.TRUE : null);
             y.set(b + "troll", d.troll ? Boolean.TRUE : null);
+            y.set(b + "whirl", d.whirl ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -1385,6 +1390,176 @@ final class Creatures implements Listener {
         }, 1L, 1L);
     }
 
+    // ======================= 0.25: вихор =======================
+
+    /** Що підхопив кожен вихор (падає, коли його вбʼють). */
+    private final Map<UUID, List<ItemStack>> whirlLoot = new HashMap<>();
+    /** Влучання кинутим поспіль; після N вихор спадає. */
+    private final Map<UUID, Integer> whirlHits = new HashMap<>();
+    /** Спалий вихор: до якого часу чортик стоїть беззахисний. */
+    private final Map<UUID, Long> whirlDown = new HashMap<>();
+    private final Map<UUID, Long> tossed = new HashMap<>();
+    private long wTick;
+
+    private boolean whirlFallen(UUID u) {
+        return whirlDown.getOrDefault(u, 0L) > System.currentTimeMillis();
+    }
+
+    private void tickWhirl() {
+        wTick++;
+        long now = System.currentTimeMillis();
+        for (UUID u : live) {
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid() || !isDef(mob, d -> d.whirl)) {
+                continue;
+            }
+            Location c = mob.getLocation();
+            World w = c.getWorld();
+            Long down = whirlDown.get(u);
+            if (down != null) {
+                if (down > now) {
+                    if (wTick % 4 == 0) {
+                        w.spawnParticle(Particle.DUST_PLUME, c.clone().add(0, 0.3, 0), 3, 0.4, 0.1, 0.4, 0.01);
+                    }
+                    continue;
+                }
+                // знову здіймається
+                whirlDown.remove(u);
+                whirlHits.remove(u);
+                mob.setAI(true);
+                stopAnimation(mob, "fall");
+                w.playSound(c, Sound.ENTITY_BREEZE_IDLE_GROUND, 1.2f, 0.6f);
+            }
+            // пиловий стовп
+            double a0 = wTick * 0.6;
+            for (int i = 0; i < 4; i++) {
+                double h = (i + (wTick % 3) / 3.0) * 0.6;
+                double r = 0.4 + h * 0.45;
+                double a = a0 + i * 1.7;
+                w.spawnParticle(Particle.DUST_PLUME, c.clone().add(Math.cos(a) * r, h, Math.sin(a) * r), 1, 0, 0, 0, 0.0);
+            }
+            if (wTick % 20 == 0) {
+                w.playSound(c, Sound.ENTITY_BREEZE_WHIRL, 0.8f, 0.7f);
+            }
+            for (Entity near : mob.getNearbyEntities(2.6, 3.0, 2.6)) {
+                if (near == mob) {
+                    continue;
+                }
+                Vector to = c.toVector().subtract(near.getLocation().toVector()).setY(0);
+                Vector tan = new Vector(-to.getZ(), 0, to.getX());
+                if (tan.lengthSquared() > 0.01) {
+                    tan.normalize();
+                }
+                if (near instanceof Item it) {
+                    // підхоплює все, що лежить на землі
+                    if (it.getTicksLived() > 20 && it.getPickupDelay() < 1000) {
+                        whirlLoot.computeIfAbsent(u, k -> new ArrayList<>()).add(it.getItemStack());
+                        w.spawnParticle(Particle.CLOUD, it.getLocation(), 4, 0.1, 0.1, 0.1, 0.02);
+                        it.remove();
+                    }
+                } else if (near instanceof Player p) {
+                    if (p.getGameMode() == org.bukkit.GameMode.CREATIVE || p.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+                        continue;
+                    }
+                    Long t = tossed.get(p.getUniqueId());
+                    if (t == null || t < now) {
+                        tossed.put(p.getUniqueId(), now + 3500);
+                        p.setVelocity(tan.multiply(0.6).setY(pl.getConfig().getDouble("creatures.whirl.toss", 1.25)));
+                        p.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 80, 0, false, false));
+                        w.playSound(p.getLocation(), Sound.ENTITY_BREEZE_JUMP, 1.0f, 0.6f);
+                    }
+                } else if (near instanceof org.bukkit.entity.Animals || near instanceof org.bukkit.entity.Ambient) {
+                    near.setVelocity(tan.multiply(0.45).add(to.normalize().multiply(0.15)).setY(0.35));
+                }
+            }
+        }
+        whirlLoot.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+        whirlHits.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+        tossed.values().removeIf(v -> v < now);
+    }
+
+    private void whirlFall(org.bukkit.entity.Mob mob) {
+        long secs = pl.getConfig().getLong("creatures.whirl.down-seconds", 5);
+        whirlDown.put(mob.getUniqueId(), System.currentTimeMillis() + secs * 1000);
+        mob.setAI(false);
+        mob.setTarget(null);
+        animate(mob, "fall");
+        Location l = mob.getLocation().add(0, 1, 0);
+        l.getWorld().spawnParticle(Particle.CLOUD, l, 50, 0.8, 1.0, 0.8, 0.05);
+        l.getWorld().playSound(l, Sound.ENTITY_BREEZE_DEATH, 1.0f, 0.8f);
+        // що крутилося в повітрі, падає
+        List<ItemStack> loot = whirlLoot.remove(mob.getUniqueId());
+        if (loot != null) {
+            for (ItemStack it : loot) {
+                l.getWorld().dropItemNaturally(l, it);
+            }
+        }
+    }
+
+    /** Меч проходить крізь пил; шкодить лише кинуте. Після кількох влучань вихор спадає. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onWhirlHit(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (!(e.getEntity() instanceof org.bukkit.entity.Mob mob) || !isDef(mob, d -> d.whirl)) {
+            return;
+        }
+        UUID u = mob.getUniqueId();
+        if (e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.FALL
+                || e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.SUFFOCATION) {
+            e.setCancelled(true);
+            return;
+        }
+        if (whirlFallen(u)) {
+            e.setDamage(e.getDamage() * 1.5);
+            return;
+        }
+        if (e instanceof EntityDamageByEntityEvent be && be.getDamager() instanceof Projectile) {
+            int h = whirlHits.merge(u, 1, Integer::sum);
+            Location l = mob.getLocation().add(0, 1.2, 0);
+            l.getWorld().spawnParticle(Particle.CLOUD, l, 15, 0.4, 0.6, 0.4, 0.03);
+            if (h >= pl.getConfig().getInt("creatures.whirl.hits-to-fall", 3)) {
+                Bukkit.getScheduler().runTask(pl, () -> {
+                    if (mob.isValid()) {
+                        whirlFall(mob);
+                    }
+                });
+            }
+            return;
+        }
+        if (e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK
+                || e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK
+                || e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.MAGIC
+                || e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_EXPLOSION) {
+            e.setCancelled(true);
+            Location l = mob.getLocation().add(0, 1.2, 0);
+            l.getWorld().spawnParticle(Particle.DUST_PLUME, l, 10, 0.4, 0.6, 0.4, 0.02);
+            if (e instanceof EntityDamageByEntityEvent be && be.getDamager() instanceof Player p) {
+                p.sendActionBar(pl.text("&eМеч проходить крізь пил. Кинь у нього щось!"));
+            }
+        }
+    }
+
+    /** Сніжка чи яйце теж шкодять вихору (ваніль дає їм 0). */
+    @EventHandler(ignoreCancelled = true)
+    public void onWhirlSnow(org.bukkit.event.entity.ProjectileHitEvent e) {
+        if (!(e.getHitEntity() instanceof LivingEntity le) || !isDef(le, d -> d.whirl)) {
+            return;
+        }
+        if (e.getEntity() instanceof org.bukkit.entity.Snowball || e.getEntity() instanceof org.bukkit.entity.Egg) {
+            le.damage(3.0, e.getEntity());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onWhirlDeath(EntityDeathEvent e) {
+        UUID u = e.getEntity().getUniqueId();
+        whirlDown.remove(u);
+        whirlHits.remove(u);
+        List<ItemStack> loot = whirlLoot.remove(u);
+        if (loot != null) {
+            e.getDrops().addAll(loot);
+        }
+    }
+
     // ======================= 0.25: водяні атаки =======================
 
     /** Згусток води летить у ціль: шкода, відкидання, сповільнення, гасить вогонь. Стіни його зупиняють. */
@@ -1745,6 +1920,29 @@ final class Creatures implements Listener {
 
     /** Готові вороги, які адмін створює однією командою. */
     private Def preset(String id) {
+        if (id.equals("whirlwind")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = "&#d8c89aВихор";
+            d.type = "ZOMBIE";
+            d.health = 40;
+            d.damage = 3;
+            d.speed = 0.3;
+            d.xp = 25;
+            d.noBurn = true;
+            d.whirl = true;
+            d.model = "whirlwind";
+            d.naturalBiomes = "plains,savanna,desert,badlands,meadow,sunflower";
+            d.naturalChance = 3.0;
+            d.naturalMax = 1;
+            d.sayAttack = new ArrayList<>(List.of("&e*хі-хі-хі*", "&e*покручу, покручу!*", "&e*ууууу*"));
+            d.sayDeath = new ArrayList<>(List.of("&e*вітер стих*"));
+            d.drops.add(Drop.parse("100|1|3||FEATHER||"));
+            d.drops.add(Drop.parse("50|1|3||STRING||"));
+            d.drops.add(Drop.parse("30|1|2||GUNPOWDER||"));
+            d.drops.removeIf(java.util.Objects::isNull);
+            return d;
+        }
         if (id.equals("stone_troll")) {
             Def d = new Def();
             d.id = id;
@@ -3736,6 +3934,12 @@ final class Creatures implements Listener {
                 save();
                 openEditor(p, d);
             })));
+            b.add(pl.btn("Вихор (меч не бере, лише кинуте; підхоплює речі й мобів): " + onOff(d.whirl), v -> pl.sync(() -> {
+                applyFields(p, d, v);
+                d.whirl = !d.whirl;
+                save();
+                openEditor(p, d);
+            })));
             b.add(pl.btn("Природний спавн у воді: " + onOff(d.naturalWater), v -> pl.sync(() -> {
                 applyFields(p, d, v);
                 d.naturalWater = !d.naturalWater;
@@ -4201,12 +4405,12 @@ final class Creatures implements Listener {
             }
             case "preset" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll> §7- створити готового ворога (перезаписує, якщо вже є)");
+                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind> §7- створити готового ворога (перезаписує, якщо вже є)");
                     return true;
                 }
                 Def d = preset(a[1].toLowerCase(Locale.ROOT));
                 if (d == null) {
-                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll");
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind");
                     return true;
                 }
                 defs.put(d.id, d);
