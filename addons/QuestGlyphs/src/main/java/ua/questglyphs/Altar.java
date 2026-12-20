@@ -146,11 +146,20 @@ final class Altar {
             p.sendMessage(MagicItems.text("&7Розклади компоненти (ПКМ, Шифт+ПКМ - увесь стос), потім ПКМ стилусом - обряд."));
             return;
         }
-        StringBuilder sb = new StringBuilder("&7На вівтарі: ");
-        for (ItemStack it : list) {
-            sb.append("&f").append(it.getAmount()).append("× ").append(name(it)).append("&7, ");
+        // ванільні предмети - перекладною назвою (клієнт покаже її своєю мовою)
+        net.kyori.adventure.text.Component line = MagicItems.text("&7На вівтарі: ");
+        for (int i = 0; i < list.size(); i++) {
+            ItemStack it = list.get(i);
+            net.kyori.adventure.text.Component n = it.hasItemMeta() && it.getItemMeta().hasDisplayName()
+                    ? MagicItems.text("&f" + name(it))
+                    : net.kyori.adventure.text.Component.translatable(it.getType().translationKey())
+                            .color(net.kyori.adventure.text.format.NamedTextColor.WHITE);
+            line = line.append(MagicItems.text("&f" + it.getAmount() + "× ")).append(n);
+            if (i < list.size() - 1) {
+                line = line.append(MagicItems.text("&7, "));
+            }
         }
-        p.sendMessage(MagicItems.text(sb.substring(0, sb.length() - 2)));
+        p.sendMessage(line);
     }
 
     private static String name(ItemStack it) {
