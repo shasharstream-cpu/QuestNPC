@@ -24,6 +24,8 @@ final class Magic implements org.bukkit.command.TabExecutor {
     MagicItems items;
     Pouch pouch;
     Wisteria wisteria;
+    Altar altar;
+    Seals seals;
     Caster caster;
     Effects effects;
     SpellTable table;
@@ -59,6 +61,8 @@ final class Magic implements org.bukkit.command.TabExecutor {
         wisteria = new Wisteria(this);
         Bukkit.getPluginManager().registerEvents(wisteria, plugin);
         wisteria.start();
+        altar = new Altar(this);
+        seals = new Seals(this);
         Bukkit.getPluginManager().registerEvents(new CreatureDrops(this), plugin);
         caster.start();
         registerRecipes();
@@ -289,7 +293,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
 
     private void give(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|kit|wisteria-sapling|wisteria-petals> [id] [гравець] [кількість]");
+            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|altar|kit|wisteria-sapling|wisteria-petals> [id] [гравець] [кількість]");
             return;
         }
         String what = a[1].toLowerCase(Locale.ROOT);
@@ -347,9 +351,10 @@ final class Magic implements org.bukkit.command.TabExecutor {
             }
             case "wisteria-petals" -> out.add(wisteria.petals(Math.min(64, amount)));
             case "table" -> out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
+            case "altar" -> out.add(plugin.furniture.makeItem(Furniture.Kind.RITUAL_ALTAR));
             case "kit" -> out.addAll(kit());
             default -> {
-                msg(s, "&cЩо видати? sigil, focus, comp, parchment, stylus, thunder-stylus, pouch, table, kit, wisteria-sapling, wisteria-petals");
+                msg(s, "&cЩо видати? sigil, focus, comp, parchment, stylus, thunder-stylus, pouch, table, altar, kit, wisteria-sapling, wisteria-petals");
                 return;
             }
         }
@@ -367,7 +372,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         if (a.length == 1) {
             opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload", "wisteria") : List.of());
         } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
-            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "kit", "wisteria-sapling", "wisteria-petals"));
+            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "altar", "kit", "wisteria-sapling", "wisteria-petals"));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "sigil" -> { for (Sigil g : Sigil.values()) opts.add(g.id); }

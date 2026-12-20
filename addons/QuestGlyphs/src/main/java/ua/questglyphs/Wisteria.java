@@ -579,6 +579,10 @@ final class Wisteria implements Listener {
         return false;
     }
 
+    boolean isCluster(ItemDisplay d) {
+        return d.getPersistentDataContainer().has(cluster, PersistentDataType.STRING);
+    }
+
     private static boolean isTrunk(Block b) {
         String n = b.getType().name();
         return n.endsWith("_LOG") || n.endsWith("_WOOD");

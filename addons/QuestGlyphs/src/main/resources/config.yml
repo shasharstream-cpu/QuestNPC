@@ -142,6 +142,8 @@ magic:
       sigil: raidho
       chance: 7
   inscribe-cost: 25            # енергії за кожен сигіл сувою; вписують Стилусом Заклинача
+  altar:
+    radius: 10                   # Ритуальний Вівтар живий, лише коли гліцинія в межах стількох блоків
   wisteria:
     blocks:
       log: DARK_OAK_LOG          # колода (гілки)

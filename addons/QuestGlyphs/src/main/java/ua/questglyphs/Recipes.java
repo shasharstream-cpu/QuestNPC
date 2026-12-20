@@ -19,7 +19,7 @@ final class Recipes {
     private Recipes() {
     }
 
-    private static final String[] IDS = {"glyph_table", "spell_table", "casket", "concentrator", "infuser", "lightning_catcher"};
+    private static final String[] IDS = {"glyph_table", "spell_table", "casket", "concentrator", "infuser", "lightning_catcher", "ritual_altar"};
 
     static boolean ours(Recipe r) {
         return r instanceof Keyed kd && kd.getKey().getNamespace().equals("questglyphs");
@@ -94,6 +94,17 @@ final class Recipes {
             cat.setIngredient('H', Material.PAPER);
         }
         Bukkit.addRecipe(cat);
+        // Ритуальний Вівтар: пелюстки гліцинії, мох, золото, блок аметиста, глибинний сланець
+        if (pl.magic != null) {
+            ShapedRecipe alt = new ShapedRecipe(new NamespacedKey(pl, "ritual_altar"), pl.furniture.makeItem(Furniture.Kind.RITUAL_ALTAR));
+            alt.shape("PGP", "MBM", "DDD");
+            alt.setIngredient('P', new RecipeChoice.ExactChoice(pl.magic.wisteria.petals(1)));
+            alt.setIngredient('G', Material.GOLD_INGOT);
+            alt.setIngredient('M', Material.MOSSY_COBBLESTONE);
+            alt.setIngredient('B', Material.AMETHYST_BLOCK);
+            alt.setIngredient('D', Material.POLISHED_DEEPSLATE);
+            Bukkit.addRecipe(alt);
+        }
     }
 
     /**

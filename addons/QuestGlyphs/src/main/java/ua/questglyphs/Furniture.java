@@ -49,7 +49,9 @@ final class Furniture implements Listener {
         INFUSER("infuser", "&#ff6a8aНаповнювальна станція", Material.REDSTONE_BLOCK,
                 "&7Швидко заряджає 4 аметисти, спалюючи", "&7редстоун і лазурит (до 75%)."),
         CATCHER("lightning_catcher", "&#fff06aЛовець Блискавок", Material.COPPER_BLOCK,
-                "&7Постав громовідвід згори. Блискавка в нього", "&7перетворює аметист на Сяючий.");
+                "&7Постав громовідвід згори. Блискавка в нього", "&7перетворює аметист на Сяючий."),
+        RITUAL_ALTAR("ritual_altar", "&#c8a0ffРитуальний Вівтар", Material.MOSSY_COBBLESTONE,
+                "&7Живе лише поруч із гліцинією (до 10 блоків).", "&7Розклади компоненти, потім ПКМ стилусом - печать.");
 
         final String id;
         final String title;
@@ -78,6 +80,11 @@ final class Furniture implements Listener {
 
         boolean station() {
             return this == CONCENTRATOR || this == INFUSER || this == CATCHER;
+        }
+
+        /** Великі меблі 2x2: займають блок і сусідів на +X, +Z, +X+Z. */
+        boolean big() {
+            return this == RITUAL_ALTAR;
         }
     }
 
@@ -138,7 +145,26 @@ final class Furniture implements Listener {
                 return d;
             }
         }
+        // частина великих меблів 2x2: модель стоїть у блоці на -X / -Z
+        for (int[] o : new int[][]{{-1, 0}, {0, -1}, {-1, -1}}) {
+            Block origin = b.getRelative(o[0], 0, o[1]);
+            Location oc = origin.getLocation().add(0.5, 0.5, 0.5);
+            for (Entity en : b.getWorld().getNearbyEntities(oc, 0.45, 0.45, 0.45)) {
+                if (en instanceof ItemDisplay d && kindOf(d) != null && kindOf(d).big()) {
+                    return d;
+                }
+            }
+        }
         return null;
+    }
+
+    /** Блоки, які займають меблі. */
+    List<Block> footprint(ItemDisplay d, Kind kind) {
+        Block o = blockOf(d);
+        if (kind == null || !kind.big()) {
+            return List.of(o);
+        }
+        return List.of(o, o.getRelative(1, 0, 0), o.getRelative(0, 0, 1), o.getRelative(1, 0, 1));
     }
 
     Kind kindOf(ItemDisplay d) {
@@ -198,6 +224,11 @@ final class Furniture implements Listener {
             pl.magic.table.use(p, b, d);
             return;
         }
+        if (kind == Kind.RITUAL_ALTAR) {
+            e.setCancelled(true);
+            pl.magic.altar.use(p, blockOf(d), d);
+            return;
+        }
         if (kind != null && !(p.isSneaking() && !hand.getType().isAir())) {
             e.setCancelled(true);
             switch (kind) {
@@ -222,6 +253,18 @@ final class Furniture implements Listener {
         if (!target.getWorld().getNearbyEntities(c, 0.5, 0.5, 0.5, en -> en instanceof LivingEntity).isEmpty()) {
             return;
         }
+        List<Block> extra = new ArrayList<>();
+        if (kind.big()) {
+            for (int[] o : new int[][]{{1, 0}, {0, 1}, {1, 1}}) {
+                Block x = target.getRelative(o[0], 0, o[1]);
+                Location xc = x.getLocation().add(0.5, 0.5, 0.5);
+                if (!x.isReplaceable() || !x.getWorld().getNearbyEntities(xc, 0.5, 0.5, 0.5, en -> en instanceof LivingEntity).isEmpty()) {
+                    p.sendActionBar(pl.text("&cТут замало місця: потрібно 2×2 вільних блоки."));
+                    return;
+                }
+                extra.add(x);
+            }
+        }
         BlockState before = target.getState();
         target.setType(base(), false);
         BlockPlaceEvent ev = new BlockPlaceEvent(target, before, clicked, hand, p, true, EquipmentSlot.HAND);
@@ -230,11 +273,19 @@ final class Furniture implements Listener {
             before.update(true, false);
             return;
         }
-        float yaw = Math.round((p.getLocation().getYaw() + 180f) / 90f) * 90f;
+        for (Block x : extra) {
+            x.setType(base(), false);
+        }
+        float yaw = kind.big() ? 0f : Math.round((p.getLocation().getYaw() + 180f) / 90f) * 90f;
         ItemStack src = hand.clone();
         ItemDisplay d = target.getWorld().spawn(c, ItemDisplay.class, x -> {
             x.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
             x.setRotation(yaw, 0f);
+            if (kind.big()) {
+                // модель удвічі більша і зсунута в центр квадрата 2x2, низом на підлогу
+                x.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(0.5f, 0.5f, 0.5f),
+                        new org.joml.AxisAngle4f(), new org.joml.Vector3f(2f), new org.joml.AxisAngle4f()));
+            }
             x.setPersistent(true);
             x.getPersistentDataContainer().set(k.furniture, PersistentDataType.STRING, kind.id);
         });
@@ -364,14 +415,24 @@ final class Furniture implements Listener {
                 drops.addAll(pl.magic.table.onBroken(d));
                 drops.add(makeItem(kind));
             }
+            case RITUAL_ALTAR -> {
+                drops.addAll(pl.magic.altar.onBroken(blockOf(d), d));
+                drops.add(makeItem(kind));
+            }
             default -> {
                 drops.addAll(pl.stations.onBroken(d));
                 drops.add(makeItem(kind));
             }
         }
         pl.bedrock.untrack(d);
+        List<Block> foot = footprint(d, kind);
         d.remove();
         b.setType(Material.AIR);
+        for (Block x : foot) {
+            if (x.getType() == base()) {
+                x.setType(Material.AIR);
+            }
+        }
         c.getWorld().spawnParticle(Particle.BLOCK, c, 30, 0.3, 0.3, 0.3, 0, kind.breakParticle.createBlockData());
         c.getWorld().spawnParticle(Particle.ENCHANT, c, 20, 0.3, 0.4, 0.3, 0.5);
         c.getWorld().playSound(c, Sound.BLOCK_WOOD_BREAK, 1f, 0.9f);

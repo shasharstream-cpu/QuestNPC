@@ -51,6 +51,19 @@ final class SpellTable {
         return Math.max(0, m.getConfig().getDouble("inscribe-cost", 25));
     }
 
+    /** Оплата стилусом для інших обрядів: громовий - один заряд, звичайний - енергія з аметистів (×множник). */
+    boolean payStylus(Player p, ItemStack stylus, double base) {
+        if (p.getGameMode() == GameMode.CREATIVE && m.plugin.getConfig().getBoolean("energy.creative-free", true)) {
+            return true;
+        }
+        int ch = m.items.chargesOf(stylus);
+        if (ch > 0) {
+            m.items.setCharges(stylus, ch - 1);
+            return true;
+        }
+        return drain(p, base * mult());
+    }
+
     /** Стилус бере дорожче, ніж колись аметист у руці. */
     private double mult() {
         return Math.max(1, m.getConfig().getDouble("stylus.cost-multiplier", 1.5));
