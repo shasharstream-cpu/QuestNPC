@@ -375,6 +375,10 @@ final class Seals implements Listener {
                 return;
             }
             h.ticks += 10;
+            if (h.drop != null && h.drop.isValid() && h.drop.getLocation().distanceSquared(h.at) > 0.01) {
+                h.drop.teleport(h.at);
+                h.drop.setVelocity(new org.bukkit.util.Vector());
+            }
             // повільне кружляння й погойдування
             float yaw = (float) Math.toRadians(h.ticks * 4.5);
             float bob = (float) (Math.sin(h.ticks / 20.0 * Math.PI) * 0.08);

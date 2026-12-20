@@ -39,6 +39,9 @@ final class Caster implements Listener {
         final int need;
         final long start;
         boolean readyRang;
+        /** Bedrock: каст пергаментом в основній руці (фокус у лівій), без утримання - триває, поки пергамент у руці. */
+        boolean auto;
+        ItemStack focusItem;
 
         Cast(Incant plan, Focus focus, int need, long start) {
             this.plan = plan;
@@ -81,6 +84,13 @@ final class Caster implements Listener {
         }
         ItemStack item = e.getItem();
         Focus focus = pl.items.focusOf(item);
+        if (focus == null && e.getHand() == EquipmentSlot.HAND && pl.items.is(item, "parchment")
+                && pl.plugin.bedrock.isBedrock(e.getPlayer())
+                && (e.getClickedBlock() == null || pl.plugin.furniture.displayAt(e.getClickedBlock()) == null)) {
+            // клік пергаментом по столу чи вівтарю - це покласти його туди, а не каст
+            bedrockCast(e, item);
+            return;
+        }
         if (focus == null) {
             return;
         }
@@ -122,6 +132,51 @@ final class Caster implements Listener {
             if (focus != Focus.SILENCE) {
                 p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.5f, 1.4f);
             }
+        }
+    }
+
+    /**
+     * Bedrock не вміє «використовувати» предмет у лівій руці, тож там каст як на Java навпаки не працює:
+     * пергамент в основній руці, фокус у лівій (або в хотбарі). Клік запускає каст, він набирається сам,
+     * поки пергамент у руці, і злітає, щойно набрався. Прибрав пергамент з руки - зрив.
+     */
+    private void bedrockCast(PlayerInteractEvent e, ItemStack parch) {
+        Player p = e.getPlayer();
+        e.setCancelled(true);
+        if (casting.containsKey(p.getUniqueId())) {
+            return;
+        }
+        PlayerInventory inv = p.getInventory();
+        ItemStack focusItem = inv.getItemInOffHand();
+        Focus focus = pl.items.focusOf(focusItem);
+        for (int i = 0; focus == null && i < 9; i++) {
+            if (pl.items.focusOf(inv.getItem(i)) != null) {
+                focusItem = inv.getItem(i);
+                focus = pl.items.focusOf(focusItem);
+            }
+        }
+        String fail;
+        Incant plan = null;
+        List<Sigil> list = pl.items.parchmentSigils(parch);
+        if (focus == null) {
+            fail = "&cПотрібен фокус у лівій руці (або в хотбарі).";
+        } else if (list.isEmpty()) {
+            fail = "&cНа пергаменті немає жодного сигіла.";
+        } else {
+            plan = Incant.of(list, focus);
+            fail = check(p, plan, focus);
+        }
+        if (fail != null) {
+            pl.actionbar(p, fail);
+            p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_HIT, 0.6f, 0.6f);
+            return;
+        }
+        Cast c = new Cast(plan, focus, Math.max(6, (int) Math.round(focus.castTicks * plan.castMul())), tick);
+        c.auto = true;
+        c.focusItem = focusItem;
+        casting.put(p.getUniqueId(), c);
+        if (focus != Focus.SILENCE) {
+            p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.5f, 1.4f);
         }
     }
 
@@ -173,8 +228,16 @@ final class Caster implements Listener {
         for (Map.Entry<UUID, Cast> en : casting.entrySet()) {
             Player p = Bukkit.getPlayer(en.getKey());
             Cast c = en.getValue();
-            if (p == null || !p.isOnline() || (tick - c.start > 2 && (p.getActiveItem() == null || p.getActiveItem().isEmpty()))) {
+            if (p == null || !p.isOnline()) {
                 gone.add(en.getKey());
+                continue;
+            }
+            if (c.auto ? !pl.items.is(p.getInventory().getItemInMainHand(), "parchment")
+                    : tick - c.start > 2 && (p.getActiveItem() == null || p.getActiveItem().isEmpty())) {
+                gone.add(en.getKey());
+                if (c.auto) {
+                    fizzle(p);
+                }
                 continue;
             }
             long held = tick - c.start;
@@ -203,11 +266,13 @@ final class Caster implements Listener {
         }
         for (Player p : auto) {
             Cast c = casting.remove(p.getUniqueId());
-            ItemStack focus = p.getActiveItem();
+            ItemStack focus = c != null && c.focusItem != null ? c.focusItem : p.getActiveItem();
             if (focus == null || pl.items.focusOf(focus) == null) {
                 focus = p.getInventory().getItemInMainHand();
             }
-            p.clearActiveItem();
+            if (c != null && !c.auto) {
+                p.clearActiveItem();
+            }
             if (c != null) {
                 finish(p, c, focus);
             }

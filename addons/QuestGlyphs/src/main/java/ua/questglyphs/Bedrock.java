@@ -127,6 +127,7 @@ final class Bedrock implements Listener {
         track(e.getEntity());
         if (mirrors.containsKey(e.getEntity().getUniqueId())) {
             Bukkit.getScheduler().runTask(pl, this::syncMirrors);
+            Bukkit.getScheduler().runTaskLater(pl, this::syncMirrors, 3L);
         }
     }
 
@@ -298,6 +299,12 @@ final class Bedrock implements Listener {
                 mirrors.put(e.getKey(), it.getUniqueId());
                 twin = it;
             }
+            // предмет при появі отримує поштовх: прибиваємо його на місце над столом
+            Location want = d.getLocation().add(0, -0.25, 0);
+            if (twin.getLocation().distanceSquared(want) > 0.01) {
+                twin.teleport(want);
+            }
+            twin.setVelocity(new org.bukkit.util.Vector());
             for (Player p : d.getWorld().getPlayers()) {
                 if (isBedrock(p) && !p.canSee(twin)) {
                     p.showEntity(pl, twin);
