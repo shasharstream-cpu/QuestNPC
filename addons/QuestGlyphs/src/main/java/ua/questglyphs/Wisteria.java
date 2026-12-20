@@ -59,6 +59,8 @@ final class Wisteria implements Listener {
     private final NamespacedKey core;      // серце пробудженої вістерії (1)
     private final NamespacedKey hung;      // підвішений аметист: власник
     private final NamespacedKey saplings;  // PDC чанка: посаджені саджанці "x,y,z;..."
+    private final NamespacedKey offer;     // мітка ритуалу пробудження: принесені дари "id;id"
+    private final NamespacedKey gift;      // дар, що висить біля стовбура
     private final Random rnd = new Random();
     private BukkitTask task;
     private long tickNo;
@@ -71,6 +73,8 @@ final class Wisteria implements Listener {
         this.core = new NamespacedKey(pl.plugin, "wisteria_core");
         this.hung = new NamespacedKey(pl.plugin, "wisteria_hung");
         this.saplings = new NamespacedKey(pl.plugin, "wisteria_saplings");
+        this.offer = new NamespacedKey(pl.plugin, "wisteria_offer");
+        this.gift = new NamespacedKey(pl.plugin, "wisteria_gift");
     }
 
     private org.bukkit.configuration.ConfigurationSection cfg() {
@@ -478,6 +482,7 @@ final class Wisteria implements Listener {
         }
         ItemDisplay heart = coreNear(b.getLocation());
         if (heart == null) {
+            awakening(e, p, b, hand);
             return;
         }
         List<ItemDisplay> mine = hungNear(heart);
@@ -523,6 +528,215 @@ final class Wisteria implements Listener {
             }
         } else {
             status(p, heart, mine);
+        }
+    }
+
+    // ================================================================== ритуал пробудження
+
+    private List<String> offerings() {
+        List<String> l = cfg().getStringList("awakening.offerings");
+        return l.isEmpty() ? List.of("nether_star", "glyph:light", "sigil:berkano", "sigil:ingwaz") : l;
+    }
+
+    /** Чим є предмет як дар: nether_star, glyph:<потік>, sigil:<id>, або назва ванільного матеріалу. */
+    private String offerId(ItemStack it) {
+        if (it == null || it.isEmpty()) {
+            return null;
+        }
+        Gear.Slot g = pl.plugin.gear.glyphOf(it);
+        if (g != null) {
+            return "glyph:" + g.flow().id;
+        }
+        Sigil sg = pl.items.sigilOf(it);
+        if (sg != null) {
+            return "sigil:" + sg.id;
+        }
+        if (it.hasItemMeta() && !it.getItemMeta().getPersistentDataContainer().isEmpty()) {
+            return null;
+        }
+        return it.getType().name().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private String offerTitle(String id) {
+        if (id.startsWith("glyph:")) {
+            Flow f = Flow.of(id.substring(6));
+            return f != null ? "гліф «" + f.title + "»" : id;
+        }
+        if (id.startsWith("sigil:")) {
+            Sigil sg = Sigil.of(id.substring(6));
+            return sg != null ? "Сигіл " + sg.title : id;
+        }
+        return id.equals("nether_star") ? "Зірка Незеру" : id;
+    }
+
+    /** Чи це стовбур гліцинії: поруч висять її грона. */
+    private boolean isWisteria(Block trunk) {
+        for (Entity en : trunk.getWorld().getNearbyEntities(trunk.getLocation(), 9, 9, 9)) {
+            if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(cluster, PersistentDataType.STRING)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isTrunk(Block b) {
+        String n = b.getType().name();
+        return n.endsWith("_LOG") || n.endsWith("_WOOD");
+    }
+
+    private ItemDisplay offerNear(Location l) {
+        for (Entity en : l.getWorld().getNearbyEntities(l, 3, 9, 3)) {
+            if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(offer, PersistentDataType.STRING)) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private List<String> offered(ItemDisplay mark) {
+        String raw = mark.getPersistentDataContainer().get(offer, PersistentDataType.STRING);
+        List<String> out = new ArrayList<>();
+        if (raw != null && !raw.isEmpty()) {
+            out.addAll(List.of(raw.split(";")));
+        }
+        return out;
+    }
+
+    /**
+     * Звичайна гліцинія: ПКМ дарами по стовбуру. Коли принесено все (Зірка Незеру, гліф броні «Світло»,
+     * Сигіл Беркана, Сигіл Інгваз), уночі дерево пробуджується. Шифт+ПКМ порожньою рукою - забрати дари.
+     */
+    private void awakening(PlayerInteractEvent e, Player p, Block b, ItemStack hand) {
+        if (!isWisteria(b)) {
+            return;
+        }
+        Block base = b;
+        while (isTrunk(base.getRelative(BlockFace.DOWN))) {
+            base = base.getRelative(BlockFace.DOWN);
+        }
+        ItemDisplay mark = offerNear(base.getLocation());
+        List<String> need = offerings();
+        String id = offerId(hand);
+        if (id != null && need.contains(id)) {
+            e.setCancelled(true);
+            if (mark == null) {
+                Location c = base.getLocation().add(0.5, 0.5, 0.5);
+                mark = base.getWorld().spawn(c, ItemDisplay.class, d -> {
+                    d.setPersistent(true);
+                    d.getPersistentDataContainer().set(offer, PersistentDataType.STRING, "");
+                });
+            }
+            List<String> got = offered(mark);
+            if (got.contains(id)) {
+                pl.actionbar(p, "&7Цей дар гліцинія вже прийняла.");
+                return;
+            }
+            ItemStack one = hand.clone();
+            one.setAmount(1);
+            got.add(id);
+            mark.getPersistentDataContainer().set(offer, PersistentDataType.STRING, String.join(";", got));
+            int idx = got.size() - 1;
+            double ang = idx * Math.PI * 2 / Math.max(1, need.size());
+            Location at = mark.getLocation().clone().add(Math.cos(ang) * 1.4, 1.2 + 0.3 * (idx % 2), Math.sin(ang) * 1.4);
+            mark.getWorld().spawn(at, ItemDisplay.class, d -> {
+                d.setItemStack(one);
+                d.setPersistent(true);
+                d.setBillboard(Display.Billboard.VERTICAL);
+                d.setBrightness(new Display.Brightness(15, 15));
+                d.setTransformation(new Transformation(new Vector3f(), new AxisAngle4f(), new Vector3f(0.45f), new AxisAngle4f()));
+                d.getPersistentDataContainer().set(gift, PersistentDataType.BYTE, (byte) 1);
+            });
+            if (p.getGameMode() != GameMode.CREATIVE) {
+                hand.setAmount(hand.getAmount() - 1);
+            }
+            p.swingMainHand();
+            at.getWorld().playSound(at, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 0.7f + 0.15f * idx);
+            at.getWorld().spawnParticle(Particle.DUST, at, 12, 0.2, 0.2, 0.2, 0, new Particle.DustOptions(Color.fromRGB(0xC8A0FF), 1f));
+            List<String> left = new ArrayList<>(need);
+            left.removeAll(got);
+            if (left.isEmpty()) {
+                p.sendMessage(MagicItems.text(night(b.getWorld())
+                        ? "&#c8a0ffГліцинія прийняла всі дари. Вона прокидається..."
+                        : "&#c8a0ffГліцинія прийняла всі дари. Вона прокинеться, щойно настане ніч."));
+                if (night(b.getWorld())) {
+                    ItemDisplay m = mark;
+                    Bukkit.getScheduler().runTaskLater(pl.plugin, () -> awaken(m), 40L);
+                }
+            } else {
+                pl.actionbar(p, "&#c8a0ffДар прийнято. &7Ще бракує: &f" + String.join(", ", left.stream().map(this::offerTitle).toList()));
+            }
+            return;
+        }
+        if (hand.getType().isAir() && p.isSneaking() && mark != null) {
+            e.setCancelled(true);
+            for (Entity en : mark.getWorld().getNearbyEntities(mark.getLocation(), 2.5, 3, 2.5)) {
+                if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(gift, PersistentDataType.BYTE)) {
+                    for (ItemStack l : p.getInventory().addItem(d.getItemStack()).values()) {
+                        p.getWorld().dropItemNaturally(p.getLocation(), l);
+                    }
+                    d.remove();
+                }
+            }
+            mark.remove();
+            pl.actionbar(p, "&7Ти забрав дари.");
+            return;
+        }
+        if (hand.getType().isAir()) {
+            e.setCancelled(true);
+            List<String> got = mark != null ? offered(mark) : List.of();
+            List<String> left = new ArrayList<>(need);
+            left.removeAll(got);
+            p.sendMessage(MagicItems.text("&#c8a0ffГліцинія дрімає. &7Щоб пробудити її, принеси дари (ПКМ ними по стовбуру):"));
+            p.sendMessage(MagicItems.text("&7" + String.join(", ", need.stream().map(x -> (got.contains(x) ? "&a✔ " : "&f") + offerTitle(x) + "&7").toList())
+                    + ". Пробудження - лише вночі."));
+        }
+    }
+
+    /** Пробудження: грона світяться, у кроні зʼявляється світло, біля коріння - серце для ритуалу аметистів. */
+    private void awaken(ItemDisplay mark) {
+        if (!mark.isValid()) {
+            return;
+        }
+        World w = mark.getWorld();
+        Location c = mark.getLocation();
+        for (Entity en : w.getNearbyEntities(c, 2.5, 3, 2.5)) {
+            if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(gift, PersistentDataType.BYTE)) {
+                w.spawnParticle(Particle.END_ROD, d.getLocation(), 10, 0.1, 0.1, 0.1, 0.05);
+                d.remove();
+            }
+        }
+        mark.remove();
+        int lights = 0;
+        for (Entity en : w.getNearbyEntities(c.clone().add(0, 5, 0), 12, 9, 12)) {
+            if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(cluster, PersistentDataType.STRING)) {
+                d.setBrightness(new Display.Brightness(15, 15));
+                if (lights < 5 && rnd.nextInt(4) == 0) {
+                    String[] xyz = d.getPersistentDataContainer().get(cluster, PersistentDataType.STRING).split(",");
+                    Block leaf = w.getBlockAt(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]) + 1, Integer.parseInt(xyz[2]));
+                    if (isLeaf(leaf)) {
+                        leaf.setType(Material.SHROOMLIGHT, false);
+                        lights++;
+                    }
+                }
+            }
+        }
+        Block base = c.getBlock();
+        if (!isTrunk(base)) {
+            base.setType(mat("wood", Material.DARK_OAK_WOOD), false);
+        }
+        w.spawn(base.getLocation().add(0.5, 0.5, 0.5), ItemDisplay.class, d -> {
+            d.setPersistent(true);
+            d.getPersistentDataContainer().set(core, PersistentDataType.BYTE, (byte) 1);
+        });
+        w.strikeLightningEffect(c.clone().add(0, 6, 0));
+        w.spawnParticle(Particle.DUST, c.clone().add(0, 4, 0), 120, 4, 2, 4, 0, new Particle.DustOptions(Color.fromRGB(0xC8A0FF), 1.4f));
+        w.spawnParticle(Particle.END_ROD, c.clone().add(0, 3, 0), 60, 2, 2, 2, 0.05);
+        w.playSound(c, Sound.BLOCK_BEACON_ACTIVATE, 1.5f, 0.8f);
+        w.playSound(c, Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 1.5f, 0.6f);
+        for (Player pp : w.getPlayers()) {
+            if (pp.getLocation().distanceSquared(c) < 48 * 48) {
+                pp.sendMessage(MagicItems.text("&#c8a0ffГліцинія розплющила очі. &7Тепер це Пробуджена вістерія: підвісь на її гілки аметист."));
+            }
         }
     }
 
@@ -599,6 +813,9 @@ final class Wisteria implements Listener {
                     tickCluster(d, anchor, pdc);
                 } else if (pdc.has(core, PersistentDataType.BYTE)) {
                     tickCore(d, perMin);
+                } else if (pdc.has(offer, PersistentDataType.STRING) && night(d.getWorld())
+                        && offered(d).containsAll(offerings())) {
+                    awaken(d);
                 }
             }
         }
