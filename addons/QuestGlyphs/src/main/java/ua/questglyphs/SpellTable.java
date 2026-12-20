@@ -199,12 +199,39 @@ final class SpellTable {
         double need = cost() * list.size();
         boolean free = p.getGameMode() == GameMode.CREATIVE && m.plugin.getConfig().getBoolean("energy.creative-free", true);
         if (!free) {
-            double have = m.plugin.energy.charge(ame);
+            // енергія збирається з аметиста в руці, а далі з усіх заряджених аметистів в інвентарі
+            List<ItemStack> pool = new ArrayList<>();
+            pool.add(ame);
+            for (ItemStack it : p.getInventory().getContents()) {
+                if (it != null && it != ame && m.plugin.energy.isAmethyst(it) && m.plugin.energy.charge(it) > 0) {
+                    pool.add(it);
+                }
+            }
+            double have = 0;
+            for (ItemStack it : pool) {
+                have += m.plugin.energy.charge(it) * it.getAmount();
+            }
             if (have + 1e-9 < need) {
-                deny(p, "&cУ цьому аметисті " + Flow.f(Math.floor(have)) + " енергії, а треба " + Flow.f(need) + ".");
+                deny(p, "&cУ твоїх аметистах разом " + Flow.f(Math.floor(have)) + " енергії, а треба " + Flow.f(need) + ".");
                 return;
             }
-            m.plugin.energy.setCharge(ame, have - need);
+            double left = need;
+            for (ItemStack it : pool) {
+                if (left <= 1e-9) {
+                    break;
+                }
+                if (it.getAmount() != 1) {
+                    continue;
+                }
+                double c = m.plugin.energy.charge(it);
+                double take = Math.min(c, left);
+                m.plugin.energy.setCharge(it, c - take);
+                left -= take;
+            }
+            if (left > 1e-9) {
+                deny(p, "&cНе вдалося зібрати енергію: розклади аметисти по одному в слот.");
+                return;
+            }
         }
         m.items.writeParchment(parch, list);
         setParchment(d, null);

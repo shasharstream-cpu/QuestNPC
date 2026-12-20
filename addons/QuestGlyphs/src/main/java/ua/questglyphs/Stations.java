@@ -316,10 +316,33 @@ final class Stations implements Listener {
             pdc.set(lifeKey(), PersistentDataType.DOUBLE, Math.max(min, Math.min(max, v)));
             if (delta > 0) {
                 d.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, d.getLocation().add(0, 0.8, 0), 2, 0.2, 0.2, 0.2, 0);
+                lifeStream(at.clone().add(0.5, 0.6, 0.5), d.getLocation().add(0, 0.9, 0));
             } else {
                 d.getWorld().spawnParticle(Particle.SMOKE, d.getLocation().add(0, 0.8, 0), 6, 0.2, 0.2, 0.2, 0.01);
             }
         }
+    }
+
+    /** Іскорка життя летить від рослини чи тварини до Концентраційної: видно, що зарядка йде. */
+    private void lifeStream(Location from, Location to) {
+        if (from.getWorld() != to.getWorld() || from.distanceSquared(to) < 0.5) {
+            return;
+        }
+        final Location pos = from.clone();
+        final org.bukkit.util.Vector step = to.toVector().subtract(from.toVector()).multiply(1.0 / 16);
+        final Particle.DustTransition dust = new Particle.DustTransition(org.bukkit.Color.fromRGB(0x7cf08a),
+                org.bukkit.Color.fromRGB(0xc890ff), 0.9f);
+        final int[] n = {0};
+        Bukkit.getScheduler().runTaskTimer(pl, task -> {
+            if (n[0]++ >= 16) {
+                to.getWorld().spawnParticle(Particle.END_ROD, to, 3, 0.1, 0.1, 0.1, 0.01);
+                task.cancel();
+                return;
+            }
+            pos.add(step);
+            double lift = Math.sin(Math.PI * n[0] / 16.0) * 0.6;
+            pos.getWorld().spawnParticle(Particle.DUST_COLOR_TRANSITION, pos.clone().add(0, lift, 0), 2, 0.03, 0.03, 0.03, 0, dust);
+        }, 0L, 1L);
     }
 
     private double lifeCfg(String key, double def) {
@@ -329,7 +352,7 @@ final class Stations implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void onGrow(org.bukkit.event.block.BlockGrowEvent e) {
         if (!loaded.isEmpty()) {
-            life(e.getBlock().getLocation(), lifeCfg("crop", 0.02));
+            life(e.getBlock().getLocation(), lifeCfg("crop", 0.04));
         }
     }
 
@@ -360,7 +383,7 @@ final class Stations implements Listener {
     }
 
     private boolean concentrate(List<ItemStack> items, double dt, double mul) {
-        double rate = mul * Math.max(0, cfg(Furniture.Kind.CONCENTRATOR).getDouble("per-hour", 12)) / 3600.0;
+        double rate = mul * Math.max(0, cfg(Furniture.Kind.CONCENTRATOR).getDouble("per-hour", 18)) / 3600.0;
         double cap = pl.energy.capacity();
         boolean worked = false;
         for (ItemStack a : items) {
@@ -551,7 +574,7 @@ final class Stations implements Listener {
         switch (s.kind) {
             case CONCENTRATOR -> s.inv.setItem(INFO, gui(Material.AMETHYST_CLUSTER, "&dКонцентраційна станція",
                     "&7Поклади до 9 аметистів (звичайні осколки теж).",
-                    "&7Заряджає сама, без палива: +" + Flow.f(cfg(s.kind).getDouble("per-hour", 12) * lifeMul(d)) + " за годину.",
+                    "&7Заряджає сама, без палива: +" + Flow.f(cfg(s.kind).getDouble("per-hour", 18) * lifeMul(d)) + " за годину.",
                     "&7Життя довкола: &f×" + Flow.f(lifeMul(d)) + " &8(поля й приплід прискорюють, смерті гальмують)",
                     "&7Поки аметист тут, заряд не витікає."));
             case INFUSER -> s.inv.setItem(INFO, gui(Material.REDSTONE, "&cНаповнювальна станція",
