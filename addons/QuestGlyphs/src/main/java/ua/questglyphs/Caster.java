@@ -87,10 +87,21 @@ final class Caster implements Listener {
         Player p = e.getPlayer();
         PlayerInventory inv = p.getInventory();
         ItemStack other = e.getHand() == EquipmentSlot.OFF_HAND ? inv.getItemInMainHand() : inv.getItemInOffHand();
+        if (!pl.items.is(other, "parchment") && pl.plugin.bedrock.isBedrock(p)) {
+            // Bedrock: друга рука незручна, тож пергамент береться з хотбару (перший із сигілами)
+            for (int i = 0; i < 9; i++) {
+                ItemStack h = inv.getItem(i);
+                if (pl.items.is(h, "parchment") && !pl.items.parchmentSigils(h).isEmpty()) {
+                    other = h;
+                    break;
+                }
+            }
+        }
         String fail = null;
         Incant plan = null;
         if (!pl.items.is(other, "parchment")) {
-            fail = "&cПотрібен пергамент із сигілами в іншій руці.";
+            fail = pl.plugin.bedrock.isBedrock(p) ? "&cПотрібен пергамент із сигілами в хотбарі."
+                    : "&cПотрібен пергамент із сигілами в іншій руці.";
         } else {
             List<Sigil> list = pl.items.parchmentSigils(other);
             if (list.isEmpty()) {
@@ -158,6 +169,7 @@ final class Caster implements Listener {
             return;
         }
         List<UUID> gone = new ArrayList<>();
+        List<Player> auto = new ArrayList<>();
         for (Map.Entry<UUID, Cast> en : casting.entrySet()) {
             Player p = Bukkit.getPlayer(en.getKey());
             Cast c = en.getValue();
@@ -177,12 +189,28 @@ final class Caster implements Listener {
                 c.readyRang = true;
                 p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 0.8f, 1.6f);
             }
+            if (prog >= 1.0 && pl.plugin.bedrock.isBedrock(p)) {
+                // Bedrock не завжди повідомляє, що кнопку відпущено: закляття злітає саме, щойно набралося
+                auto.add(p);
+                continue;
+            }
             int bars = (int) Math.round(prog * 12);
             pl.actionbar(p, (prog >= 1.0 ? "&a" : "&d") + "▮".repeat(bars) + "&8" + "▮".repeat(12 - bars) + "  &f" + c.plan.title()
                     + (prog >= 1.0 ? " &a- відпускай!" : ""));
         }
         for (UUID u : gone) {
             casting.remove(u);
+        }
+        for (Player p : auto) {
+            Cast c = casting.remove(p.getUniqueId());
+            ItemStack focus = p.getActiveItem();
+            if (focus == null || pl.items.focusOf(focus) == null) {
+                focus = p.getInventory().getItemInMainHand();
+            }
+            p.clearActiveItem();
+            if (c != null) {
+                finish(p, c, focus);
+            }
         }
     }
 
@@ -210,6 +238,11 @@ final class Caster implements Listener {
             fizzle(p);
             return;
         }
+        finish(p, c, e.getItem());
+    }
+
+    /** Закляття набралося: перевірити ще раз, заплатити й випустити. */
+    private void finish(Player p, Cast c, ItemStack focusItem) {
         // перевіряємо ще раз: за час касту могли зникнути компоненти чи комірки
         String fail = check(p, c.plan, c.focus);
         if (fail != null) {
@@ -245,7 +278,7 @@ final class Caster implements Listener {
                     .put(c.plan.title(), System.currentTimeMillis() + c.plan.cooldown() * 1000L);
         }
         pl.effects.cast(p, c.plan, c.focus);
-        pl.perks.afterCast(p, e.getItem(), c.focus);
+        pl.perks.afterCast(p, focusItem, c.focus);
         int[] u = used(p);
         int lvl = c.plan.level();
         pl.actionbar(p, "&d" + c.plan.title() + (free ? " &e(безкоштовно)" : "")

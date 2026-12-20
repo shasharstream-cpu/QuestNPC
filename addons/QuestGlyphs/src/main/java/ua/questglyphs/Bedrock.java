@@ -66,6 +66,8 @@ final class Bedrock implements Listener {
     /** Грона гліцинії (ItemDisplay) і де вони висять: Bedrock-гравцям там підставні блоки CLUSTER. */
     private final Map<UUID, Location> clusters = new java.util.HashMap<>();
     private boolean scanned;
+    /** Предмети на Столі Заклинача й Вівтарі (ItemDisplay) -> їхній двійник-предмет, видимий лише Bedrock-гравцям. */
+    private final Map<UUID, UUID> mirrors = new java.util.HashMap<>();
 
     Bedrock(QuestGlyphs pl) {
         this.pl = pl;
@@ -97,6 +99,10 @@ final class Bedrock implements Listener {
     }
 
     void track(Entity en) {
+        if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(pl.keys.mirror, org.bukkit.persistence.PersistentDataType.BYTE)) {
+            mirrors.putIfAbsent(d.getUniqueId(), null);
+            return;
+        }
         if (en instanceof ItemDisplay d && pl.furniture.kindOf(d) != null) {
             tracked.add(d.getUniqueId());
         } else if (en instanceof ItemDisplay d && pl.magic != null && pl.magic.wisteria != null && pl.magic.wisteria.isCluster(d)) {
@@ -119,6 +125,16 @@ final class Bedrock implements Listener {
     @EventHandler
     public void onAdd(com.destroystokyo.paper.event.entity.EntityAddToWorldEvent e) {
         track(e.getEntity());
+        if (mirrors.containsKey(e.getEntity().getUniqueId())) {
+            Bukkit.getScheduler().runTask(pl, this::syncMirrors);
+        }
+    }
+
+    @EventHandler
+    public void onRemove(com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent e) {
+        if (mirrors.containsKey(e.getEntity().getUniqueId())) {
+            Bukkit.getScheduler().runTask(pl, this::syncMirrors);
+        }
     }
 
     @EventHandler
@@ -251,6 +267,45 @@ final class Bedrock implements Listener {
         }
     }
 
+    /** Двійники-предмети для дисплеїв на столі й вівтарі: створити, показати Bedrock-гравцям, прибрати зниклі. */
+    private void syncMirrors() {
+        for (Map.Entry<UUID, UUID> e : new ArrayList<>(mirrors.entrySet())) {
+            Entity disp = Bukkit.getEntity(e.getKey());
+            Entity twin = e.getValue() == null ? null : Bukkit.getEntity(e.getValue());
+            if (!(disp instanceof ItemDisplay d) || !d.isValid()) {
+                // дисплей прибрали (зняли предмет зі столу) або його чанк вивантажився
+                if (twin != null) {
+                    twin.remove();
+                }
+                mirrors.remove(e.getKey());
+                continue;
+            }
+            if (twin == null || !twin.isValid()) {
+                ItemStack show = d.getItemStack();
+                if (show == null || show.isEmpty()) {
+                    continue;
+                }
+                org.bukkit.entity.Item it = d.getWorld().dropItem(d.getLocation().add(0, -0.25, 0), show.clone(), x -> {
+                    x.setVisibleByDefault(false);
+                    x.setGravity(false);
+                    x.setVelocity(new org.bukkit.util.Vector());
+                    x.setCanPlayerPickup(false);
+                    x.setCanMobPickup(false);
+                    x.setUnlimitedLifetime(true);
+                    x.setInvulnerable(true);
+                    x.setPersistent(false);
+                });
+                mirrors.put(e.getKey(), it.getUniqueId());
+                twin = it;
+            }
+            for (Player p : d.getWorld().getPlayers()) {
+                if (isBedrock(p) && !p.canSee(twin)) {
+                    p.showEntity(pl, twin);
+                }
+            }
+        }
+    }
+
     /** Для /glyphs bedrock: скільки меблів і грон відстежується і що надіслано гравцю зараз. */
     List<String> debug(Player p) {
         List<String> out = new ArrayList<>();
@@ -290,6 +345,7 @@ final class Bedrock implements Listener {
             }
         }
         dropGoneClusters();
+        syncMirrors();
         for (Player p : Bukkit.getOnlinePlayers()) {
             refresh(p);
         }

@@ -379,6 +379,7 @@ final class SpellTable {
             x.setBillboard(bb);
             x.setTransformation(new Transformation(new Vector3f(), rot, new Vector3f(scale), new AxisAngle4f()));
             x.getPersistentDataContainer().set(visKey, PersistentDataType.BYTE, (byte) 1);
+            x.getPersistentDataContainer().set(m.plugin.keys.mirror, PersistentDataType.BYTE, (byte) 1);
         });
     }
 

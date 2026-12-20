@@ -242,6 +242,7 @@ final class Altar {
                 x.setBillboard(Display.Billboard.VERTICAL);
                 x.setTransformation(new Transformation(new Vector3f(), new AxisAngle4f(), new Vector3f(0.35f), new AxisAngle4f()));
                 x.getPersistentDataContainer().set(vis, PersistentDataType.BYTE, (byte) 1);
+                x.getPersistentDataContainer().set(m.plugin.keys.mirror, PersistentDataType.BYTE, (byte) 1);
             });
         }
     }
