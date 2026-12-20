@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "questmagic:item/comp_void_feather"
+    "layer0": "questmagic:item/comp_witch_brew"
   }
 }

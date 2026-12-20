@@ -10,14 +10,14 @@ import org.bukkit.Material;
  */
 enum Sigil {
     // --- Стихії
-    KENAZ("kenaz", "Кеназ", "Kenaz", "смолоскип", Role.ELEMENT, "#ff9a3a", Material.BLAZE_POWDER, Comp.PHOENIX_ASH, "вогню", "Вогонь: підпалює."),
-    ISA("isa", "Іса", "Isa", "лід", Role.ELEMENT, "#8fe0ff", Material.PACKED_ICE, Comp.FROST_HEART, "льоду", "Лід: сповільнює й морозить."),
-    THURISAZ("thurisaz", "Турисаз", "Thurisaz", "велетень, грім", Role.ELEMENT, "#fff06a", Material.LIGHTNING_ROD, Comp.RIFT_DUST, "блискавки", "Блискавка: більше шкоди, розряд."),
-    LAGUZ("laguz", "Лагуз", "Laguz", "вода, потік", Role.ELEMENT, "#5af0d8", Material.PRISMARINE_CRYSTALS, Comp.TIME_SAND, "води", "Вода: лікує своїх, відштовхує ворогів."),
-    SOWILO("sowilo", "Совіло", "Sowilo", "сонце", Role.ELEMENT, "#fff4a0", Material.GLOWSTONE_DUST, Comp.GUARDIAN_HEART, "світла", "Світло: підсвічує, нежить отримує подвійну шкоду."),
-    PERTHRO("perthro", "Перто", "Perthro", "таємниця", Role.ELEMENT, "#b07aff", Material.INK_SAC, Comp.VOID_FEATHER, "тіні", "Тінь: засліплює й послаблює."),
-    ALGIZ("algiz", "Альгіз", "Algiz", "захист", Role.ELEMENT, "#d8ccb0", Material.IRON_INGOT, Comp.STONE_CORE, "каменю", "Камінь: оглушує, захищає."),
-    RAIDHO("raidho", "Райдо", "Raidho", "дорога", Role.ELEMENT, "#d8f4ff", Material.FEATHER, Comp.AMETHYST_DUST, "вітру", "Вітер: сильно відкидає."),
+    KENAZ("kenaz", "Кеназ", "Kenaz", "смолоскип", Role.ELEMENT, "#ff9a3a", Material.BLAZE_POWDER, Comp.BLAZE, "вогню", "Вогонь: підпалює."),
+    ISA("isa", "Іса", "Isa", "лід", Role.ELEMENT, "#8fe0ff", Material.PACKED_ICE, Comp.BLUE_ICE, "льоду", "Лід: сповільнює й морозить."),
+    THURISAZ("thurisaz", "Турисаз", "Thurisaz", "велетень, грім", Role.ELEMENT, "#fff06a", Material.LIGHTNING_ROD, Comp.COPPER, "блискавки", "Блискавка: більше шкоди, розряд."),
+    LAGUZ("laguz", "Лагуз", "Laguz", "вода, потік", Role.ELEMENT, "#5af0d8", Material.PRISMARINE_CRYSTALS, Comp.PRISMARINE, "води", "Вода: лікує своїх, відштовхує ворогів."),
+    SOWILO("sowilo", "Совіло", "Sowilo", "сонце", Role.ELEMENT, "#fff4a0", Material.GLOWSTONE_DUST, Comp.GLOW_INK, "світла", "Світло: підсвічує, нежить отримує подвійну шкоду."),
+    PERTHRO("perthro", "Перто", "Perthro", "таємниця", Role.ELEMENT, "#b07aff", Material.INK_SAC, Comp.PHANTOM, "тіні", "Тінь: засліплює й послаблює."),
+    ALGIZ("algiz", "Альгіз", "Algiz", "захист", Role.ELEMENT, "#d8ccb0", Material.IRON_INGOT, Comp.FLINT, "каменю", "Камінь: оглушує, захищає."),
+    RAIDHO("raidho", "Райдо", "Raidho", "дорога", Role.ELEMENT, "#d8f4ff", Material.FEATHER, Comp.WIND, "вітру", "Вітер: сильно відкидає."),
     // --- Форми
     ANSUZ("ansuz", "Ансуз", "Ansuz", "слово богів", Role.FORM, "#e4eef8", Material.ARROW, null, "Снаряд", "Снаряд летить туди, куди дивишся."),
     EIHWAZ("eihwaz", "Ейваз", "Eihwaz", "тис", Role.FORM, "#e4eef8", Material.SPRUCE_SAPLING, null, "Коло", "Хвиля навколо тебе."),

@@ -72,11 +72,20 @@ final class MagicGuard implements Listener {
             if (Boolean.TRUE.equals(m.get("thunder")) && !e.getEntity().getWorld().isThundering()) {
                 continue;
             }
+            if (Boolean.TRUE.equals(m.get("captain")) && !captain(e.getEntity())) {
+                continue;
+            }
             double chance = m.get("chance") instanceof Number n ? n.doubleValue() : 0;
             Comp c = Comp.of(String.valueOf(m.get("component")));
             if (c != null && ThreadLocalRandom.current().nextDouble() < chance) {
                 e.getDrops().add(pl.items.comp(c, 1));
             }
         }
+    }
+
+    /** Капітан патруля чи рейду носить на голові зловісний прапор. */
+    private static boolean captain(org.bukkit.entity.LivingEntity le) {
+        var eq = le.getEquipment();
+        return eq != null && eq.getHelmet() != null && org.bukkit.Tag.BANNERS.isTagged(eq.getHelmet().getType());
     }
 }

@@ -85,6 +85,9 @@ record Incant(List<Sigil> sigils, Spell named, Sigil element, Sigil form, Set<Si
             if (!powers.contains(Sigil.FEHU)) {
                 comps.put(element.comp, 1);
             }
+            if (powers.contains(Sigil.URUZ)) {
+                comps.put(Comp.VEX_WING, 1);
+            }
             cd = powers.contains(Sigil.URUZ) ? 120 : 60;
             if (focus == Focus.FLINT) {
                 cd = cd * 3 / 4;
@@ -97,7 +100,7 @@ record Incant(List<Sigil> sigils, Spell named, Sigil element, Sigil form, Set<Si
             }
         } else {
             if (level >= 2 && !powers.contains(Sigil.FEHU)) {
-                comps.merge(Comp.AMETHYST_DUST, 1, Integer::sum);
+                comps.merge(Comp.AMETHYST, 1, Integer::sum);
             }
             if (level >= 3 && element != null) {
                 comps.merge(element.comp, 1, Integer::sum);

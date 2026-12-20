@@ -108,8 +108,11 @@ final class MagicItems {
     }
 
     ItemStack comp(Comp c, int amount) {
+        if (!c.trophy()) {
+            return new ItemStack(c.vanilla, Math.max(1, Math.min(c.vanilla.getMaxStackSize(), amount)));
+        }
         ItemStack it = base(Material.PAPER, "comp", c.id, "comp_" + c.id, c.color + c.title,
-                List.of("&8Цінний компонент заклинань", "&8Клади в Сумочку компонентів."), 64);
+                List.of("&8&o" + c.flavor, "&8Трофей іллагерів: компонент сильних заклинань.", "&8Клади в Сумочку компонентів."), 64);
         it.setAmount(Math.max(1, amount));
         return it;
     }
@@ -143,7 +146,18 @@ final class MagicItems {
     }
 
     Comp compOf(ItemStack it) {
-        return is(it, "comp") ? Comp.of(idOf(it)) : null;
+        if (it == null || it.isEmpty()) {
+            return null;
+        }
+        if (is(it, "comp")) {
+            Comp c = Comp.of(idOf(it));
+            return c != null && c.trophy() ? c : null;
+        }
+        // лише звичайний ванільний предмет: заряджені аметисти й інші предмети з даними плагінів не рахуються
+        if (it.hasItemMeta() && !it.getItemMeta().getPersistentDataContainer().isEmpty()) {
+            return null;
+        }
+        return Comp.ofMaterial(it.getType());
     }
 
     List<Sigil> parchmentSigils(ItemStack it) {

@@ -358,6 +358,9 @@ final class Caster implements Listener {
     int countComp(Player p, Comp c) {
         int n = 0;
         for (ItemStack it : p.getInventory().getContents()) {
+            if (pl.items.compOf(it) == c) {
+                n += it.getAmount();
+            }
             if (pl.items.is(it, "pouch") && it.getItemMeta() instanceof BundleMeta bm) {
                 for (ItemStack in : bm.getItems()) {
                     if (pl.items.compOf(in) == c) {
@@ -369,8 +372,23 @@ final class Caster implements Listener {
         return n;
     }
 
+    /** Спершу з Сумочок, потім з інвентаря. */
     private void takeComp(Player p, Comp c, int amount) {
         PlayerInventory inv = p.getInventory();
+        amount = takeFromPouches(inv, c, amount);
+        for (int slot = 0; slot < inv.getSize() && amount > 0; slot++) {
+            ItemStack it = inv.getItem(slot);
+            if (pl.items.compOf(it) != c) {
+                continue;
+            }
+            int take = Math.min(amount, it.getAmount());
+            amount -= take;
+            it.setAmount(it.getAmount() - take);
+            inv.setItem(slot, it.getAmount() > 0 ? it : null);
+        }
+    }
+
+    private int takeFromPouches(PlayerInventory inv, Comp c, int amount) {
         for (int slot = 0; slot < inv.getSize() && amount > 0; slot++) {
             ItemStack it = inv.getItem(slot);
             if (!pl.items.is(it, "pouch") || !(it.getItemMeta() instanceof BundleMeta bm)) {
@@ -400,6 +418,7 @@ final class Caster implements Listener {
                 inv.setItem(slot, it);
             }
         }
+        return amount;
     }
 
     static Vector flat(Vector v) {

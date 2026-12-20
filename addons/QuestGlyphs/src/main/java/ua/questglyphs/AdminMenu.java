@@ -134,9 +134,21 @@ final class AdminMenu implements Listener {
             put(m, s++, items.focus(f));
         }
         s = 37;
-        for (Comp c : Comp.values()) {
-            put(m, s++, items.comp(c, 8));
+        List<String> elem = new ArrayList<>();
+        elem.add("&7Звичайні ванільні предмети: з Сумочки або з інвентаря.");
+        for (Sigil g : Sigil.values()) {
+            if (g.role == Sigil.Role.ELEMENT) {
+                elem.add(g.tag() + g.title + " &8- " + g.comp.color + g.comp.title);
+            }
         }
+        elem.add("&8Усі заклинання 2+ рівня: " + Comp.AMETHYST.color + Comp.AMETHYST.title);
+        elem.add("&8Сильний призов (Уруз): " + Comp.VEX_WING.color + Comp.VEX_WING.title);
+        for (Comp c : Comp.values()) {
+            if (c.trophy()) {
+                put(m, s++, items.comp(c, 8));
+            }
+        }
+        m.inv.setItem(44, pl.stations.gui(Material.BLAZE_POWDER, "&6Стихійні компоненти", elem.toArray(new String[0])));
         List<String> book = new ArrayList<>();
         book.add("&7Секретні поєднання сигілів:");
         for (Spell sp : Spell.values()) {

@@ -304,7 +304,5 @@ if __name__ == "__main__":
     item("parchment")
     save(pouch_icon(), "textures", "item", "pouch.png")
     item("pouch")
-    for k in COMPS:
-        save(comp_icon(k), "textures", "item", "comp_" + k + ".png")
-        item("comp_" + k)
+    # компоненти: стихійні - ванільні предмети, трофеї іллагерів - tools/gen_trophies.py
     print("done")

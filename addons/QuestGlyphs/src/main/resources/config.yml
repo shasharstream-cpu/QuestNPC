@@ -117,15 +117,14 @@ magic:
   # false - достатньо просто поспати в ліжку (глибокий сон), навіть якщо ніч не минула.
   rest-requires-morning: true
 
-  # Дроп цінних компонентів з мобів (вбивця - гравець). mob: тип сутності, chance: 0..1,
-  # biome: підрядок id біому (необов'язково), thunder: лише під час грози (необов'язково).
+  # Дроп трофеїв іллагерів (вбивця - гравець). mob: тип сутності, chance: 0..1,
+  # captain: лише капітан зі зловісним прапором, biome: підрядок id біому, thunder: лише під час грози (необов'язково).
+  # Стихійні компоненти - звичайні ванільні предмети (блейз-порох, синій лід, мідь...), їх не треба дропати.
   drops:
-    - {mob: SILVERFISH, chance: 0.15, component: amethyst_dust}
-    - {mob: STRAY, chance: 0.08, component: frost_heart}
-    - {mob: CAVE_SPIDER, chance: 0.05, component: stone_core}
-    - {mob: ZOMBIE, chance: 0.04, component: rift_dust, thunder: true}
-    - {mob: SKELETON, chance: 0.04, component: rift_dust, thunder: true}
-    - {mob: BLAZE, chance: 0.03, component: phoenix_ash}
-    - {mob: HUSK, chance: 0.04, component: time_sand}
-    - {mob: RAVAGER, chance: 0.25, component: guardian_heart}
-    - {mob: ENDERMAN, chance: 0.03, component: void_feather, biome: end}
+    - {mob: PILLAGER, chance: 0.10, component: banner_shred}
+    - {mob: PILLAGER, chance: 1.0, component: banner_shred, captain: true}
+    - {mob: VINDICATOR, chance: 0.08, component: vindicator_blood}
+    - {mob: WITCH, chance: 0.10, component: witch_brew}
+    - {mob: VEX, chance: 0.12, component: vex_wing}
+    - {mob: EVOKER, chance: 0.60, component: evoker_fang}
+    - {mob: RAVAGER, chance: 0.30, component: ravager_horn}

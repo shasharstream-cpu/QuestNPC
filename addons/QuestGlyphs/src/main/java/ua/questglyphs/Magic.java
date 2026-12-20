@@ -235,7 +235,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         ItemStack pouch = items.pouch();
         BundleMeta bm = (BundleMeta) pouch.getItemMeta();
         for (Comp c : Comp.values()) {
-            bm.addItem(items.comp(c, each));
+            bm.addItem(items.comp(c, Math.min(each, 4)));
         }
         pouch.setItemMeta(bm);
         return pouch;
