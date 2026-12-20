@@ -1,0 +1,8 @@
+{
+  "wisteria.ambient": {
+    "subtitle": "Пісня вістерії",
+    "sounds": [
+      {"name": "questmagic:wisteria/ambient", "stream": true, "attenuation_distance": 24}
+    ]
+  }
+}

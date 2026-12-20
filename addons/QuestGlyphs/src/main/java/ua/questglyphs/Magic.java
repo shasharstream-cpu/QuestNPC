@@ -22,6 +22,10 @@ import org.bukkit.inventory.meta.BundleMeta;
 final class Magic implements org.bukkit.command.TabExecutor {
     final QuestGlyphs plugin;
     MagicItems items;
+    Pouch pouch;
+    Wisteria wisteria;
+    Altar altar;
+    Seals seals;
     Caster caster;
     Effects effects;
     SpellTable table;
@@ -52,6 +56,14 @@ final class Magic implements org.bukkit.command.TabExecutor {
         Bukkit.getPluginManager().registerEvents(caster, plugin);
         Bukkit.getPluginManager().registerEvents(effects, plugin);
         Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
+        pouch = new Pouch(this);
+        Bukkit.getPluginManager().registerEvents(pouch, plugin);
+        wisteria = new Wisteria(this);
+        Bukkit.getPluginManager().registerEvents(wisteria, plugin);
+        wisteria.start();
+        altar = new Altar(this);
+        seals = new Seals(this);
+        Bukkit.getPluginManager().registerEvents(seals, plugin);
         Bukkit.getPluginManager().registerEvents(new CreatureDrops(this), plugin);
         caster.start();
         registerRecipes();
@@ -62,6 +74,12 @@ final class Magic implements org.bukkit.command.TabExecutor {
     }
 
     void stop() {
+        if (seals != null) {
+            seals.stop();
+        }
+        if (wisteria != null) {
+            wisteria.stop();
+        }
         if (table != null) {
             table.stop();
         }
@@ -113,9 +131,16 @@ final class Magic implements org.bukkit.command.TabExecutor {
 
         ShapelessRecipe parch = new ShapelessRecipe(key("parchment"), items.parchment());
         parch.addIngredient(Material.PAPER);
-        parch.addIngredient(Material.INK_SAC);
-        parch.addIngredient(Material.AMETHYST_SHARD);
+        parch.addIngredient(Material.LEATHER);
+        parch.addIngredient(Material.GOLD_NUGGET);
         add(parch);
+
+        ShapedRecipe stylus = new ShapedRecipe(key("stylus"), items.stylus());
+        stylus.shape("  A", " C ", "S  ");
+        stylus.setIngredient('A', Material.AMETHYST_SHARD);
+        stylus.setIngredient('C', Material.COPPER_INGOT);
+        stylus.setIngredient('S', Material.STICK);
+        add(stylus);
 
         ShapedRecipe pouch = new ShapedRecipe(key("pouch"), items.pouch());
         pouch.shape(" S ", "L L", "LLL");
@@ -163,7 +188,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
     public boolean onCommand(CommandSender s, Command cmd, String label, String[] a) {
         if (a.length == 0) {
             if (!(s instanceof Player p)) {
-                msg(s, "/magic give|rest|list|reload");
+                msg(s, "/magic give|rest|list|reload|wisteria [awakened]");
                 return true;
             }
             info(p);
@@ -175,6 +200,19 @@ final class Magic implements org.bukkit.command.TabExecutor {
         }
         switch (a[0].toLowerCase(Locale.ROOT)) {
             case "give" -> give(s, a);
+            case "wisteria" -> {
+                if (!(s instanceof Player p)) {
+                    return true;
+                }
+                org.bukkit.block.Block tb = p.getTargetBlockExact(32);
+                if (tb == null) {
+                    msg(s, "&cДивись на землю, де виросте дерево.");
+                    return true;
+                }
+                boolean aw = a.length > 1 && a[1].equalsIgnoreCase("awakened");
+                wisteria.grow(tb.getRelative(org.bukkit.block.BlockFace.UP), aw, System.nanoTime());
+                msg(s, aw ? "Пробуджена вістерія виросла." : "Гліцинія виросла.");
+            }
             case "rest" -> {
                 Player t = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : s instanceof Player p ? p : null;
                 if (t == null) {
@@ -207,7 +245,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
                 registerRecipes();
                 msg(s, "Налаштування перезавантажено.");
             }
-            default -> msg(s, "/magic give|rest|list|reload");
+            default -> msg(s, "/magic give|rest|list|reload|wisteria [awakened]");
         }
         return true;
     }
@@ -237,13 +275,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
     }
 
     ItemStack fullPouch(int each) {
-        ItemStack pouch = items.pouch();
-        BundleMeta bm = (BundleMeta) pouch.getItemMeta();
-        for (Comp c : Comp.values()) {
-            bm.addItem(items.comp(c, Math.min(each, 4)));
-        }
-        pouch.setItemMeta(bm);
-        return pouch;
+        return pouch.full(each);
     }
 
     /** Тестовий набір: Стіл, фокус Майстра, 3 пергаменти, сумочка з компонентами, усі 24 сигіли. */
@@ -255,6 +287,8 @@ final class Magic implements org.bukkit.command.TabExecutor {
             out.add(items.parchment());
         }
         out.add(fullPouch(8));
+        out.add(items.stylus());
+        out.add(items.thunderStylus(Math.max(1, getConfig().getInt("stylus.thunder-charges", 4))));
         for (Sigil g : Sigil.values()) {
             out.add(items.sigil(g));
         }
@@ -263,11 +297,11 @@ final class Magic implements org.bukkit.command.TabExecutor {
 
     private void give(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "/magic give <sigil|focus|comp|parchment|pouch|table|kit> [id] [гравець] [кількість]");
+            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|altar|kit|wisteria-sapling|wisteria-petals|seal> [id] [гравець] [кількість]");
             return;
         }
         String what = a[1].toLowerCase(Locale.ROOT);
-        boolean needsId = what.equals("sigil") || what.equals("focus") || what.equals("comp");
+        boolean needsId = what.equals("sigil") || what.equals("focus") || what.equals("comp") || what.equals("seal");
         int pi = needsId ? 3 : 2;
         Player t = a.length > pi ? Bukkit.getPlayerExact(a[pi]) : s instanceof Player p ? p : null;
         if (t == null) {
@@ -311,11 +345,32 @@ final class Magic implements org.bukkit.command.TabExecutor {
                 out.add(items.comp(c, Math.min(64, amount)));
             }
             case "parchment" -> out.add(items.parchment());
+            case "stylus" -> out.add(items.stylus());
+            case "thunder-stylus" -> out.add(items.thunderStylus(Math.max(1, getConfig().getInt("stylus.thunder-charges", 4))));
             case "pouch" -> out.add(items.pouch());
+            case "wisteria-sapling" -> {
+                ItemStack sp = wisteria.sapling();
+                sp.setAmount(Math.min(64, amount));
+                out.add(sp);
+            }
+            case "wisteria-petals" -> out.add(wisteria.petals(Math.min(64, amount)));
+            case "seal" -> {
+                if (a.length > 2 && a[2].equalsIgnoreCase("all")) {
+                    for (Seals.Def d : Seals.ALL) {
+                        out.add(seals.item(d.id()));
+                    }
+                } else if (a.length > 2 && Seals.def(a[2].toLowerCase(Locale.ROOT)) != null) {
+                    out.add(seals.item(a[2].toLowerCase(Locale.ROOT)));
+                } else {
+                    msg(s, "&cНевідома печать. Є: all, thurisaz, raidho, perthro, algiz, wisteria, isa, ehwaz, jera, ingwaz");
+                    return;
+                }
+            }
             case "table" -> out.add(plugin.furniture.makeItem(Furniture.Kind.SPELL_TABLE));
+            case "altar" -> out.add(plugin.furniture.makeItem(Furniture.Kind.RITUAL_ALTAR));
             case "kit" -> out.addAll(kit());
             default -> {
-                msg(s, "&cЩо видати? sigil, focus, comp, parchment, pouch, table, kit");
+                msg(s, "&cЩо видати? sigil, focus, comp, parchment, stylus, thunder-stylus, pouch, table, altar, kit, wisteria-sapling, wisteria-petals, seal");
                 return;
             }
         }
@@ -331,14 +386,15 @@ final class Magic implements org.bukkit.command.TabExecutor {
     public List<String> onTabComplete(CommandSender s, Command cmd, String label, String[] a) {
         List<String> opts = new ArrayList<>();
         if (a.length == 1) {
-            opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload") : List.of());
+            opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload", "wisteria") : List.of());
         } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
-            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "pouch", "table", "kit"));
+            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "altar", "kit", "wisteria-sapling", "wisteria-petals", "seal"));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "sigil" -> { for (Sigil g : Sigil.values()) opts.add(g.id); }
                 case "focus" -> { for (Focus f : Focus.values()) opts.add(f.id); }
                 case "comp" -> { for (Comp c : Comp.values()) opts.add(c.id); }
+                case "seal" -> { opts.add("all"); for (Seals.Def d : Seals.ALL) opts.add(d.id()); }
                 default -> Bukkit.getOnlinePlayers().forEach(p -> opts.add(p.getName()));
             }
         } else if ((a.length == 2 && a[0].equalsIgnoreCase("rest")) || (a.length == 4 && a[0].equalsIgnoreCase("give"))) {

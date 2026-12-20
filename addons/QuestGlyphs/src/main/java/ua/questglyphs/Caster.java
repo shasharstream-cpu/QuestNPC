@@ -39,6 +39,9 @@ final class Caster implements Listener {
         final int need;
         final long start;
         boolean readyRang;
+        /** Bedrock: каст пергаментом в основній руці (фокус у лівій), без утримання - триває, поки пергамент у руці. */
+        boolean auto;
+        ItemStack focusItem;
 
         Cast(Incant plan, Focus focus, int need, long start) {
             this.plan = plan;
@@ -81,16 +84,34 @@ final class Caster implements Listener {
         }
         ItemStack item = e.getItem();
         Focus focus = pl.items.focusOf(item);
+        if (focus == null && e.getHand() == EquipmentSlot.HAND && pl.items.is(item, "parchment")
+                && pl.plugin.bedrock.isBedrock(e.getPlayer())
+                && (e.getClickedBlock() == null || pl.plugin.furniture.displayAt(e.getClickedBlock()) == null)) {
+            // клік пергаментом по столу чи вівтарю - це покласти його туди, а не каст
+            bedrockCast(e, item);
+            return;
+        }
         if (focus == null) {
             return;
         }
         Player p = e.getPlayer();
         PlayerInventory inv = p.getInventory();
         ItemStack other = e.getHand() == EquipmentSlot.OFF_HAND ? inv.getItemInMainHand() : inv.getItemInOffHand();
+        if (!pl.items.is(other, "parchment") && pl.plugin.bedrock.isBedrock(p)) {
+            // Bedrock: друга рука незручна, тож пергамент береться з хотбару (перший із сигілами)
+            for (int i = 0; i < 9; i++) {
+                ItemStack h = inv.getItem(i);
+                if (pl.items.is(h, "parchment") && !pl.items.parchmentSigils(h).isEmpty()) {
+                    other = h;
+                    break;
+                }
+            }
+        }
         String fail = null;
         Incant plan = null;
         if (!pl.items.is(other, "parchment")) {
-            fail = "&cПотрібен пергамент із сигілами в іншій руці.";
+            fail = pl.plugin.bedrock.isBedrock(p) ? "&cПотрібен пергамент із сигілами в хотбарі."
+                    : "&cПотрібен пергамент із сигілами в іншій руці.";
         } else {
             List<Sigil> list = pl.items.parchmentSigils(other);
             if (list.isEmpty()) {
@@ -111,6 +132,51 @@ final class Caster implements Listener {
             if (focus != Focus.SILENCE) {
                 p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.5f, 1.4f);
             }
+        }
+    }
+
+    /**
+     * Bedrock не вміє «використовувати» предмет у лівій руці, тож там каст як на Java навпаки не працює:
+     * пергамент в основній руці, фокус у лівій (або в хотбарі). Клік запускає каст, він набирається сам,
+     * поки пергамент у руці, і злітає, щойно набрався. Прибрав пергамент з руки - зрив.
+     */
+    private void bedrockCast(PlayerInteractEvent e, ItemStack parch) {
+        Player p = e.getPlayer();
+        e.setCancelled(true);
+        if (casting.containsKey(p.getUniqueId())) {
+            return;
+        }
+        PlayerInventory inv = p.getInventory();
+        ItemStack focusItem = inv.getItemInOffHand();
+        Focus focus = pl.items.focusOf(focusItem);
+        for (int i = 0; focus == null && i < 9; i++) {
+            if (pl.items.focusOf(inv.getItem(i)) != null) {
+                focusItem = inv.getItem(i);
+                focus = pl.items.focusOf(focusItem);
+            }
+        }
+        String fail;
+        Incant plan = null;
+        List<Sigil> list = pl.items.parchmentSigils(parch);
+        if (focus == null) {
+            fail = "&cПотрібен фокус у лівій руці (або в хотбарі).";
+        } else if (list.isEmpty()) {
+            fail = "&cНа пергаменті немає жодного сигіла.";
+        } else {
+            plan = Incant.of(list, focus);
+            fail = check(p, plan, focus);
+        }
+        if (fail != null) {
+            pl.actionbar(p, fail);
+            p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_HIT, 0.6f, 0.6f);
+            return;
+        }
+        Cast c = new Cast(plan, focus, Math.max(6, (int) Math.round(focus.castTicks * plan.castMul())), tick);
+        c.auto = true;
+        c.focusItem = focusItem;
+        casting.put(p.getUniqueId(), c);
+        if (focus != Focus.SILENCE) {
+            p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.5f, 1.4f);
         }
     }
 
@@ -158,11 +224,20 @@ final class Caster implements Listener {
             return;
         }
         List<UUID> gone = new ArrayList<>();
+        List<Player> auto = new ArrayList<>();
         for (Map.Entry<UUID, Cast> en : casting.entrySet()) {
             Player p = Bukkit.getPlayer(en.getKey());
             Cast c = en.getValue();
-            if (p == null || !p.isOnline() || (tick - c.start > 2 && (p.getActiveItem() == null || p.getActiveItem().isEmpty()))) {
+            if (p == null || !p.isOnline()) {
                 gone.add(en.getKey());
+                continue;
+            }
+            if (c.auto ? !pl.items.is(p.getInventory().getItemInMainHand(), "parchment")
+                    : tick - c.start > 2 && (p.getActiveItem() == null || p.getActiveItem().isEmpty())) {
+                gone.add(en.getKey());
+                if (c.auto) {
+                    fizzle(p);
+                }
                 continue;
             }
             long held = tick - c.start;
@@ -177,12 +252,30 @@ final class Caster implements Listener {
                 c.readyRang = true;
                 p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 0.8f, 1.6f);
             }
+            if (prog >= 1.0 && pl.plugin.bedrock.isBedrock(p)) {
+                // Bedrock не завжди повідомляє, що кнопку відпущено: закляття злітає саме, щойно набралося
+                auto.add(p);
+                continue;
+            }
             int bars = (int) Math.round(prog * 12);
             pl.actionbar(p, (prog >= 1.0 ? "&a" : "&d") + "▮".repeat(bars) + "&8" + "▮".repeat(12 - bars) + "  &f" + c.plan.title()
                     + (prog >= 1.0 ? " &a- відпускай!" : ""));
         }
         for (UUID u : gone) {
             casting.remove(u);
+        }
+        for (Player p : auto) {
+            Cast c = casting.remove(p.getUniqueId());
+            ItemStack focus = c != null && c.focusItem != null ? c.focusItem : p.getActiveItem();
+            if (focus == null || pl.items.focusOf(focus) == null) {
+                focus = p.getInventory().getItemInMainHand();
+            }
+            if (c != null && !c.auto) {
+                p.clearActiveItem();
+            }
+            if (c != null) {
+                finish(p, c, focus);
+            }
         }
     }
 
@@ -210,6 +303,11 @@ final class Caster implements Listener {
             fizzle(p);
             return;
         }
+        finish(p, c, e.getItem());
+    }
+
+    /** Закляття набралося: перевірити ще раз, заплатити й випустити. */
+    private void finish(Player p, Cast c, ItemStack focusItem) {
         // перевіряємо ще раз: за час касту могли зникнути компоненти чи комірки
         String fail = check(p, c.plan, c.focus);
         if (fail != null) {
@@ -245,7 +343,7 @@ final class Caster implements Listener {
                     .put(c.plan.title(), System.currentTimeMillis() + c.plan.cooldown() * 1000L);
         }
         pl.effects.cast(p, c.plan, c.focus);
-        pl.perks.afterCast(p, e.getItem(), c.focus);
+        pl.perks.afterCast(p, focusItem, c.focus);
         int[] u = used(p);
         int lvl = c.plan.level();
         pl.actionbar(p, "&d" + c.plan.title() + (free ? " &e(безкоштовно)" : "")
@@ -360,17 +458,10 @@ final class Caster implements Listener {
     // ================================================================== компоненти в сумочці
 
     int countComp(Player p, Comp c) {
-        int n = 0;
+        int n = pl.pouch.count(p.getInventory(), c);
         for (ItemStack it : p.getInventory().getContents()) {
             if (pl.items.compOf(it) == c) {
                 n += it.getAmount();
-            }
-            if (pl.items.is(it, "pouch") && it.getItemMeta() instanceof BundleMeta bm) {
-                for (ItemStack in : bm.getItems()) {
-                    if (pl.items.compOf(in) == c) {
-                        n += in.getAmount();
-                    }
-                }
             }
         }
         return n;
@@ -379,7 +470,7 @@ final class Caster implements Listener {
     /** Спершу з Сумочок, потім з інвентаря. */
     private void takeComp(Player p, Comp c, int amount) {
         PlayerInventory inv = p.getInventory();
-        amount = takeFromPouches(inv, c, amount);
+        amount = pl.pouch.take(inv, c, amount);
         for (int slot = 0; slot < inv.getSize() && amount > 0; slot++) {
             ItemStack it = inv.getItem(slot);
             if (pl.items.compOf(it) != c) {
@@ -390,39 +481,6 @@ final class Caster implements Listener {
             it.setAmount(it.getAmount() - take);
             inv.setItem(slot, it.getAmount() > 0 ? it : null);
         }
-    }
-
-    private int takeFromPouches(PlayerInventory inv, Comp c, int amount) {
-        for (int slot = 0; slot < inv.getSize() && amount > 0; slot++) {
-            ItemStack it = inv.getItem(slot);
-            if (!pl.items.is(it, "pouch") || !(it.getItemMeta() instanceof BundleMeta bm)) {
-                continue;
-            }
-            List<ItemStack> items = new ArrayList<>(bm.getItems());
-            boolean changed = false;
-            for (int i = 0; i < items.size() && amount > 0; i++) {
-                ItemStack in = items.get(i);
-                if (pl.items.compOf(in) != c) {
-                    continue;
-                }
-                int take = Math.min(amount, in.getAmount());
-                amount -= take;
-                changed = true;
-                if (take >= in.getAmount()) {
-                    items.remove(i--);
-                } else {
-                    ItemStack cp = in.clone();
-                    cp.setAmount(in.getAmount() - take);
-                    items.set(i, cp);
-                }
-            }
-            if (changed) {
-                bm.setItems(items);
-                it.setItemMeta(bm);
-                inv.setItem(slot, it);
-            }
-        }
-        return amount;
     }
 
     static Vector flat(Vector v) {

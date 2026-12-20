@@ -20,6 +20,7 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -33,17 +34,40 @@ import java.util.UUID;
 final class Bedrock implements Listener {
 
     /** Модель меблі -> стан jigsaw (так само в tools/build_bedrock.py). */
-    static final Map<String, String> FAKE = Map.of(
-            "glyph_table", "down_east",
-            "casket", "down_north",
-            "casket_charged", "down_south",
-            "casket_radiant", "down_west",
-            "concentrator", "up_east",
-            "infuser", "up_north",
-            "lightning_catcher", "up_south");
+    static final Map<String, String> FAKE = Map.ofEntries(
+            Map.entry("glyph_table", "down_east"),
+            Map.entry("casket", "down_north"),
+            Map.entry("casket_charged", "down_south"),
+            Map.entry("casket_radiant", "down_west"),
+            Map.entry("concentrator", "up_east"),
+            Map.entry("infuser", "up_north"),
+            Map.entry("lightning_catcher", "up_south"),
+            // стани jigsaw скінчились, structure_block зайняв QuestTP: Стіл Заклинача - на repeating_command_block
+            Map.entry("spell_table", "struct:down"),
+            // Ритуальний Вівтар 2×2: чотири чверті моделі, по одній на блок (origin, +X, +Z, +X+Z)
+            Map.entry("ritual_altar_00", "west_up"),
+            Map.entry("ritual_altar_10", "east_up"),
+            Map.entry("ritual_altar_01", "north_up"),
+            Map.entry("ritual_altar_11", "south_up"));
 
     private final QuestGlyphs pl;
     private final Set<UUID> tracked = new HashSet<>();
+    /** Підставні блоки грона для Bedrock: рідкісні стани нитки-розтяжки (верх, низ, верх світний, низ світний). */
+    private static final BlockData[] CLUSTER = new BlockData[4];
+
+    static {
+        String[][] ens = {{"true", "true", "true"}, {"false", "true", "true"}, {"true", "false", "true"}, {"true", "true", "false"}};
+        for (int i = 0; i < 4; i++) {
+            CLUSTER[i] = Bukkit.createBlockData("minecraft:tripwire[attached=true,disarmed=true,east=" + ens[i][0] + ",north="
+                    + ens[i][1] + ",powered=true,south=" + ens[i][2] + ",west=true]");
+        }
+    }
+
+    /** Грона гліцинії (ItemDisplay) і де вони висять: Bedrock-гравцям там підставні блоки CLUSTER. */
+    private final Map<UUID, Location> clusters = new java.util.HashMap<>();
+    private boolean scanned;
+    /** Предмети на Столі Заклинача й Вівтарі (ItemDisplay) -> їхній двійник-предмет, видимий лише Bedrock-гравцям. */
+    private final Map<UUID, UUID> mirrors = new java.util.HashMap<>();
 
     Bedrock(QuestGlyphs pl) {
         this.pl = pl;
@@ -75,8 +99,14 @@ final class Bedrock implements Listener {
     }
 
     void track(Entity en) {
+        if (en instanceof ItemDisplay d && d.getPersistentDataContainer().has(pl.keys.mirror, org.bukkit.persistence.PersistentDataType.BYTE)) {
+            mirrors.putIfAbsent(d.getUniqueId(), null);
+            return;
+        }
         if (en instanceof ItemDisplay d && pl.furniture.kindOf(d) != null) {
             tracked.add(d.getUniqueId());
+        } else if (en instanceof ItemDisplay d && pl.magic != null && pl.magic.wisteria != null && pl.magic.wisteria.isCluster(d)) {
+            clusters.put(d.getUniqueId(), d.getLocation());
         }
     }
 
@@ -91,10 +121,41 @@ final class Bedrock implements Listener {
         }
     }
 
+    /** Нове грона чи меблі з'явились у світі (виросло дерево, поставили стіл). */
+    @EventHandler
+    public void onAdd(com.destroystokyo.paper.event.entity.EntityAddToWorldEvent e) {
+        track(e.getEntity());
+        if (mirrors.containsKey(e.getEntity().getUniqueId())) {
+            Bukkit.getScheduler().runTask(pl, this::syncMirrors);
+            Bukkit.getScheduler().runTaskLater(pl, this::syncMirrors, 3L);
+        }
+    }
+
+    @EventHandler
+    public void onRemove(com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent e) {
+        if (mirrors.containsKey(e.getEntity().getUniqueId())) {
+            Bukkit.getScheduler().runTask(pl, this::syncMirrors);
+        }
+    }
+
     @EventHandler
     public void onUnload(EntitiesUnloadEvent e) {
         for (Entity en : e.getEntities()) {
             tracked.remove(en.getUniqueId());
+            clusters.remove(en.getUniqueId());
+        }
+    }
+
+    private static BlockData jigsaw(String state) {
+        try {
+            if (state == null) {
+                return null;
+            }
+            return state.startsWith("struct:")
+                    ? Bukkit.createBlockData("minecraft:repeating_command_block[conditional=true,facing=" + state.substring(7) + "]")
+                    : Bukkit.createBlockData("minecraft:jigsaw[orientation=" + state + "]");
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
     }
 
@@ -110,14 +171,22 @@ final class Bedrock implements Listener {
         if (state == null) {
             return null;
         }
-        try {
-            return Bukkit.createBlockData("minecraft:jigsaw[orientation=" + state + "]");
-        } catch (IllegalArgumentException ex) {
-            return null;
-        }
+        return jigsaw(state);
     }
 
     private void send(Player p, ItemDisplay d) {
+        Furniture.Kind kind = pl.furniture.kindOf(d);
+        if (kind != null && kind.big()) {
+            String[] q = {"00", "10", "01", "11"};
+            List<Block> foot = pl.furniture.footprint(d, kind);
+            for (int i = 0; i < foot.size() && i < q.length; i++) {
+                BlockData fake = jigsaw(FAKE.get(kind.id + "_" + q[i]));
+                if (fake != null && foot.get(i).getType() == pl.furniture.base()) {
+                    p.sendBlockChange(foot.get(i).getLocation(), fake);
+                }
+            }
+            return;
+        }
         Block b = Furniture.blockOf(d);
         if (b.getType() != pl.furniture.base()) {
             return;
@@ -153,12 +222,137 @@ final class Bedrock implements Listener {
                 send(p, d);
             }
         }
+        for (UUID id : new ArrayList<>(clusters.keySet())) {
+            Location l = clusters.get(id);
+            if (l == null || !at.getWorld().equals(l.getWorld()) || l.distanceSquared(at) > 48 * 48) {
+                continue;
+            }
+            if (Bukkit.getEntity(id) instanceof ItemDisplay d && d.isValid()) {
+                sendCluster(p, d);
+            }
+        }
+    }
+
+    /** Верхній і нижній блок грона (звичайне чи світне), лише в повітрі. */
+    private void sendCluster(Player p, ItemDisplay d) {
+        Block upper = d.getLocation().getBlock();
+        Block lower = upper.getRelative(0, -1, 0);
+        boolean glow = d.getBrightness() != null;
+        if (upper.getType().isAir()) {
+            p.sendBlockChange(upper.getLocation(), CLUSTER[glow ? 2 : 0]);
+        }
+        if (lower.getType().isAir()) {
+            p.sendBlockChange(lower.getLocation(), CLUSTER[glow ? 3 : 1]);
+        }
+    }
+
+    /** Зрізане грона зникло: Bedrock-гравцям повернути справжні блоки на його місці. */
+    private void dropGoneClusters() {
+        for (Map.Entry<UUID, Location> e : new ArrayList<>(clusters.entrySet())) {
+            Location l = e.getValue();
+            if (l.getWorld() == null || !l.getWorld().isChunkLoaded(l.getBlockX() >> 4, l.getBlockZ() >> 4)) {
+                continue;
+            }
+            Entity en = Bukkit.getEntity(e.getKey());
+            if (en != null && en.isValid()) {
+                continue;
+            }
+            clusters.remove(e.getKey());
+            Block upper = l.getBlock();
+            for (Player p : l.getWorld().getPlayers()) {
+                if (isBedrock(p) && p.getLocation().distanceSquared(l) < 96 * 96) {
+                    p.sendBlockChange(upper.getLocation(), upper.getBlockData());
+                    p.sendBlockChange(upper.getRelative(0, -1, 0).getLocation(), upper.getRelative(0, -1, 0).getBlockData());
+                }
+            }
+        }
+    }
+
+    /** Двійники-предмети для дисплеїв на столі й вівтарі: створити, показати Bedrock-гравцям, прибрати зниклі. */
+    private void syncMirrors() {
+        for (Map.Entry<UUID, UUID> e : new ArrayList<>(mirrors.entrySet())) {
+            Entity disp = Bukkit.getEntity(e.getKey());
+            Entity twin = e.getValue() == null ? null : Bukkit.getEntity(e.getValue());
+            if (!(disp instanceof ItemDisplay d) || !d.isValid()) {
+                // дисплей прибрали (зняли предмет зі столу) або його чанк вивантажився
+                if (twin != null) {
+                    twin.remove();
+                }
+                mirrors.remove(e.getKey());
+                continue;
+            }
+            if (twin == null || !twin.isValid()) {
+                ItemStack show = d.getItemStack();
+                if (show == null || show.isEmpty()) {
+                    continue;
+                }
+                org.bukkit.entity.Item it = d.getWorld().dropItem(d.getLocation().add(0, -0.25, 0), show.clone(), x -> {
+                    x.setVisibleByDefault(false);
+                    x.setGravity(false);
+                    x.setVelocity(new org.bukkit.util.Vector());
+                    x.setCanPlayerPickup(false);
+                    x.setCanMobPickup(false);
+                    x.setUnlimitedLifetime(true);
+                    x.setInvulnerable(true);
+                    x.setPersistent(false);
+                });
+                mirrors.put(e.getKey(), it.getUniqueId());
+                twin = it;
+            }
+            // предмет при появі отримує поштовх: прибиваємо його на місце над столом
+            Location want = d.getLocation().add(0, -0.25, 0);
+            if (twin.getLocation().distanceSquared(want) > 0.01) {
+                twin.teleport(want);
+            }
+            twin.setVelocity(new org.bukkit.util.Vector());
+            for (Player p : d.getWorld().getPlayers()) {
+                if (isBedrock(p) && !p.canSee(twin)) {
+                    p.showEntity(pl, twin);
+                }
+            }
+        }
+    }
+
+    /** Для /glyphs bedrock: скільки меблів і грон відстежується і що надіслано гравцю зараз. */
+    List<String> debug(Player p) {
+        List<String> out = new ArrayList<>();
+        out.add("&dBedrock: &7гравець " + p.getName() + " - " + (isBedrock(p) ? "&aBedrock" : "&cне Bedrock")
+                + "&7, увімкнено: " + enabled());
+        int near = 0;
+        double best = Double.MAX_VALUE;
+        for (Location l : clusters.values()) {
+            if (p.getWorld().equals(l.getWorld())) {
+                double d = l.distance(p.getLocation());
+                best = Math.min(best, d);
+                if (d < 48) {
+                    near++;
+                }
+            }
+        }
+        out.add("&7Меблів: &f" + tracked.size() + "&7, грон: &f" + clusters.size() + "&7, поруч (48): &f" + near
+                + (best < Double.MAX_VALUE ? "&7, найближче: &f" + (int) best + " бл." : ""));
+        if (isBedrock(p)) {
+            refresh(p);
+            out.add("&7Підставні блоки надіслано заново.");
+        }
+        return out;
     }
 
     private void refreshAll() {
         if (!enabled()) {
             return;
         }
+        if (!scanned && pl.magic != null && pl.magic.wisteria != null) {
+            // грона, що вже стояли при старті (магія вмикається після Bedrock)
+            scanned = true;
+            for (World w : Bukkit.getWorlds()) {
+                for (ItemDisplay d : w.getEntitiesByClass(ItemDisplay.class)) {
+                    track(d);
+                }
+            }
+        }
+        dropGoneClusters();
+        syncMirrors();
         for (Player p : Bukkit.getOnlinePlayers()) {
             refresh(p);
         }

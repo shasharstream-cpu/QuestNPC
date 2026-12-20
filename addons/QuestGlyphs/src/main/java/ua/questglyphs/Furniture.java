@@ -49,7 +49,9 @@ final class Furniture implements Listener {
         INFUSER("infuser", "&#ff6a8aНаповнювальна станція", Material.REDSTONE_BLOCK,
                 "&7Швидко заряджає 4 аметисти, спалюючи", "&7редстоун і лазурит (до 75%)."),
         CATCHER("lightning_catcher", "&#fff06aЛовець Блискавок", Material.COPPER_BLOCK,
-                "&7Постав громовідвід згори. Блискавка в нього", "&7перетворює аметист на Сяючий.");
+                "&7Постав громовідвід згори. Блискавка в нього", "&7перетворює аметист на Сяючий."),
+        RITUAL_ALTAR("ritual_altar", "&#c8a0ffРитуальний Вівтар", Material.MOSSY_COBBLESTONE,
+                "&7Живе лише поруч із гліцинією (до 10 блоків).", "&7Розклади компоненти, потім ПКМ стилусом - печать.");
 
         final String id;
         final String title;
@@ -78,6 +80,11 @@ final class Furniture implements Listener {
 
         boolean station() {
             return this == CONCENTRATOR || this == INFUSER || this == CATCHER;
+        }
+
+        /** Великі меблі 2x2: займають блок і сусідів на +X, +Z, +X+Z. */
+        boolean big() {
+            return this == RITUAL_ALTAR;
         }
     }
 
@@ -138,7 +145,26 @@ final class Furniture implements Listener {
                 return d;
             }
         }
+        // частина великих меблів 2x2: модель стоїть у блоці на -X / -Z
+        for (int[] o : new int[][]{{-1, 0}, {0, -1}, {-1, -1}}) {
+            Block origin = b.getRelative(o[0], 0, o[1]);
+            Location oc = origin.getLocation().add(0.5, 0.5, 0.5);
+            for (Entity en : b.getWorld().getNearbyEntities(oc, 0.45, 0.45, 0.45)) {
+                if (en instanceof ItemDisplay d && kindOf(d) != null && kindOf(d).big()) {
+                    return d;
+                }
+            }
+        }
         return null;
+    }
+
+    /** Блоки, які займають меблі. */
+    List<Block> footprint(ItemDisplay d, Kind kind) {
+        Block o = blockOf(d);
+        if (kind == null || !kind.big()) {
+            return List.of(o);
+        }
+        return List.of(o, o.getRelative(1, 0, 0), o.getRelative(0, 0, 1), o.getRelative(1, 0, 1));
     }
 
     Kind kindOf(ItemDisplay d) {
@@ -183,7 +209,11 @@ final class Furniture implements Listener {
         Kind kind = kindOf(d);
         if (e.getAction() == Action.LEFT_CLICK_BLOCK && kind != null) {
             e.setCancelled(true);
-            breakAt(p, b, d, kind);
+            if (p.getGameMode() == GameMode.CREATIVE) {
+                breakAt(p, b, d, kind);
+            } else {
+                startDig(p, b, d, kind);
+            }
             return;
         }
         if (e.getAction() != Action.RIGHT_CLICK_BLOCK) {
@@ -192,6 +222,11 @@ final class Furniture implements Listener {
         if (kind == Kind.SPELL_TABLE) {
             e.setCancelled(true);
             pl.magic.table.use(p, b, d);
+            return;
+        }
+        if (kind == Kind.RITUAL_ALTAR) {
+            e.setCancelled(true);
+            pl.magic.altar.use(p, blockOf(d), d);
             return;
         }
         if (kind != null && !(p.isSneaking() && !hand.getType().isAir())) {
@@ -218,6 +253,18 @@ final class Furniture implements Listener {
         if (!target.getWorld().getNearbyEntities(c, 0.5, 0.5, 0.5, en -> en instanceof LivingEntity).isEmpty()) {
             return;
         }
+        List<Block> extra = new ArrayList<>();
+        if (kind.big()) {
+            for (int[] o : new int[][]{{1, 0}, {0, 1}, {1, 1}}) {
+                Block x = target.getRelative(o[0], 0, o[1]);
+                Location xc = x.getLocation().add(0.5, 0.5, 0.5);
+                if (!x.isReplaceable() || !x.getWorld().getNearbyEntities(xc, 0.5, 0.5, 0.5, en -> en instanceof LivingEntity).isEmpty()) {
+                    p.sendActionBar(pl.text("&cТут замало місця: потрібно 2×2 вільних блоки."));
+                    return;
+                }
+                extra.add(x);
+            }
+        }
         BlockState before = target.getState();
         target.setType(base(), false);
         BlockPlaceEvent ev = new BlockPlaceEvent(target, before, clicked, hand, p, true, EquipmentSlot.HAND);
@@ -226,11 +273,19 @@ final class Furniture implements Listener {
             before.update(true, false);
             return;
         }
-        float yaw = Math.round((p.getLocation().getYaw() + 180f) / 90f) * 90f;
+        for (Block x : extra) {
+            x.setType(base(), false);
+        }
+        float yaw = kind.big() ? 0f : Math.round((p.getLocation().getYaw() + 180f) / 90f) * 90f;
         ItemStack src = hand.clone();
         ItemDisplay d = target.getWorld().spawn(c, ItemDisplay.class, x -> {
             x.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
             x.setRotation(yaw, 0f);
+            if (kind.big()) {
+                // модель удвічі більша і зсунута в центр квадрата 2x2, низом на підлогу
+                x.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(0.5f, 0.5f, 0.5f),
+                        new org.joml.AxisAngle4f(), new org.joml.Vector3f(2f), new org.joml.AxisAngle4f()));
+            }
             x.setPersistent(true);
             x.getPersistentDataContainer().set(k.furniture, PersistentDataType.STRING, kind.id);
         });
@@ -246,6 +301,102 @@ final class Furniture implements Listener {
         p.swingMainHand();
         target.getWorld().playSound(c, kind == Kind.CATCHER ? Sound.BLOCK_COPPER_PLACE : Sound.BLOCK_WOOD_PLACE, 1f, 0.9f);
         target.getWorld().playSound(c, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.8f, 1.2f);
+    }
+
+    /** Хто що копає: гравець -> {блок, прогрес 0..1, задача}. Ламається, як звичайний блок, з затиснутою кнопкою. */
+    private final java.util.Map<java.util.UUID, Dig> digs = new java.util.HashMap<>();
+
+    private static final class Dig {
+        Block block;
+        float progress;
+        org.bukkit.scheduler.BukkitTask task;
+    }
+
+    /** Дерев'яні меблі - сокирою, станції - кайлом. */
+    private static boolean rightTool(Kind kind, Material tool) {
+        String n = tool.name();
+        boolean wooden = kind == Kind.GLYPH_TABLE || kind == Kind.SPELL_TABLE || kind == Kind.CASKET;
+        return wooden ? n.endsWith("_AXE") : n.endsWith("_PICKAXE");
+    }
+
+    /** Швидкість інструмента, як у ванілі: рука 1, дерево 2, камінь 4, залізо 6, діамант 8, незерит 9, золото 12. */
+    private static float toolSpeed(Kind kind, ItemStack tool) {
+        if (tool == null || !rightTool(kind, tool.getType())) {
+            return 1f;
+        }
+        String n = tool.getType().name();
+        float sp = n.startsWith("WOODEN") ? 2 : n.startsWith("STONE") ? 4 : n.startsWith("IRON") ? 6
+                : n.startsWith("DIAMOND") ? 8 : n.startsWith("NETHERITE") ? 9 : n.startsWith("GOLDEN") ? 12 : n.startsWith("COPPER") ? 5 : 2;
+        int eff = tool.getEnchantmentLevel(org.bukkit.enchantments.Enchantment.EFFICIENCY);
+        return eff > 0 ? sp + eff * eff + 1 : sp;
+    }
+
+    /** Твердість: столи й шкатулка як верстак, станції як мідний блок (furniture.hardness-wood / hardness-station). */
+    private float hardness(Kind kind) {
+        boolean wooden = kind == Kind.GLYPH_TABLE || kind == Kind.SPELL_TABLE || kind == Kind.CASKET;
+        return (float) Math.max(0.05, pl.getConfig().getDouble(wooden ? "furniture.hardness-wood" : "furniture.hardness-station", wooden ? 2.5 : 3.5));
+    }
+
+    /** Початок копання: доки гравець тримає кнопку й дивиться на блок, тріщини ростуть, як на звичайному блоці. */
+    private void startDig(Player p, Block b, ItemDisplay d, Kind kind) {
+        Dig old = digs.get(p.getUniqueId());
+        if (old != null) {
+            if (old.block.equals(b)) {
+                return;
+            }
+            stopDig(p);
+        }
+        Dig dig = new Dig();
+        dig.block = b;
+        digs.put(p.getUniqueId(), dig);
+        Location c = b.getLocation().add(0.5, 0.5, 0.5);
+        org.bukkit.block.data.BlockData look = kind.breakParticle.createBlockData();
+        int[] tick = {0};
+        dig.task = Bukkit.getScheduler().runTaskTimer(pl, () -> {
+            Block target = p.isOnline() ? p.getTargetBlockExact(6) : null;
+            if (!b.equals(target) || !d.isValid() || b.getType() != base()) {
+                stopDig(p);
+                return;
+            }
+            float per = toolSpeed(kind, p.getInventory().getItemInMainHand()) / hardness(kind) / 30f;
+            if (!p.isOnGround()) {
+                per /= 5f;
+            }
+            dig.progress += per;
+            if (dig.progress >= 1f) {
+                stopDig(p);
+                breakAt(p, b, d, kind);
+                return;
+            }
+            p.sendBlockDamage(b.getLocation(), Math.min(0.99f, dig.progress));
+            if (tick[0]++ % 4 == 0) {
+                c.getWorld().playSound(c, look.getSoundGroup().getHitSound(), 0.5f, 0.6f);
+                c.getWorld().spawnParticle(Particle.BLOCK, c, 3, 0.3, 0.3, 0.3, 0, look);
+            }
+        }, 0L, 1L);
+    }
+
+    private void stopDig(Player p) {
+        Dig dig = digs.remove(p.getUniqueId());
+        if (dig != null) {
+            dig.task.cancel();
+            if (p.isOnline()) {
+                p.sendBlockDamage(dig.block.getLocation(), 0f);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onAbort(org.bukkit.event.block.BlockDamageAbortEvent e) {
+        Dig dig = digs.get(e.getPlayer().getUniqueId());
+        if (dig != null && dig.block.equals(e.getBlock())) {
+            stopDig(e.getPlayer());
+        }
+    }
+
+    @EventHandler
+    public void onQuit(org.bukkit.event.player.PlayerQuitEvent e) {
+        stopDig(e.getPlayer());
     }
 
     private void breakAt(Player p, Block b, ItemDisplay d, Kind kind) {
@@ -264,14 +415,24 @@ final class Furniture implements Listener {
                 drops.addAll(pl.magic.table.onBroken(d));
                 drops.add(makeItem(kind));
             }
+            case RITUAL_ALTAR -> {
+                drops.addAll(pl.magic.altar.onBroken(blockOf(d), d));
+                drops.add(makeItem(kind));
+            }
             default -> {
                 drops.addAll(pl.stations.onBroken(d));
                 drops.add(makeItem(kind));
             }
         }
         pl.bedrock.untrack(d);
+        List<Block> foot = footprint(d, kind);
         d.remove();
         b.setType(Material.AIR);
+        for (Block x : foot) {
+            if (x.getType() == base()) {
+                x.setType(Material.AIR);
+            }
+        }
         c.getWorld().spawnParticle(Particle.BLOCK, c, 30, 0.3, 0.3, 0.3, 0, kind.breakParticle.createBlockData());
         c.getWorld().spawnParticle(Particle.ENCHANT, c, 20, 0.3, 0.4, 0.3, 0.5);
         c.getWorld().playSound(c, Sound.BLOCK_WOOD_BREAK, 1f, 0.9f);
