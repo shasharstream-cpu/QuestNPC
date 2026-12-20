@@ -67,6 +67,9 @@ def split_big(model, qx, qz):
     els = []
     for e in model["elements"]:
         f, t = e["from"], e["to"]
+        if "rotation" in e and max(t[0] - f[0], t[2] - f[2]) > 6:
+            # велике повернуте тіло не влазить у чверть: на Bedrock воно рівне й ріжеться, як решта
+            e = {k: v for k, v in e.items() if k != "rotation"}
         if "rotation" in e:
             cx, cz = (f[0] + t[0]) / 2, (f[2] + t[2]) / 2
             if (cx >= 8) != bool(qx) or (cz >= 8) != bool(qz):
@@ -198,8 +201,8 @@ def main():
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 3], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 3]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 4], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 4]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:

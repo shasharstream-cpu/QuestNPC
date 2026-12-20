@@ -599,6 +599,16 @@ final class Seals implements Listener {
         Snowball s = p.launchProjectile(Snowball.class);
         s.setItem(item("ehwaz"));
         s.getPersistentDataContainer().set(lokiKey, PersistentDataType.STRING, p.getUniqueId().toString());
+        // слід частинок: Bedrock не малює кинутий предмет печаті, а так політ видно всім
+        Particle.DustOptions trail = new Particle.DustOptions(Color.fromRGB(0xE05A6A), 1.3f);
+        Bukkit.getScheduler().runTaskTimer(m.plugin, task -> {
+            if (!s.isValid()) {
+                task.cancel();
+                return;
+            }
+            s.getWorld().spawnParticle(Particle.DUST, s.getLocation(), 4, 0.08, 0.08, 0.08, 0, trail);
+            s.getWorld().spawnParticle(Particle.ENCHANT, s.getLocation(), 2, 0.1, 0.1, 0.1, 0.2);
+        }, 1L, 1L);
         p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, 0.8f, 1.6f);
     }
 
