@@ -127,7 +127,7 @@ final class Caster implements Listener {
             return "&c" + plan.title() + ": ще " + MagicItems.fmt((int) Math.ceil(left / 1000.0));
         }
         if (plan.bloodCost()) {
-            if (p.getHealth() <= 4.5) {
+            if (p.getHealth() <= pl.perks.bloodCost(p) + 0.5) {
                 return "&cНаутіз вимагає крові, а в тебе замало здоровʼя.";
             }
         } else if (slotsGone(p, plan, focus)) {
@@ -217,7 +217,7 @@ final class Caster implements Listener {
         boolean free = !c.plan.bloodCost() && !fromAmethyst && freeByMaster(p, c.plan, c.focus, true);
         double cost = amethystCost(c.plan.level());
         if (c.plan.bloodCost()) {
-            p.damage(4.0);
+            p.damage(pl.perks.bloodCost(p));
             p.getWorld().spawnParticle(Particle.DAMAGE_INDICATOR, p.getLocation().add(0, 1.2, 0), 6, 0.3, 0.3, 0.3, 0.1);
         } else if (fromAmethyst) {
             if (!pl.plugin.energy.consume(p, cost)) {
@@ -241,6 +241,7 @@ final class Caster implements Listener {
                     .put(c.plan.title(), System.currentTimeMillis() + c.plan.cooldown() * 1000L);
         }
         pl.effects.cast(p, c.plan, c.focus);
+        pl.perks.afterCast(p, e.getItem(), c.focus);
         int[] u = used(p);
         int lvl = c.plan.level();
         pl.actionbar(p, "&d" + c.plan.title() + (free ? " &e(безкоштовно)" : "")

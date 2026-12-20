@@ -77,7 +77,9 @@ final class MagicItems {
         lore.add("&8Магічний фокус");
         lore.add("&7Комірки: &f" + f.slots[0] + " &7/ &f" + f.slots[1] + " &7/ &f" + f.slots[2] + " &8(рівні 1/2/3)");
         lore.add("&7Каст: &f" + String.format(java.util.Locale.ROOT, "%.2f", f.castTicks / 20.0).replace('.', ',') + " с");
-        lore.add("&7" + f.perk);
+        for (String line : f.perk.split("\\|")) {
+            lore.add("&7" + line);
+        }
         lore.add("");
         lore.add("&8Пергамент в одній руці, фокус в іншій: тримай ПКМ.");
         ItemStack it = base(Material.STICK, "focus", f.id, "focus_" + f.id, f.color + f.title, lore, 1);
@@ -87,6 +89,9 @@ final class MagicItems {
                 .hasConsumeParticles(false)
                 .sound(Key.key("minecraft:intentionally_empty"))
                 .build());
+        if (f == Focus.COPPER && pl.perks != null) {
+            pl.perks.refresh(it);
+        }
         return it;
     }
 

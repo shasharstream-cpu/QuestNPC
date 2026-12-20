@@ -86,6 +86,9 @@ record Incant(List<Sigil> sigils, Spell named, Sigil element, Sigil form, Set<Si
                 comps.put(element.comp, 1);
             }
             cd = powers.contains(Sigil.URUZ) ? 120 : 60;
+            if (focus == Focus.FLINT) {
+                cd = cd * 3 / 4;
+            }
             title = Effects.summonName(element, powers.contains(Sigil.URUZ)) + (form != null ? " · " + Effects.summonRole(form) : "");
             for (Sigil p : powers) {
                 if (p != Sigil.OTHALA && p != Sigil.URUZ) {

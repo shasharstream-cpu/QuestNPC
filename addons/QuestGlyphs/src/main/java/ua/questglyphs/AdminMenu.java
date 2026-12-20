@@ -144,10 +144,12 @@ final class AdminMenu implements Listener {
         }
         book.add("");
         book.add("&7Отала + Стихія = призов духа (з Урузом - сильного).");
-        m.inv.setItem(35, pl.stations.gui(Material.ENCHANTED_BOOK, "&dІменні заклинання", book.toArray(new String[0])));
-        m.inv.setItem(36, pl.stations.gui(Material.BOOK, "&7Гліфи Сили",
-                "&7Ряд 1: Стихії, ряд 2: Форми, ряд 3: Сили.", "&7Праворуч: пергамент, сумочка, Стіл Заклинача.",
-                "&7Ряд 4: фокуси, ряд 5: компоненти.", "&7ЛКМ - взяти, Шифт+ЛКМ - 16 штук."));
+        book.add("");
+        book.add("&8Ряд 1: Стихії, ряд 2: Форми, ряд 3: Сили.");
+        book.add("&8Праворуч: пергамент, сумочка, Стіл Заклинача.");
+        book.add("&8Ряд 4: фокуси, ряд 5: компоненти.");
+        book.add("&8ЛКМ - взяти, Шифт+ЛКМ - 16 штук.");
+        m.inv.setItem(36, pl.stations.gui(Material.ENCHANTED_BOOK, "&dІменні заклинання", book.toArray(new String[0])));
     }
 
     private ItemStack tab(Material mat, String name, boolean active) {

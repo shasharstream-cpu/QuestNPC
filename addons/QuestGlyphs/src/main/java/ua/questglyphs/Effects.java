@@ -55,11 +55,13 @@ final class Effects implements Listener {
     /** Хагалаз на бафі: до коли нападники отримують відкидання й шкоду. */
     private final Map<UUID, Long> thorns = new HashMap<>();
     private NamespacedKey rendKey;
+    private NamespacedKey elKey;
 
     Effects(Magic pl) {
         this.pl = pl;
         this.summonKey = new NamespacedKey(pl.plugin, "magic_summon");
         this.rendKey = new NamespacedKey(pl.plugin, "magic_rend");
+        this.elKey = new NamespacedKey(pl.plugin, "magic_el");
     }
 
     void stop() {
@@ -74,6 +76,16 @@ final class Effects implements Listener {
                 }
             }
         }
+    }
+
+    /** Мідний Кинджал: бонус до блискавки за стадією окислення. */
+    private double copper(Player p, Focus focus) {
+        return focus == Focus.COPPER ? pl.perks.lightningMul(p) : 1.0;
+    }
+
+    /** Кремнієвий Ніж послаблює все, крім призову. */
+    private static double nerf(Focus focus) {
+        return focus == Focus.FLINT ? 0.8 : 1.0;
     }
 
     /** Каст заклинання, складеного з сигілів пергаменту. */
@@ -93,7 +105,7 @@ final class Effects implements Listener {
                 }
                 Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
                     if (p.isOnline() && !p.isDead()) {
-                        generic(p, g, null, java.util.EnumSet.noneOf(Sigil.class), focus, 0.6);
+                        generic(p, g, null, java.util.EnumSet.noneOf(Sigil.class), focus, focus == Focus.MASTER ? 1.0 : 0.6);
                     }
                 }, 8L * i++);
             }
@@ -101,7 +113,7 @@ final class Effects implements Listener {
             return;
         }
         if (inc.summon()) {
-            summon(p, inc.element(), inc.form(), inc.has(Sigil.URUZ), inc.has(Sigil.BERKANO) ? 2 : 1, inc.has(Sigil.WUNJO), inc.has(Sigil.HAGALAZ));
+            summon(p, inc.element(), inc.form(), inc.has(Sigil.URUZ), inc.has(Sigil.BERKANO) ? 2 : 1, inc.has(Sigil.WUNJO), inc.has(Sigil.HAGALAZ), focus);
             return;
         }
         generic(p, inc.element(), inc.form(), inc.powers(), focus, 1.0);
@@ -117,15 +129,15 @@ final class Effects implements Listener {
             case MEND -> mend(p, false);
             case WEB -> web(p);
             case ECHO -> echo(p);
-            case FROST_GRIP -> frostGrip(p, focus == Focus.FROST ? 1.5 : 1.0);
+            case FROST_GRIP -> frostGrip(p, (focus == Focus.FROST ? 1.5 : 1.0) * nerf(focus));
             case BARRIER -> barrier(p, false);
-            case FIRE_WALL -> wall(p, Sigil.KENAZ, 9, 200, 3 * (focus == Focus.ASH ? 1.25 : 1.0), 1.5, false);
+            case FIRE_WALL -> wall(p, Sigil.KENAZ, 9, 200, 3 * (focus == Focus.ASH ? 1.25 : 1.0) * nerf(focus), 1.5, false);
             case STONE_SKIN -> stoneSkin(p);
-            case CHAIN_LIGHTNING -> chainLightning(p, focus == Focus.COPPER ? 1.2 : 1.0);
-            case FIREBALL -> fireball(p, focus == Focus.ASH ? 1.25 : 1.0, false);
-            case STORM_CALL -> stormCall(p, focus == Focus.COPPER ? 1.2 : 1.0);
+            case CHAIN_LIGHTNING -> chainLightning(p, copper(p, focus) * nerf(focus));
+            case FIREBALL -> fireball(p, (focus == Focus.ASH ? 1.25 : 1.0) * nerf(focus), false);
+            case STORM_CALL -> stormCall(p, copper(p, focus) * nerf(focus));
             case STARFALL -> starfall(p);
-            case SPEAR_RAIN -> spearRain(p, focus == Focus.FROST ? 1.5 : 1.0);
+            case SPEAR_RAIN -> spearRain(p, (focus == Focus.FROST ? 1.5 : 1.0) * nerf(focus));
             case SLAM -> slam(p);
             case REPULSE -> repulse(p);
             case TIME_RIFT -> timeRift(p);
@@ -742,7 +754,7 @@ final class Effects implements Listener {
     private void generic(Player p, Sigil el, Sigil form, Set<Sigil> pw, Focus focus, double scale) {
         double mul = scale * (pw.contains(Sigil.URUZ) ? 1.6 : 1.0)
                 * (el == Sigil.KENAZ && focus == Focus.ASH ? 1.25 : 1.0)
-                * (el == Sigil.THURISAZ && focus == Focus.COPPER ? 1.2 : 1.0);
+                * (el == Sigil.THURISAZ ? copper(p, focus) : 1.0) * nerf(focus);
         double dur = (pw.contains(Sigil.BERKANO) ? 2.0 : 1.0) * (el == Sigil.ISA && focus == Focus.FROST ? 1.5 : 1.0);
         boolean multi = pw.contains(Sigil.WUNJO);
         boolean rend = pw.contains(Sigil.HAGALAZ);
@@ -1123,7 +1135,8 @@ final class Effects implements Listener {
         };
     }
 
-    private void summon(Player p, Sigil el, Sigil form, boolean strong, int durMul, boolean multi, boolean rend) {
+    private void summon(Player p, Sigil el, Sigil form, boolean strong, int durMul, boolean multi, boolean rend, Focus focus) {
+        boolean flint = focus == Focus.FLINT;
         String name = summonName(el, strong) + (form != null ? " · " + summonRole(form) : "");
         Location at = form == Sigil.JERA ? lookPoint(p, 24)
                 : p.getLocation().add(Caster.flat(p.getLocation().getDirection()).multiply(2)).add(0, 0.2, 0);
@@ -1155,7 +1168,7 @@ final class Effects implements Listener {
             case ALGIZ -> IronGolem.class;
             default -> strong ? org.bukkit.entity.Wolf.class : org.bukkit.entity.Vex.class;
         };
-        int life = 600 * durMul;
+        int life = (int) (600 * durMul * (flint ? 1.5 : 1.0));
         for (int i = 0; i < count; i++) {
             Location l = at.clone().add((i % 2) * 1.2 - 0.6, 0, (i / 2) * 1.2);
             LivingEntity mob = p.getWorld().spawn(l, type, m -> {
@@ -1168,10 +1181,11 @@ final class Effects implements Listener {
                 if (sa != null) {
                     sa.setBaseValue(scale);
                 }
-                if (strong) {
+                m.getPersistentDataContainer().set(elKey, PersistentDataType.STRING, el.id);
+                if (strong || flint) {
                     var mh = m.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
                     if (mh != null) {
-                        mh.setBaseValue(mh.getBaseValue() * 2);
+                        mh.setBaseValue(mh.getBaseValue() * (strong ? 2 : 1) * (flint ? 1.3 : 1));
                         m.setHealth(mh.getBaseValue());
                     }
                 }
@@ -1346,6 +1360,37 @@ final class Effects implements Listener {
                 }
             }
         }.runTaskTimer(pl.plugin, 10L, 10L);
+    }
+
+    /** Кремнієвий Ніж: удар по власному духу приносить його в жертву вибухом його стихії. */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onSacrifice(EntityDamageByEntityEvent e) {
+        if (!(e.getDamager() instanceof Player p) || !(e.getEntity() instanceof LivingEntity mob)) {
+            return;
+        }
+        String owner = mob.getPersistentDataContainer().get(summonKey, PersistentDataType.STRING);
+        if (owner == null || !owner.equals(p.getUniqueId().toString())
+                || pl.items.focusOf(p.getInventory().getItemInMainHand()) != Focus.FLINT) {
+            return;
+        }
+        e.setCancelled(true);
+        Sigil el = Sigil.of(mob.getPersistentDataContainer().get(elKey, PersistentDataType.STRING));
+        if (el == null) {
+            el = Sigil.PERTHRO;
+        }
+        Location c = mob.getLocation().add(0, 0.8, 0);
+        double power = 4 + mob.getHealth() * 0.4;
+        mob.getWorld().spawnParticle(Particle.EXPLOSION, c, 2, 0.3, 0.3, 0.3, 0);
+        mob.getWorld().spawnParticle(trail(el), c, 60, 1.6, 1, 1.6, 0.1);
+        mob.getWorld().spawnParticle(Particle.DUST, c, 50, 1.5, 1, 1.5, 0, dust(el.color(), 1.6f));
+        mob.getWorld().spawnParticle(Particle.BLOCK, c, 30, 0.4, 0.4, 0.4, 0, Material.REDSTONE_BLOCK.createBlockData());
+        mob.getWorld().playSound(c, Sound.ENTITY_WARDEN_HEARTBEAT, 1.2f, 0.6f);
+        mob.getWorld().playSound(c, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.3f);
+        for (LivingEntity le : around(p, c, 4.5)) {
+            hit(p, el, le, power, 1.5, true);
+        }
+        mob.remove();
+        pl.actionbar(p, "&4Жертву прийнято: " + el.tag() + el.title + " &4вибухає (" + Flow.f(power) + " шкоди).");
     }
 
     /** Шипи (Хагалаз на бафі) і розривні удари духів (Хагалаз у призові). */

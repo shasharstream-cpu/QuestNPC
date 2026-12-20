@@ -25,6 +25,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
     Caster caster;
     Effects effects;
     SpellTable table;
+    FocusPerks perks;
     private final List<NamespacedKey> recipes = new ArrayList<>();
 
     Magic(QuestGlyphs plugin) {
@@ -42,6 +43,8 @@ final class Magic implements org.bukkit.command.TabExecutor {
         effects = new Effects(this);
         caster = new Caster(this);
         table = new SpellTable(this);
+        perks = new FocusPerks(this);
+        Bukkit.getPluginManager().registerEvents(perks, plugin);
         Bukkit.getPluginManager().registerEvents(caster, plugin);
         Bukkit.getPluginManager().registerEvents(effects, plugin);
         Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
@@ -77,22 +80,30 @@ final class Magic implements org.bukkit.command.TabExecutor {
         recipes.clear();
         ShapelessRecipe wood = new ShapelessRecipe(key("focus_wood"), items.focus(Focus.WOOD));
         wood.addIngredient(Material.STICK);
+        wood.addIngredient(Material.DEAD_BUSH);
+        wood.addIngredient(Material.STRING);
         wood.addIngredient(Material.AMETHYST_SHARD);
         add(wood);
 
         ShapedRecipe copper = new ShapedRecipe(key("focus_copper"), items.focus(Focus.COPPER));
-        copper.shape(" A ", " C ", " S ");
-        copper.setIngredient('A', Material.AMETHYST_SHARD);
+        copper.shape(" C ", " A ", " L ");
         copper.setIngredient('C', Material.COPPER_INGOT);
-        copper.setIngredient('S', Material.STICK);
+        copper.setIngredient('A', Material.AMETHYST_SHARD);
+        copper.setIngredient('L', Material.LEATHER);
         add(copper);
 
+        ShapedRecipe flint = new ShapedRecipe(key("focus_flint"), items.focus(Focus.FLINT));
+        flint.shape(" F ", " A ", " B ");
+        flint.setIngredient('F', Material.FLINT);
+        flint.setIngredient('A', Material.AMETHYST_SHARD);
+        flint.setIngredient('B', Material.BONE);
+        add(flint);
+
         ShapedRecipe am = new ShapedRecipe(key("focus_amethyst"), items.focus(Focus.AMETHYST));
-        am.shape(" B ", "GAG", " S ");
-        am.setIngredient('B', Material.AMETHYST_BLOCK);
-        am.setIngredient('G', Material.GOLD_INGOT);
-        am.setIngredient('A', Material.AMETHYST_SHARD);
-        am.setIngredient('S', Material.STICK);
+        am.shape(" Y ", "BCB", " B ");
+        am.setIngredient('Y', Material.AMETHYST_BLOCK);
+        am.setIngredient('C', Material.CALCITE);
+        am.setIngredient('B', Material.BONE);
         add(am);
 
         ShapelessRecipe parch = new ShapelessRecipe(key("parchment"), items.parchment());
