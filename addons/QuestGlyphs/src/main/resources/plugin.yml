@@ -3,7 +3,7 @@ version: 1.1.0
 main: ua.questglyphs.QuestGlyphs
 api-version: "26.3"
 description: "Аддон QuestNPC: гліфи-Потоки, заряджені аметисти, шкатулка, станції заряджання, заряджена зброя й магія (Гліфи Сили)."
-softdepend: [QuestNPC]
+softdepend: [QuestNPC, BreweryX]
 commands:
   glyphs:
     description: "Адмін-команди гліфів: menu, give, list, energy, reload"

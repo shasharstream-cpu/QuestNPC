@@ -119,6 +119,10 @@ final class Caster implements Listener {
         if (plan.problem() != null) {
             return plan.problem();
         }
+        String mind = pl.concentration == null ? null : pl.concentration.broken(p);
+        if (mind != null) {
+            return mind;
+        }
         if (focus.slots(plan.level()) <= 0) {
             return "&c" + focus.title + " не тягне заклинання " + plan.level() + " рівня.";
         }

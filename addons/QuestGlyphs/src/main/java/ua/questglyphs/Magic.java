@@ -38,12 +38,16 @@ final class Magic implements org.bukkit.command.TabExecutor {
         return s != null ? s : plugin.getConfig().createSection("magic");
     }
 
+    Concentration concentration;
+
     void start() {
         items = new MagicItems(this);
         effects = new Effects(this);
         caster = new Caster(this);
         table = new SpellTable(this);
         perks = new FocusPerks(this);
+        concentration = new Concentration(this);
+        concentration.start();
         Bukkit.getPluginManager().registerEvents(perks, plugin);
         Bukkit.getPluginManager().registerEvents(caster, plugin);
         Bukkit.getPluginManager().registerEvents(effects, plugin);
