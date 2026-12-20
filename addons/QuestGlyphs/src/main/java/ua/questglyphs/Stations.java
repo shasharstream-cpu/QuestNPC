@@ -316,10 +316,33 @@ final class Stations implements Listener {
             pdc.set(lifeKey(), PersistentDataType.DOUBLE, Math.max(min, Math.min(max, v)));
             if (delta > 0) {
                 d.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, d.getLocation().add(0, 0.8, 0), 2, 0.2, 0.2, 0.2, 0);
+                lifeStream(at.clone().add(0.5, 0.6, 0.5), d.getLocation().add(0, 0.9, 0));
             } else {
                 d.getWorld().spawnParticle(Particle.SMOKE, d.getLocation().add(0, 0.8, 0), 6, 0.2, 0.2, 0.2, 0.01);
             }
         }
+    }
+
+    /** Іскорка життя летить від рослини чи тварини до Концентраційної: видно, що зарядка йде. */
+    private void lifeStream(Location from, Location to) {
+        if (from.getWorld() != to.getWorld() || from.distanceSquared(to) < 0.5) {
+            return;
+        }
+        final Location pos = from.clone();
+        final org.bukkit.util.Vector step = to.toVector().subtract(from.toVector()).multiply(1.0 / 16);
+        final Particle.DustTransition dust = new Particle.DustTransition(org.bukkit.Color.fromRGB(0x7cf08a),
+                org.bukkit.Color.fromRGB(0xc890ff), 0.9f);
+        final int[] n = {0};
+        Bukkit.getScheduler().runTaskTimer(pl, task -> {
+            if (n[0]++ >= 16) {
+                to.getWorld().spawnParticle(Particle.END_ROD, to, 3, 0.1, 0.1, 0.1, 0.01);
+                task.cancel();
+                return;
+            }
+            pos.add(step);
+            double lift = Math.sin(Math.PI * n[0] / 16.0) * 0.6;
+            pos.getWorld().spawnParticle(Particle.DUST_COLOR_TRANSITION, pos.clone().add(0, lift, 0), 2, 0.03, 0.03, 0.03, 0, dust);
+        }, 0L, 1L);
     }
 
     private double lifeCfg(String key, double def) {
@@ -329,7 +352,7 @@ final class Stations implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void onGrow(org.bukkit.event.block.BlockGrowEvent e) {
         if (!loaded.isEmpty()) {
-            life(e.getBlock().getLocation(), lifeCfg("crop", 0.02));
+            life(e.getBlock().getLocation(), lifeCfg("crop", 0.04));
         }
     }
 
@@ -360,7 +383,7 @@ final class Stations implements Listener {
     }
 
     private boolean concentrate(List<ItemStack> items, double dt, double mul) {
-        double rate = mul * Math.max(0, cfg(Furniture.Kind.CONCENTRATOR).getDouble("per-hour", 12)) / 3600.0;
+        double rate = mul * Math.max(0, cfg(Furniture.Kind.CONCENTRATOR).getDouble("per-hour", 18)) / 3600.0;
         double cap = pl.energy.capacity();
         boolean worked = false;
         for (ItemStack a : items) {
@@ -482,6 +505,13 @@ final class Stations implements Listener {
             if (pl.energy.isAmethyst(a) && !pl.energy.isRadiant(a)) {
                 items.set(i, pl.energy.make(true, pl.energy.capacity()));
                 done++;
+            } else if (pl.magic != null && pl.magic.items.isStylus(a)) {
+                int max = Math.max(1, pl.magic.getConfig().getInt("stylus.thunder-charges", 4));
+                if (pl.magic.items.chargesOf(a) < max) {
+                    pl.magic.items.setCharges(a, max);
+                    items.set(i, a);
+                    done++;
+                }
             }
         }
         Location c = d.getLocation().add(0, 0.6, 0);
@@ -551,7 +581,7 @@ final class Stations implements Listener {
         switch (s.kind) {
             case CONCENTRATOR -> s.inv.setItem(INFO, gui(Material.AMETHYST_CLUSTER, "&dКонцентраційна станція",
                     "&7Поклади до 9 аметистів (звичайні осколки теж).",
-                    "&7Заряджає сама, без палива: +" + Flow.f(cfg(s.kind).getDouble("per-hour", 12) * lifeMul(d)) + " за годину.",
+                    "&7Заряджає сама, без палива: +" + Flow.f(cfg(s.kind).getDouble("per-hour", 18) * lifeMul(d)) + " за годину.",
                     "&7Життя довкола: &f×" + Flow.f(lifeMul(d)) + " &8(поля й приплід прискорюють, смерті гальмують)",
                     "&7Поки аметист тут, заряд не витікає."));
             case INFUSER -> s.inv.setItem(INFO, gui(Material.REDSTONE, "&cНаповнювальна станція",
@@ -565,7 +595,8 @@ final class Stations implements Listener {
                         "&7Постав громовідвід прямо згори.",
                         "&7Природна блискавка в нього робить аметист &dСяючим&7",
                         "&7(не частіше ніж раз на " + Flow.f(cfg(s.kind).getDouble("cooldown-minutes", 10)) + " хв):",
-                        "&7повний заряд і витікає лише 1% за годину."));
+                        "&7повний заряд і витікає лише 1% за годину.",
+                        "&7Стилус блискавка робить &bГромовим&7 на " + (pl.magic != null ? pl.magic.getConfig().getInt("stylus.thunder-charges", 4) : 4) + " сувої."));
                 s.inv.setItem(ROD, rod ? gui(Material.LIME_DYE, "&aГромовідвід на місці", "&7Чекай на грозу.")
                         : gui(Material.GRAY_DYE, "&cНемає громовідводу", "&7Постав його на станцію згори."));
             }
@@ -590,7 +621,10 @@ final class Stations implements Listener {
     }
 
     /** Один предмет у гніздо: заряджений аметист як є, звичайний осколок стає порожнім зарядженим. */
-    private ItemStack asStationAmethyst(ItemStack one) {
+    private ItemStack asStationAmethyst(ItemStack one, Furniture.Kind kind) {
+        if (kind == Furniture.Kind.CATCHER && pl.magic != null && pl.magic.items.isStylus(one)) {
+            return one;
+        }
         if (pl.energy.isAmethyst(one)) {
             return one;
         }
@@ -631,7 +665,7 @@ final class Stations implements Listener {
                     if (in == null || in.getType().isAir()) {
                         ItemStack one = it.clone();
                         one.setAmount(1);
-                        ItemStack conv = asStationAmethyst(one);
+                        ItemStack conv = asStationAmethyst(one, s.kind);
                         if (conv != null) {
                             s.inv.setItem(slot, conv);
                             it.setAmount(it.getAmount() - 1);
@@ -690,16 +724,16 @@ final class Stations implements Listener {
         } else if (!curEmpty) {
             ItemStack one = cur.clone();
             one.setAmount(1);
-            ItemStack conv = asStationAmethyst(one);
+            ItemStack conv = asStationAmethyst(one, s.kind);
             if (conv == null) {
-                p.sendActionBar(pl.text("&cСюди кладуться аметисти."));
+                p.sendActionBar(pl.text(s.kind == Furniture.Kind.CATCHER ? "&cСюди кладуться аметисти або стилус." : "&cСюди кладуться аметисти."));
                 return;
             }
             if (inEmpty) {
                 s.inv.setItem(raw, conv);
                 cur.setAmount(cur.getAmount() - 1);
                 p.setItemOnCursor(cur.getAmount() <= 0 ? null : cur);
-            } else if (cur.getAmount() == 1 && pl.energy.isAmethyst(cur)) {
+            } else if (cur.getAmount() == 1 && (pl.energy.isAmethyst(cur) || pl.magic != null && pl.magic.items.isStylus(cur))) {
                 s.inv.setItem(raw, cur);
                 p.setItemOnCursor(in);
             }

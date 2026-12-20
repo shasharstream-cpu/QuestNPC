@@ -99,9 +99,21 @@ final class AdminMenu implements Listener {
             put(m, 19, new ItemStack(Material.REDSTONE_BLOCK, 16));
             put(m, 20, new ItemStack(Material.LAPIS_BLOCK, 16));
             put(m, 21, new ItemStack(Material.LIGHTNING_ROD, 4));
+            int ss = 27;
+            for (Seals.Def d : Seals.ALL) {
+                put(m, ss++, pl.magic.seals.item(d.id()));
+            }
+            List<String> sb = new ArrayList<>();
+            sb.add("&7Розклади на Ритуальному Вівтарі біля гліцинії");
+            sb.add("&7точно ці предмети й ударь стилусом:");
+            for (Seals.Def d : Seals.ALL) {
+                sb.add(d.color() + d.title() + "&8: &7" + Seals.recipeText(d));
+            }
+            m.inv.setItem(37, pl.stations.gui(Material.WRITABLE_BOOK, "&dРецепти печаток", sb.toArray(new String[0])));
             m.inv.setItem(36, pl.stations.gui(Material.BOOK, "&7Аметисти, шкатулки й станції",
                     "&7Ряд 1: аметисти (повний, 50%, порожній, Сяючий),", "&7порожня й повна шкатулка.",
-                    "&7Ряд 2: Стіл гліфів і три станції.", "&7Ряд 3: сировина для станцій."));
+                    "&7Ряд 2: столи, станції й Ритуальний Вівтар.", "&7Ряд 3: сировина для станцій.",
+                    "&7Ряд 4: дев'ять печаток."));
         }
         m.inv.setItem(TAB_WEAPON, tab(Material.IRON_SWORD, "&cГліфи зброї", m.tab == 0));
         m.inv.setItem(TAB_ARMOR, tab(Material.IRON_CHESTPLATE, "&bГліфи броні", m.tab == 1));
@@ -109,7 +121,7 @@ final class AdminMenu implements Listener {
         m.inv.setItem(TAB_MAGIC, tab(Material.BLAZE_ROD, "&#b07affГліфи Сили (магія)", m.tab == 3));
         if (m.tab == 3) {
             m.inv.setItem(KIT, pl.stations.gui(Material.CHEST, "&6&lТестовий набір магії",
-                    "&7Стіл Заклинача, фокус Майстра, 3 пергаменти,", "&7сумочка з компонентами і всі 24 сигіли."));
+                    "&7Стіл Заклинача, фокус Майстра, 3 пергаменти, стилуси,", "&7сумочка з компонентами і всі 24 сигіли."));
         } else {
             m.inv.setItem(KIT, pl.stations.gui(Material.CHEST, "&6&lТестовий набір",
                     "&7Незеритовий меч (2 гнізда), незеритова броня,", "&7повна шкатулка, Стіл гліфів і по гліфу",
@@ -148,6 +160,10 @@ final class AdminMenu implements Listener {
                 put(m, s++, items.comp(c, 8));
             }
         }
+        put(m, 43, items.stylus());
+        put(m, 50, items.thunderStylus(Math.max(1, pl.magic.getConfig().getInt("stylus.thunder-charges", 4))));
+        put(m, 51, pl.magic.wisteria.sapling());
+        put(m, 52, pl.magic.wisteria.petals(16));
         m.inv.setItem(44, pl.stations.gui(Material.BLAZE_POWDER, "&6Стихійні компоненти", elem.toArray(new String[0])));
         List<String> book = new ArrayList<>();
         book.add("&7Секретні поєднання сигілів:");
@@ -159,7 +175,8 @@ final class AdminMenu implements Listener {
         book.add("");
         book.add("&8Ряд 1: Стихії, ряд 2: Форми, ряд 3: Сили.");
         book.add("&8Праворуч: пергамент, сумочка, Стіл Заклинача.");
-        book.add("&8Ряд 4: фокуси, ряд 5: компоненти.");
+        book.add("&8Ряд 4: фокуси, ряд 5: компоненти і стилус;");
+        book.add("&8внизу: громовий стилус, саджанець і пелюстки гліцинії.");
         book.add("&8ЛКМ - взяти, Шифт+ЛКМ - 16 штук.");
         m.inv.setItem(36, pl.stations.gui(Material.ENCHANTED_BOOK, "&dІменні заклинання", book.toArray(new String[0])));
     }

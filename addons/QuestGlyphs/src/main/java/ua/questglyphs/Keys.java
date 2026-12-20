@@ -24,6 +24,8 @@ final class Keys {
     final NamespacedKey glide;
     final NamespacedKey current;
     final NamespacedKey holo;
+    /** ItemDisplay, який Bedrock-гравцям показується завислим предметом (Bedrock не бачить дисплеїв). */
+    final NamespacedKey mirror;
 
     // --- QuestNPC (читаємо, якщо він стоїть)
     final NamespacedKey qCustomItem = new NamespacedKey("questnpc", "custom_item");
@@ -51,5 +53,6 @@ final class Keys {
         glide = new NamespacedKey(pl, "glide");
         current = new NamespacedKey(pl, "current");
         holo = new NamespacedKey(pl, "holo");
+        mirror = new NamespacedKey(pl, "bedrock_mirror");
     }
 }
