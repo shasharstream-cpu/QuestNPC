@@ -1338,6 +1338,23 @@ final class Creatures implements Listener {
         l.getWorld().playSound(l, Sound.BLOCK_STONE_BREAK, 2.0f, 0.5f);
     }
 
+    /** Статуя й спалий вихор нікого не б'ють і нікого не вибирають ціллю. */
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onFrozenAttack(EntityDamageByEntityEvent e) {
+        UUID u = e.getDamager().getUniqueId();
+        if (petrified.containsKey(u) || whirlFallen(u)) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onFrozenTarget(EntityTargetLivingEntityEvent e) {
+        UUID u = e.getEntity().getUniqueId();
+        if ((petrified.containsKey(u) || whirlFallen(u)) && e.getTarget() != null) {
+            e.setCancelled(true);
+        }
+    }
+
     /** Кулак троля пробиває щит і відкидає. */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onTrollHit(EntityDamageByEntityEvent e) {
@@ -2165,6 +2182,12 @@ final class Creatures implements Listener {
             String did = defIdOf(mob);
             Def d = did == null ? null : defs.get(did);
             if (d == null || d.ally) {
+                continue;
+            }
+            // скам'янілий троль, спалий вихор, погасла Жаринка: жодних здібностей
+            if (!mob.hasAI() || petrified.containsKey(id) || whirlFallen(id)
+                    || doused.getOrDefault(id, 0L) > System.currentTimeMillis()) {
+                mob.setTarget(null);
                 continue;
             }
             runPhases(mob, d);
