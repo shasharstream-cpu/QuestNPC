@@ -865,7 +865,7 @@ final class Creatures implements Listener {
             if (!d.aquatic || d.ally) {
                 continue;
             }
-            if (!d.naturalBiomes.isBlank() && !biomeOk(at.getBlock().getBiome().getKey().getKey(), d.naturalBiomes)) {
+            if (!d.naturalBiomes.isBlank() && !biomeOk(at.getBlock().getBiome().getKey().getKey(), d.naturalBiomes, at)) {
                 continue;
             }
             Location w = deepWaterNear(at, 10);
@@ -1914,10 +1914,68 @@ final class Creatures implements Listener {
     private final Set<UUID> live = new HashSet<>();
 
     private static boolean biomeOk(String biome, String spec) {
+        return biomeOk(biome, spec, null);
+    }
+
+    private static final Set<Material> MOUNTAIN_TOP = java.util.EnumSet.of(Material.STONE, Material.ANDESITE, Material.DIORITE,
+            Material.GRANITE, Material.TUFF, Material.CALCITE, Material.DEEPSLATE, Material.GRAVEL, Material.SNOW_BLOCK,
+            Material.POWDER_SNOW, Material.PACKED_ICE, Material.COBBLESTONE, Material.MOSSY_COBBLESTONE, Material.DRIPSTONE_BLOCK);
+    private static final Set<Material> OPEN_TOP = java.util.EnumSet.of(Material.GRASS_BLOCK, Material.SAND, Material.RED_SAND,
+            Material.COARSE_DIRT, Material.DIRT, Material.TERRACOTTA, Material.RED_TERRACOTTA, Material.ORANGE_TERRACOTTA,
+            Material.YELLOW_TERRACOTTA, Material.BROWN_TERRACOTTA, Material.WHITE_TERRACOTTA, Material.LIGHT_GRAY_TERRACOTTA,
+            Material.SANDSTONE, Material.RED_SANDSTONE);
+
+    /**
+     * Перевірка біому за назвою (працює і з біомами Terralith, Tectonic, Incendium тощо: береться частина ключа після «:»)
+     * плюс ознаки місцевості, щоб не залежати від назв біомів плагінів:
+     * {@code ~mountain} - висота від 100 або кам'яна поверхня вище 85; {@code ~open} - тепла відкрита рівнина/пустеля;
+     * {@code ~shallow} (умова) - вода не глибша за 8 блоків (річки, озера, болота, а не море);
+     * {@code ~clear} (умова) - ясний день.
+     */
+    private static boolean biomeOk(String biome, String spec, Location at) {
         boolean any = false;
         boolean hit = false;
         for (String raw : spec.toLowerCase(Locale.ROOT).split("[,;\\s]+")) {
             if (raw.isBlank()) {
+                continue;
+            }
+            if (raw.startsWith("~")) {
+                if (at == null) {
+                    continue;
+                }
+                World w = at.getWorld();
+                Block below = at.getBlock().getRelative(0, -1, 0);
+                switch (raw) {
+                    case "~shallow" -> {
+                        int depth = 0;
+                        Block b = at.getBlock();
+                        while (depth < 12 && (b.getType() == Material.WATER || b.getRelative(0, 1, 0).getType() == Material.WATER)) {
+                            depth++;
+                            b = b.getRelative(0, -1, 0);
+                        }
+                        if (depth > 8) {
+                            return false;
+                        }
+                    }
+                    case "~clear" -> {
+                        long t = w.getTime();
+                        if (w.hasStorm() || (t > 12300 && t < 23850)) {
+                            return false;
+                        }
+                    }
+                    case "~mountain" -> {
+                        any = true;
+                        hit |= at.getBlockY() >= 100 || (at.getBlockY() >= 85 && MOUNTAIN_TOP.contains(below.getType()));
+                    }
+                    case "~open" -> {
+                        any = true;
+                        double temp = w.getTemperature(at.getBlockX(), at.getBlockY(), at.getBlockZ());
+                        hit |= temp >= 0.7 && OPEN_TOP.contains(below.getType()) && at.getBlock().getLightFromSky() >= 15
+                                && at.getBlockY() < 110;
+                    }
+                    default -> {
+                    }
+                }
                 continue;
             }
             if (raw.startsWith("!")) {
@@ -2044,7 +2102,7 @@ final class Creatures implements Listener {
                     }
                     at = feet.getLocation().add(0.5, 0, 0.5);
                 }
-                if (!anyBiome && !biomeOk(at.getBlock().getBiome().getKey().getKey(), d.naturalBiomes)) {
+                if (!anyBiome && !biomeOk(at.getBlock().getBiome().getKey().getKey(), d.naturalBiomes, at)) {
                     continue;
                 }
                 LivingEntity le = spawn(d, at, null, null);
@@ -2071,7 +2129,8 @@ final class Creatures implements Listener {
             d.whirl = true;
             d.model = "whirlwind";
             d.voice = "ambient=entity.breeze.idle_air:0.6;hurt=entity.breeze.hurt:0.7;death=entity.breeze.death:0.6;laugh=entity.witch.celebrate:1.9";
-            d.naturalBiomes = "plains,savanna,desert,badlands,meadow,sunflower";
+            d.naturalBiomes = "plains,savanna,desert,badlands,meadow,sunflower,steppe,shrubland,brushland,mesa,prairie,dunes,~open,"
+                    + "!snowy,!frozen,!ice,~clear";
             d.naturalChance = 3.0;
             d.naturalMax = 1;
             d.sayAttack = new ArrayList<>(List.of("&e*хі-хі-хі*", "&e*покручу, покручу!*", "&e*ууууу*"));
@@ -2099,7 +2158,8 @@ final class Creatures implements Listener {
             d.voice = "ambient=entity.ravager.ambient:0.55;hurt=entity.iron_golem.hurt:0.5;death=entity.iron_golem.death:0.45;step=entity.iron_golem.step:0.6";
             d.abilities = "boulder,smash";
             d.abilityCd = 7;
-            d.naturalBiomes = "peak,slope,windswept,stony,grove,meadow,badlands";
+            d.naturalBiomes = "peak,slope,windswept,stony,grove,meadow,badlands,mountain,cliff,spire,highland,crag,alps,canyon,"
+                    + "volcan,summit,ridge,~mountain";
             d.naturalCave = true;
             d.naturalChance = 3.0;
             d.naturalMax = 1;
@@ -2159,7 +2219,7 @@ final class Creatures implements Listener {
         d.abilityCd = 6;
         d.model = "water_elemental";
         d.effects = "DOLPHINS_GRACE:0,WATER_BREATHING:0";
-        d.naturalBiomes = "!ocean,!beach";
+        d.naturalBiomes = "!ocean,!beach,!sea,!shore,!coast,~shallow";
         d.naturalWater = true;
         d.aquatic = true;
         d.naturalChance = 6.0;
