@@ -195,14 +195,38 @@ def main():
         shutil.copy(os.path.join(MAGIC, "textures", "item", "seal_" + sid + ".png"), os.path.join(RP, "textures", "items", "seal_" + sid + ".png"))
         items_tex["questmagic.seal_" + sid] = {"textures": ["textures/items/seal_" + sid]}
 
+    # грона гліцинії: на Java це ItemDisplay, а Bedrock-гравцям аддон шле підставний light[level=1..4] у повітря
+    # під листям; тут він малюється двома схрещеними площинами (верх і низ грона, звичайне й світне)
+    shutil.copy(os.path.join(MAGIC, "textures", "item", "wisteria_cluster.png"), os.path.join(RP, "textures", "blocks", "wisteria_cluster.png"))
+    terrain["questmagic.wisteria_cluster"] = {"textures": "textures/blocks/wisteria_cluster"}
+    for half, v0 in (("upper", 0), ("lower", 8)):
+        cubes = []
+        for ang in (45, -45):
+            cubes.append({"origin": [-8, 0, 0], "size": [16, 16, 0], "pivot": [0, 8, 0], "rotation": [0, ang, 0],
+                          "uv": {f: {"uv": [0, v0], "uv_size": [8, 8], "material_instance": "*"} for f in ("north", "south")}})
+        geo = {"format_version": "1.16.0", "minecraft:geometry": [{
+            "description": {"identifier": "geometry.questmagic.wisteria_" + half, "texture_width": 16, "texture_height": 16,
+                            "visible_bounds_width": 2, "visible_bounds_height": 2, "visible_bounds_offset": [0, 0.5, 0]},
+            "bones": [{"name": "root", "pivot": [0, 0, 0], "cubes": cubes}]}]}
+        json.dump(geo, open(os.path.join(RP, "models", "blocks", "wisteria_" + half + ".geo.json"), "w"), indent=1)
+    empty = {"origin": [0, 0, 0], "size": [0, 0, 0]}
+    cluster_overrides = {}
+    for level, half, glow in ((1, "upper", False), (2, "lower", False), (3, "upper", True), (4, "lower", True)):
+        cluster_overrides[f"level={level},waterlogged=false"] = {
+            "display_name": "Грона гліцинії", "geometry": "geometry.questmagic.wisteria_" + half,
+            "material_instances": {"*": {"texture": "questmagic.wisteria_cluster", "render_method": "alpha_test",
+                                         "face_dimming": False, "ambient_occlusion": False}},
+            "light_emission": 9 if glow else 0, "light_dampening": 0,
+            "collision_box": empty, "selection_box": empty}
+
     json.dump({"resource_pack_name": "questglyphs", "texture_name": "atlas.terrain", "padding": 8, "num_mip_levels": 4,
                "texture_data": terrain}, open(os.path.join(RP, "textures", "terrain_texture.json"), "w"), indent=2)
     json.dump({"resource_pack_name": "questglyphs", "texture_name": "atlas.items", "texture_data": items_tex},
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 4], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 4]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 5], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 5]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:
@@ -218,6 +242,12 @@ def main():
         "only_override_states": True, "included_in_creative_inventory": False,
         **{k: v for k, v in blocks_overrides["orientation=" + first[3]].items() if k != "display_name"},
         "state_overrides": blocks_overrides}}
+    first_cl = cluster_overrides["level=1,waterlogged=false"]
+    blocks["minecraft:light"] = {
+        "name": "questmagic_wisteria_cluster", "display_name": "Грона гліцинії",
+        "only_override_states": True, "included_in_creative_inventory": False,
+        **{k: v for k, v in first_cl.items() if k != "display_name"},
+        "state_overrides": cluster_overrides}
     os.makedirs(os.path.join(OUT, "custom_mappings"), exist_ok=True)
     json.dump({"format_version": 1, "blocks": blocks}, open(os.path.join(OUT, "custom_mappings", "questglyphs_blocks.json"), "w"),
               indent=2, ensure_ascii=False)

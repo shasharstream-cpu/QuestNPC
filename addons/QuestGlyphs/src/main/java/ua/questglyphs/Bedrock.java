@@ -50,6 +50,9 @@ final class Bedrock implements Listener {
 
     private final QuestGlyphs pl;
     private final Set<UUID> tracked = new HashSet<>();
+    /** Грона гліцинії (ItemDisplay) і де вони висять: Bedrock-гравцям там підставні light[level=1..4]. */
+    private final Map<UUID, Location> clusters = new java.util.HashMap<>();
+    private boolean scanned;
 
     Bedrock(QuestGlyphs pl) {
         this.pl = pl;
@@ -83,6 +86,8 @@ final class Bedrock implements Listener {
     void track(Entity en) {
         if (en instanceof ItemDisplay d && pl.furniture.kindOf(d) != null) {
             tracked.add(d.getUniqueId());
+        } else if (en instanceof ItemDisplay d && pl.magic != null && pl.magic.wisteria != null && pl.magic.wisteria.isCluster(d)) {
+            clusters.put(d.getUniqueId(), d.getLocation());
         }
     }
 
@@ -97,10 +102,17 @@ final class Bedrock implements Listener {
         }
     }
 
+    /** Нове грона чи меблі з'явились у світі (виросло дерево, поставили стіл). */
+    @EventHandler
+    public void onAdd(com.destroystokyo.paper.event.entity.EntityAddToWorldEvent e) {
+        track(e.getEntity());
+    }
+
     @EventHandler
     public void onUnload(EntitiesUnloadEvent e) {
         for (Entity en : e.getEntities()) {
             tracked.remove(en.getUniqueId());
+            clusters.remove(en.getUniqueId());
         }
     }
 
@@ -179,12 +191,66 @@ final class Bedrock implements Listener {
                 send(p, d);
             }
         }
+        for (UUID id : new ArrayList<>(clusters.keySet())) {
+            Location l = clusters.get(id);
+            if (l == null || !at.getWorld().equals(l.getWorld()) || l.distanceSquared(at) > 48 * 48) {
+                continue;
+            }
+            if (Bukkit.getEntity(id) instanceof ItemDisplay d && d.isValid()) {
+                sendCluster(p, d);
+            }
+        }
+    }
+
+    /** Верхній і нижній блок грона: light 1/2 (звичайне) чи 3/4 (світне), лише в повітрі. */
+    private void sendCluster(Player p, ItemDisplay d) {
+        Block upper = d.getLocation().getBlock();
+        Block lower = upper.getRelative(0, -1, 0);
+        boolean glow = d.getBrightness() != null;
+        if (upper.getType().isAir()) {
+            p.sendBlockChange(upper.getLocation(), Bukkit.createBlockData("minecraft:light[level=" + (glow ? 3 : 1) + ",waterlogged=false]"));
+        }
+        if (lower.getType().isAir()) {
+            p.sendBlockChange(lower.getLocation(), Bukkit.createBlockData("minecraft:light[level=" + (glow ? 4 : 2) + ",waterlogged=false]"));
+        }
+    }
+
+    /** Зрізане грона зникло: Bedrock-гравцям повернути справжні блоки на його місці. */
+    private void dropGoneClusters() {
+        for (Map.Entry<UUID, Location> e : new ArrayList<>(clusters.entrySet())) {
+            Location l = e.getValue();
+            if (l.getWorld() == null || !l.getWorld().isChunkLoaded(l.getBlockX() >> 4, l.getBlockZ() >> 4)) {
+                continue;
+            }
+            Entity en = Bukkit.getEntity(e.getKey());
+            if (en != null && en.isValid()) {
+                continue;
+            }
+            clusters.remove(e.getKey());
+            Block upper = l.getBlock();
+            for (Player p : l.getWorld().getPlayers()) {
+                if (isBedrock(p) && p.getLocation().distanceSquared(l) < 96 * 96) {
+                    p.sendBlockChange(upper.getLocation(), upper.getBlockData());
+                    p.sendBlockChange(upper.getRelative(0, -1, 0).getLocation(), upper.getRelative(0, -1, 0).getBlockData());
+                }
+            }
+        }
     }
 
     private void refreshAll() {
         if (!enabled()) {
             return;
         }
+        if (!scanned && pl.magic != null && pl.magic.wisteria != null) {
+            // грона, що вже стояли при старті (магія вмикається після Bedrock)
+            scanned = true;
+            for (World w : Bukkit.getWorlds()) {
+                for (ItemDisplay d : w.getEntitiesByClass(ItemDisplay.class)) {
+                    track(d);
+                }
+            }
+        }
+        dropGoneClusters();
         for (Player p : Bukkit.getOnlinePlayers()) {
             refresh(p);
         }
