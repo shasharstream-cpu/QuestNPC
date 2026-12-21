@@ -2513,19 +2513,7 @@ final class Creatures implements Listener {
             Location l = e.getEntity().getLocation();
             l.getWorld().spawnParticle(Particle.DUST, l.clone().add(0, 1, 0), 150, 0.8, 1.2, 0.8, 0, roseDust(220, 30, 50, 1.8f));
             roseWither(f, true);
-            if (ThreadLocalRandom.current().nextDouble() * 100 < roseCfg("sword-chance", 10)) {
-                ItemStack sw = new ItemStack(Material.IRON_SWORD);
-                org.bukkit.inventory.meta.ItemMeta m = sw.getItemMeta();
-                m.displayName(pl.text("&#ff4a5eМеч Леді Трояндового Куща").decoration(net.kyori.adventure.text.format.TextDecoration.ITALIC, false));
-                m.lore(List.of(pl.text("&8&oЛезо обплетене тереном, що не в'яне."), pl.text("&7Ним колись прорубали червону стежку.")));
-                m.addEnchant(org.bukkit.enchantments.Enchantment.SHARPNESS, 3, true);
-                m.addEnchant(org.bukkit.enchantments.Enchantment.UNBREAKING, 3, true);
-                sw.setItemMeta(m);
-                e.getDrops().add(sw);
-                for (Player p : roseFighters(f, 40)) {
-                    p.sendMessage(pl.text("&#ff4a5eНа землі лишився її меч."));
-                }
-            }
+            // меч Леді лишає QuestGlyphs (magic.lady-sword.drop-chance)
             return;
         }
         // зрубали кущ: Леді більше не лікується

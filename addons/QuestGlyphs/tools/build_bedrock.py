@@ -111,6 +111,8 @@ def split_big(model, qx, qz):
 def magic_base(mid):
     if mid.startswith(("focus_", "stylus", "thunder_stylus")):
         return "minecraft:stick"
+    if mid == "lady_sword":
+        return "minecraft:iron_sword"
     if mid == "wisteria_sapling":
         return "minecraft:cherry_sapling"
     return "minecraft:paper"
@@ -129,7 +131,8 @@ def magic_items():
 
 MAGIC_TITLES = {"parchment": "Пергамент заклинання", "pouch": "Сумочка компонентів", "pouch_full": "Сумочка компонентів",
                 "stylus": "Стилус Заклинача", "thunder_stylus": "Громовий стилус", "wisteria_petals": "Пелюстки гліцинії",
-                "wisteria_sapling": "Саджанець гліцинії", "wisteria_cluster": "Грона гліцинії"}
+                "wisteria_sapling": "Саджанець гліцинії", "wisteria_cluster": "Грона гліцинії",
+                "lady_sword": "Меч Леді Трояндового Куща"}
 
 
 def conv_cube(el, mat_of):
@@ -274,8 +277,8 @@ def main():
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 11], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 11]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 12], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 12]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:
@@ -313,12 +316,12 @@ def main():
     paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
     paper += [d(fid, title, fid) for fid, _, title, _, _ in BIG + STRUCT]
     seal_titles = dict(("seal_" + sid, t) for sid, t in SEALS)
-    by_base = {"minecraft:paper": paper, "minecraft:stick": [], "minecraft:cherry_sapling": []}
+    by_base = {"minecraft:paper": paper, "minecraft:stick": [], "minecraft:cherry_sapling": [], "minecraft:iron_sword": []}
     for mid, base, _ in magic_items():
         title = seal_titles.get(mid) or MAGIC_TITLES.get(mid) or mid.replace("_", " ")
         by_base[base].append({"type": "definition", "model": "questmagic:" + mid, "bedrock_identifier": "questmagic:" + mid,
                               "display_name": title, "bedrock_options": {"icon": "questmagic." + mid, "allow_offhand": True,
-                                                                          **({"display_handheld": True} if base == "minecraft:stick" else {})}})
+                                                                          **({"display_handheld": True} if base in ("minecraft:stick", "minecraft:iron_sword") else {})}})
     roman = {1: "I", 2: "II", 3: "III"}
     echo = [d(f"glyph_{fid}_{l}", f"Гліф: {title} {roman[l]}", f"glyph_{fid}_{l}") for fid, title, _ in FLOWS for l in (1, 2, 3)]
     shard = [d("charged_amethyst", "Заряджений аметист", "charged_amethyst"),
@@ -327,6 +330,7 @@ def main():
              d("radiant_amethyst", "Сяючий аметист", "radiant_amethyst")]
     json.dump({"format_version": 2, "items": {"minecraft:paper": paper, "minecraft:stick": by_base["minecraft:stick"],
                                            "minecraft:cherry_sapling": by_base["minecraft:cherry_sapling"],
+                                           "minecraft:iron_sword": by_base["minecraft:iron_sword"],
                                            "minecraft:echo_shard": echo, "minecraft:amethyst_shard": shard}},
               open(os.path.join(OUT, "custom_mappings", "questglyphs_items.json"), "w"), indent=2, ensure_ascii=False)
     print("built", OUT)

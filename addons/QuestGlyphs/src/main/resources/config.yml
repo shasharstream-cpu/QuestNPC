@@ -153,6 +153,17 @@ magic:
       sigil: algiz
       chance: 25
       extra: ["lady_rose:100"]   # Червона Троянда Леді - завжди
+  lady-sword:                    # Меч Леді Трояндового Куща (/magic give lady-sword [гравець])
+    drop-chance: 10              # шанс, що Леді лишить меч
+    bleed-damage: 1              # терен: рана кровить 3 с по стільки
+    lifesteal: 0.15              # у парі з трояндою: частка шкоди, що повертається здоров'ям
+    lifesteal-max: 2
+    dash-cooldown: 12            # ПКМ: Червона стежка
+    dash-length: 7
+    trail-damage: 4
+    prison-cooldown: 25          # Shift+ПКМ: Терновий полон
+    prison-seconds: 3
+    prison-damage: 3
   inscribe-cost: 25            # енергії за кожен сигіл сувою; вписують Стилусом Заклинача
   seals:                         # печаті з Ритуального Вівтаря: багаторазові, з кулдауном (секунди)
     energy: 75                   # енергії стилуса за обряд печаті

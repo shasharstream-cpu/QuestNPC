@@ -175,6 +175,29 @@ final class MagicItems {
         return it;
     }
 
+    /** Меч Леді Трояндового Куща: залізний меч з власною моделлю; бонуси - у LadySword. */
+    ItemStack ladySword() {
+        ItemStack it = base(Material.IRON_SWORD, "lady_sword", "lady_sword", "lady_sword", "&#ff4a5eМеч Леді Трояндового Куща", List.of(
+                "&8&oЛезо обплетене тереном, що не в'яне.",
+                "&7Терен: удар лишає рану, що кровить 3 с.",
+                "",
+                "&#ff4a5eУ парі з Червоною Трояндою Леді &7(у другій руці):",
+                "&7 · кожен удар повертає трохи здоров'я;",
+                "&7 · &fПКМ&7: Червона стежка - ривок уперед, пелюстки ранять ворогів;",
+                "&7 · &fShift+ПКМ&7: Терновий полон - пагони тримають ворога 3 с."), 0);
+        ItemMeta meta = it.getItemMeta();
+        meta.addAttributeModifier(org.bukkit.attribute.Attribute.ATTACK_DAMAGE, new org.bukkit.attribute.AttributeModifier(
+                new NamespacedKey(pl.plugin, "lady_sword_damage"), 7.0, org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
+                org.bukkit.inventory.EquipmentSlotGroup.MAINHAND));
+        meta.addAttributeModifier(org.bukkit.attribute.Attribute.ATTACK_SPEED, new org.bukkit.attribute.AttributeModifier(
+                new NamespacedKey(pl.plugin, "lady_sword_speed"), -2.3, org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
+                org.bukkit.inventory.EquipmentSlotGroup.MAINHAND));
+        meta.setUnbreakable(true);
+        meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_UNBREAKABLE);
+        it.setItemMeta(meta);
+        return it;
+    }
+
     ItemStack comp(Comp c, int amount) {
         if (!c.trophy()) {
             return new ItemStack(c.vanilla, Math.max(1, Math.min(c.vanilla.getMaxStackSize(), amount)));
