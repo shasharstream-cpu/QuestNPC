@@ -61,6 +61,40 @@ final class LadySword implements Listener {
         return m.items.compOf(p.getInventory().getItemInOffHand()) == Comp.LADY_ROSE;
     }
 
+    /** Терен бере будь-кого живого: моби (і мирні теж), гравці там, де дозволене PvP. Не чіпає своїх тварин,
+     *  союзників, стійки і креатив. Захист регіонів і PvPManager усе одно можуть скасувати шкоду. */
+    boolean target(Entity e, Player p) {
+        if (!(e instanceof LivingEntity le) || e.equals(p) || e instanceof org.bukkit.entity.ArmorStand || le.isInvulnerable() || le.isDead()) {
+            return false;
+        }
+        if (e instanceof Player o) {
+            return m.plugin.getConfig().getBoolean("pvp.enabled", true) && e.getWorld().getPVP()
+                    && o.getGameMode() != org.bukkit.GameMode.CREATIVE && o.getGameMode() != org.bukkit.GameMode.SPECTATOR;
+        }
+        org.bukkit.persistence.PersistentDataContainer pdc = e.getPersistentDataContainer();
+        if (pdc.has(m.plugin.keys.qAlly, org.bukkit.persistence.PersistentDataType.BYTE)
+                || pdc.has(m.plugin.keys.qOwner, org.bukkit.persistence.PersistentDataType.STRING)) {
+            return false;
+        }
+        return !(e instanceof org.bukkit.entity.Tameable t && t.isTamed() && p.equals(t.getOwner()));
+    }
+
+    private List<LivingEntity> targetsNear(Player p, Location c, double r) {
+        List<LivingEntity> out = new ArrayList<>();
+        for (Entity en : c.getWorld().getNearbyEntities(c, r, r, r)) {
+            if (target(en, p) && en.getLocation().distanceSquared(c) <= r * r) {
+                out.add((LivingEntity) en);
+            }
+        }
+        return out;
+    }
+
+    /** Шкода терену: знімаємо невразливість після удару, щоб рана й стежка не губились у ній. */
+    private void sting(LivingEntity le, double dmg, Player by) {
+        le.setNoDamageTicks(0);
+        m.plugin.combat.hurt(le, dmg, by);
+    }
+
     private void bleed(LivingEntity le, Player by) {
         if (!bleeding.add(le.getUniqueId())) {
             return;
@@ -70,7 +104,7 @@ final class LadySword implements Listener {
             final int k = i;
             Bukkit.getScheduler().runTaskLater(m.plugin, () -> {
                 if (le.isValid() && !le.isDead()) {
-                    m.plugin.combat.hurt(le, dmg, by);
+                    sting(le, dmg, by);
                     le.getWorld().spawnParticle(Particle.DUST, le.getLocation().add(0, le.getHeight() * 0.6, 0), 6, 0.25, 0.3, 0.25, 0, dust(170, 10, 30, 1.0f));
                 }
                 if (k == 3) {
@@ -163,9 +197,9 @@ final class LadySword implements Listener {
                     return;
                 }
                 for (Location l : trail) {
-                    for (LivingEntity le : m.plugin.combat.foesNear(p, l, 1.2)) {
+                    for (LivingEntity le : targetsNear(p, l, 1.2)) {
                         if (hit.add(le.getUniqueId())) {
-                            m.plugin.combat.hurt(le, dmg, p);
+                            sting(le, dmg, p);
                             bleed(le, p);
                         }
                     }
@@ -180,15 +214,15 @@ final class LadySword implements Listener {
     /** Ворог, на якого дивишся (до 14 блоків), 3 с у пагонах. */
     private boolean prison(Player p) {
         Entity seen = p.getTargetEntity(14);
-        if (!(seen instanceof LivingEntity le) || !m.plugin.combat.isFoe(le, p)) {
-            m.actionbar(p, "&7Подивись на ворога, щоб скувати його тереном.");
+        if (!(seen instanceof LivingEntity le) || !target(le, p)) {
+            m.actionbar(p, "&7Подивись на ціль, щоб скувати його тереном.");
             return false;
         }
         Location hold = le.getLocation();
         World w = le.getWorld();
         w.playSound(hold, Sound.BLOCK_VINE_STEP, 1.5f, 0.5f);
         w.playSound(hold, Sound.BLOCK_SWEET_BERRY_BUSH_BREAK, 1.2f, 0.6f);
-        m.plugin.combat.hurt(le, cfg("prison-damage", 3), p);
+        sting(le, cfg("prison-damage", 3), p);
         int ticks = (int) (cfg("prison-seconds", 3) * 20);
         le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks, 10, false, false));
         for (int t = 0; t < ticks; t += 2) {
