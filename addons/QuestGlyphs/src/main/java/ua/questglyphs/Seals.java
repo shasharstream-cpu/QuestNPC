@@ -113,6 +113,15 @@ final class Seals implements Listener {
         ALL.add(new Def("ingwaz", "Печать Інгваз", "&#8ed04a", 0x8ED04A, "Руна насіння: усе, що посаджене, поспішає рости.",
                 "ПКМ по землі: печать зависає на 2 хв, рослини в колі ростуть набагато швидше.", 900, true,
                 r("paper", 1, "petals", 3, "sigil:ingwaz", 1, "bone_meal", 16, "moss_block", 2, "glow_berries", 2)));
+        ALL.add(new Def("rose", "Печать Виклику Леді Трояндового Куща", "&#ff4a5e", 0xFF4A5E,
+                "Ліс поглинув дівчину з мечем і заплів її трояндами. Печать не приручає її, а будить.",
+                "ПКМ по землі: виростає трояндовий кущ, колючки замикають арену, і з бутона виходить Леді. Бос для 2-4 гравців.", 1, false,
+                r("paper", 1, "petals", 4, "sigil:algiz", 1, "rose_bush", 3, "iron_sword", 1)));
+    }
+
+    /** Печаті виклику: одноразові, згоряють, щойно покличуть. */
+    static boolean summon(Def d) {
+        return d.id.equals("rose");
     }
 
     /** Ширяюча печать. */
@@ -190,6 +199,10 @@ final class Seals implements Listener {
         List<String> l = new ArrayList<>();
         l.add("&8&o" + d.myth);
         l.add("&7" + d.does);
+        if (summon(d)) {
+            l.add("&8Одноразова: згорає, щойно покличе.");
+            return l;
+        }
         l.add("&7Відновлення: &f" + MagicItems.fmt(cooldown(d)));
         long left = readyAt - System.currentTimeMillis();
         l.add(left > 0 ? "&cВигоріла: ще " + MagicItems.fmt((int) Math.ceil(left / 1000.0)) : "&aГотова.");
@@ -374,6 +387,10 @@ final class Seals implements Listener {
             }
             return;
         }
+        if (summon(d)) {
+            summonUse(p, it, d, b);
+            return;
+        }
         if (d.id.equals("ingwaz") && b == null) {
             m.actionbar(p, "&7Печать Інгваз вішають над землею: ПКМ по блоку.");
             return;
@@ -393,6 +410,37 @@ final class Seals implements Listener {
             default -> {
             }
         }
+    }
+
+    /** Печать виклику: QuestNPC вирощує кущ і арену, а печать згорає. */
+    private void summonUse(Player p, ItemStack it, Def d, Block b) {
+        if (b == null || !b.getType().isSolid()) {
+            m.actionbar(p, "&7Печать виклику кладуть на землю: ПКМ по твердому блоку.");
+            return;
+        }
+        if (Bukkit.getPluginManager().getPlugin("QuestNPC") == null) {
+            m.actionbar(p, "&cБез QuestNPC печать мовчить.");
+            return;
+        }
+        Location at = b.getRelative(BlockFace.UP).getLocation();
+        NamespacedKey def = new NamespacedKey("questnpc", "creature");
+        for (Entity en : at.getWorld().getNearbyEntities(at, 40, 24, 40)) {
+            String id = en.getPersistentDataContainer().get(def, PersistentDataType.STRING);
+            if ("rose_lady".equals(id) || "rose_bush".equals(id)) {
+                m.actionbar(p, "&7Тут уже росте трояндовий кущ. Спершу розберіться з Леді.");
+                return;
+            }
+        }
+        String cmd = "mizkoprav rose " + at.getBlockX() + " " + at.getBlockY() + " " + at.getBlockZ() + " " + at.getWorld().getName() + " " + p.getName();
+        if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd)) {
+            m.actionbar(p, "&cПечать не відгукнулася.");
+            return;
+        }
+        if (p.getGameMode() != GameMode.CREATIVE) {
+            it.setAmount(it.getAmount() - 1);
+        }
+        p.swingMainHand();
+        at.getWorld().playSound(at, Sound.BLOCK_SWEET_BERRY_BUSH_PLACE, 1.2f, 0.6f);
     }
 
     /** Де зависне печать: над блоком, по якому клікнули, або над гравцем. */

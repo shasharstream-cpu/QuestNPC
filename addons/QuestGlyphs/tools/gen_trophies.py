@@ -189,6 +189,24 @@ GRIDS["storm_cloud"] = (dict(O="#2a3040", w="#c8d0e0", l="#9aa6c0", m="#6a7690",
 "...b....b...b...",
 "................"])
 
+GRIDS["lady_rose"] = (dict(O="#2a0a10", r="#c81e34", R="#ff5a6a", d="#7a0c1a", g="#2c6a2e", G="#5aa04a", t="#c8d8a0"), [
+"................",
+".....OOOOO......",
+"....OrRRrdO.....",
+"...ORrddRrdO....",
+"...OrdRRdrdO....",
+"...ORrdddrRO....",
+"....OdrRrddO....",
+".....OOddOO.....",
+"...OO..Og.......",
+"..OGgO.Og.t.....",
+"..OGggOgOgO.....",
+"...OOggg..t.....",
+".....t.Og.......",
+"......Ogt.......",
+"......Og........",
+".......O........"])
+
 
 def draw(key):
     pal, rows = GRIDS[key]

@@ -176,6 +176,8 @@ final class Creatures implements Listener {
         boolean mara;
         /** 0.26: грозовий блукач - під плащем-хмарою дощ б'є струмом, кличе блискавку; ланцюги можна розірвати. */
         boolean storm;
+        /** 0.27: Леді Трояндового Куща - бос-вартова з Печаті Виклику (кущ, арена, дві фази). */
+        boolean rose;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -246,6 +248,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickWhirl, 44L, 2L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMara, 46L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickStorm, 47L, 5L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickRose, 48L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickVoice, 45L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
@@ -425,6 +428,7 @@ final class Creatures implements Listener {
                 d.whirl = s.getBoolean("whirl", false);
                 d.mara = s.getBoolean("mara", false);
                 d.storm = s.getBoolean("storm", false);
+                d.rose = s.getBoolean("rose", false);
                 d.naturalCave = s.getBoolean("natural.cave", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
@@ -549,6 +553,7 @@ final class Creatures implements Listener {
             y.set(b + "whirl", d.whirl ? Boolean.TRUE : null);
             y.set(b + "mara", d.mara ? Boolean.TRUE : null);
             y.set(b + "storm", d.storm ? Boolean.TRUE : null);
+            y.set(b + "rose", d.rose ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -1938,6 +1943,465 @@ final class Creatures implements Listener {
     }
 
 
+    // ---------------- 0.27: Леді Трояндового Куща (Печать Виклику) ----------------
+    /** Бій з Леді: центр арени, кущ, фаза, таймери, червона стежка. Ключ - UUID Леді. */
+    private static final class RoseFight {
+        Location c;
+        UUID lady;
+        UUID bush;
+        boolean phase2;
+        boolean prisonDone;
+        long phase2At;
+        long sweepAt;
+        long thornAt;
+        long dashAt;
+        long healAt;
+        long emptySince;
+        final List<double[]> trail = new ArrayList<>();
+        final Set<UUID> inside = new HashSet<>();
+        final Map<UUID, Long> trailHurt = new HashMap<>();
+        UUID prisoner;
+        Location prisonAt;
+        long prisonUntil;
+    }
+
+    private final Map<UUID, RoseFight> roseFights = new HashMap<>();
+    /** Кущі, з яких Леді ще не вийшла. */
+    private final List<Location> rosePending = new ArrayList<>();
+    private long rTick;
+
+    private double roseCfg(String k, double def) {
+        return pl.getConfig().getDouble("creatures.rose." + k, def);
+    }
+
+    private static Particle.DustOptions roseDust(int r, int g, int b, float size) {
+        return new Particle.DustOptions(org.bukkit.Color.fromRGB(r, g, b), size);
+    }
+
+    private List<Player> roseFighters(RoseFight f, double r) {
+        List<Player> out = new ArrayList<>();
+        for (Player p : f.c.getWorld().getPlayers()) {
+            if (fair(p) && p.getLocation().distanceSquared(f.c) <= r * r) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    /** Печать Виклику: кущ проростає, колючки замикають арену, за кілька секунд з бутона виходить Леді. */
+    boolean roseSummon(Location at, Player by) {
+        List<Location> busy = new ArrayList<>(rosePending);
+        for (RoseFight f : roseFights.values()) {
+            busy.add(f.c);
+        }
+        for (Location bc : busy) {
+            if (bc.getWorld() == at.getWorld() && bc.distanceSquared(at) < 40 * 40) {
+                if (by != null) {
+                    by.sendMessage(pl.text("&7Тут уже росте трояндовий кущ. Спершу розберіться з Леді."));
+                }
+                return false;
+            }
+        }
+        Def ld = defs.get("rose_lady");
+        Def bd = defs.get("rose_bush");
+        if (ld == null) {
+            ld = preset("rose_lady");
+            defs.put(ld.id, ld);
+        }
+        if (bd == null) {
+            bd = preset("rose_bush");
+            defs.put(bd.id, bd);
+        }
+        save();
+        Location c = at.clone().add(0.5, 0, 0.5);
+        World w = c.getWorld();
+        LivingEntity bush = spawn(bd, c, null, null);
+        if (bush == null) {
+            return false;
+        }
+        if (bush instanceof org.bukkit.entity.Mob bm) {
+            bm.setAI(false);
+        }
+        bush.setSilent(true);
+        double radius = roseCfg("arena-radius", 15);
+        w.playSound(c, Sound.BLOCK_SWEET_BERRY_BUSH_PLACE, 1.5f, 0.5f);
+        w.playSound(c, Sound.AMBIENT_CAVE, 1.0f, 0.6f);
+        for (Player p : w.getPlayers()) {
+            if (p.getLocation().distanceSquared(c) < (radius + 20) * (radius + 20)) {
+                p.sendMessage(pl.text("&#ff4a5eЗ-під землі проростає трояндовий кущ, і колючки замикають коло..."));
+            }
+        }
+        final Def ladyDef = ld;
+        rosePending.add(c);
+        for (int i = 0; i < 6; i++) {
+            final int k = i;
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                double rr = radius * (k + 1) / 6.0;
+                for (int a = 0; a < 48; a++) {
+                    double ang = Math.PI * 2 * a / 48;
+                    w.spawnParticle(Particle.DUST, c.clone().add(Math.cos(ang) * rr, 0.3, Math.sin(ang) * rr), 1, 0, 0.2, 0, 0, roseDust(40, 90, 30, 1.4f));
+                }
+                w.spawnParticle(Particle.DUST, c.clone().add(0, 1.2, 0), 20, 0.5, 0.6, 0.5, 0, roseDust(220, 30, 50, 1.6f));
+                w.playSound(c, Sound.BLOCK_GRASS_BREAK, 1.0f, 0.6f);
+            }, i * 10L);
+        }
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            rosePending.remove(c);
+            if (!bush.isValid()) {
+                return;
+            }
+            animate(bush, "bloom");
+            Location out = c.clone().add(0, 0, -1.6);
+            LivingEntity lady = spawn(ladyDef, out, null, null);
+            if (lady == null) {
+                return;
+            }
+            RoseFight f = new RoseFight();
+            f.c = c;
+            f.lady = lady.getUniqueId();
+            f.bush = bush.getUniqueId();
+            long now = System.currentTimeMillis();
+            f.sweepAt = now + 2000;
+            f.thornAt = now + 4000;
+            f.healAt = now + 2000;
+            roseFights.put(f.lady, f);
+            w.spawnParticle(Particle.DUST, out.clone().add(0, 1, 0), 80, 0.6, 1.0, 0.6, 0, roseDust(220, 30, 50, 1.8f));
+            w.playSound(out, Sound.ITEM_TRIDENT_RETURN, 1.0f, 0.6f);
+            for (Player p : roseFighters(f, radius + 20)) {
+                p.sendMessage(pl.text("&#ff4a5eЛеді Трояндового Куща: &f«Хто знову прийшов до мого куща?»"));
+            }
+        }, 70L);
+        return true;
+    }
+
+    private void tickRose() {
+        rTick++;
+        if (roseFights.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        boolean second = rTick % 4 == 0;
+        double radius = roseCfg("arena-radius", 15);
+        for (Iterator<Map.Entry<UUID, RoseFight>> it = roseFights.entrySet().iterator(); it.hasNext(); ) {
+            RoseFight f = it.next().getValue();
+            Entity le = Bukkit.getEntity(f.lady);
+            if (!(le instanceof org.bukkit.entity.Mob lady) || !lady.isValid()) {
+                // Леді зникла не через смерть (вивантажився чанк, прибрали командою)
+                if (le == null || !le.isValid()) {
+                    roseWither(f, false);
+                    it.remove();
+                }
+                continue;
+            }
+            World w = f.c.getWorld();
+            Entity bushE = f.bush == null ? null : Bukkit.getEntity(f.bush);
+            boolean bushAlive = bushE != null && bushE.isValid() && !bushE.isDead();
+            // колюча огорожа
+            if (rTick % 2 == 0) {
+                for (int a = 0; a < 40; a++) {
+                    double ang = Math.PI * 2 * (a + (rTick % 8) / 8.0) / 40;
+                    Location r = f.c.clone().add(Math.cos(ang) * radius, 0.2 + (a % 3) * 0.5, Math.sin(ang) * radius);
+                    w.spawnParticle(Particle.DUST, r, 1, 0.05, 0.1, 0.05, 0, a % 5 == 0 ? roseDust(210, 30, 50, 1.3f) : roseDust(40, 80, 30, 1.2f));
+                }
+            }
+            List<Player> in = roseFighters(f, radius + 6);
+            for (Player p : in) {
+                double d2 = p.getLocation().distanceSquared(f.c);
+                if (d2 <= radius * radius) {
+                    f.inside.add(p.getUniqueId());
+                } else if (f.inside.remove(p.getUniqueId())) {
+                    p.damage(roseCfg("thorn-fence-damage", 4), lady);
+                    p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1, false, true));
+                    w.playSound(p.getLocation(), Sound.BLOCK_SWEET_BERRY_BUSH_BREAK, 1.0f, 0.7f);
+                    p.sendActionBar(pl.text("&cКолючки рвуть одяг і шкіру: ти вирвався з арени."));
+                }
+            }
+            // нікого немає довго - кущ в'яне, Леді йде
+            if (roseFighters(f, radius).isEmpty()) {
+                if (f.emptySince == 0) {
+                    f.emptySince = now;
+                } else if (now - f.emptySince > roseCfg("empty-seconds", 60) * 1000) {
+                    lady.remove();
+                    live.remove(f.lady);
+                    BossBar bar = bars.remove(f.lady);
+                    if (bar != null) {
+                        for (Player p : Bukkit.getOnlinePlayers()) {
+                            p.hideBossBar(bar);
+                        }
+                    }
+                    roseWither(f, false);
+                    it.remove();
+                    continue;
+                }
+            } else {
+                f.emptySince = 0;
+            }
+            double max = lady.getAttribute(Attribute.MAX_HEALTH).getValue();
+            // кущ лікує
+            if (bushAlive && now >= f.healAt) {
+                f.healAt = now + 2000;
+                if (lady.getHealth() < max) {
+                    lady.setHealth(Math.min(max, lady.getHealth() + max * roseCfg("bush-heal-percent", 1.0) / 100.0));
+                    Location from = bushE.getLocation().add(0, 1, 0);
+                    Vector dir = lady.getLocation().add(0, 1, 0).toVector().subtract(from.toVector());
+                    for (double t = 0; t < 1; t += 0.12) {
+                        w.spawnParticle(Particle.DUST, from.clone().add(dir.clone().multiply(t)), 1, 0, 0, 0, 0, roseDust(240, 70, 90, 1.0f));
+                    }
+                }
+            }
+            // друга фаза
+            if (!f.phase2 && lady.getHealth() <= max * 0.5) {
+                f.phase2 = true;
+                f.phase2At = now;
+                f.dashAt = now + 1500;
+                animate(lady, "attack");
+                w.playSound(lady.getLocation(), Sound.ENTITY_WARDEN_ROAR, 0.6f, 1.6f);
+                w.spawnParticle(Particle.DUST, lady.getLocation().add(0, 1, 0), 120, 2, 1, 2, 0, roseDust(200, 20, 40, 1.8f));
+                for (Player p : in) {
+                    p.sendMessage(pl.text("&#ff4a5eЛеді: &f«Тоді я сама прорубаю собі стежку.» &7(кущ кровоточить пелюстками)"));
+                }
+            }
+            // повідець: у першій фазі - біля куща, у другій - в межах арени
+            double leash = f.phase2 ? radius - 1.5 : roseCfg("guard-radius", 5);
+            if (lady.getLocation().distanceSquared(f.c) > leash * leash) {
+                lady.getPathfinder().moveTo(f.c, 1.3);
+                if (!f.phase2) {
+                    lady.setTarget(null);
+                }
+            }
+            // ціль - найближчий гравець в арені
+            Player near = null;
+            double nd = Double.MAX_VALUE;
+            for (Player p : in) {
+                if (!f.inside.contains(p.getUniqueId())) {
+                    continue;
+                }
+                double d2 = p.getLocation().distanceSquared(lady.getLocation());
+                if (d2 < nd) {
+                    nd = d2;
+                    near = p;
+                }
+            }
+            if (near != null && (f.phase2 || nd < 7 * 7)) {
+                lady.setTarget(near);
+            }
+            // широкий замах
+            double sweepR = roseCfg("sweep-radius", 5.5);
+            if (now >= f.sweepAt && near != null && nd <= sweepR * sweepR) {
+                f.sweepAt = now + (long) (roseCfg("sweep-seconds", 3) * 1000);
+                animate(lady, "attack");
+                w.playSound(lady.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.2f, 0.7f);
+                Bukkit.getScheduler().runTaskLater(pl, () -> {
+                    if (!lady.isValid()) {
+                        return;
+                    }
+                    Location lc = lady.getLocation();
+                    for (int a = 0; a < 24; a++) {
+                        double ang = Math.PI * 2 * a / 24;
+                        w.spawnParticle(Particle.SWEEP_ATTACK, lc.clone().add(Math.cos(ang) * 3, 1, Math.sin(ang) * 3), 1);
+                    }
+                    for (Player p : roseFighters(f, radius + 2)) {
+                        if (p.getLocation().distanceSquared(lc) <= sweepR * sweepR) {
+                            p.damage(roseCfg("sweep-damage", 9), lady);
+                            p.setVelocity(p.getLocation().toVector().subtract(lc.toVector()).setY(0).normalize().multiply(0.8).setY(0.35));
+                        }
+                    }
+                }, 8L);
+            }
+            // тернові пагони з-під ніг тих, хто тримається далеко
+            if (now >= f.thornAt) {
+                f.thornAt = now + (long) (roseCfg("thorn-seconds", 4) * 1000);
+                int n = 0;
+                for (Player p : in) {
+                    if (n >= 2 || !f.inside.contains(p.getUniqueId()) || p.getLocation().distanceSquared(lady.getLocation()) < 7 * 7) {
+                        continue;
+                    }
+                    n++;
+                    roseThorn(lady, p.getLocation());
+                }
+            }
+            if (f.phase2) {
+                roseDash(f, lady, near, now);
+                // терновий полон: раз за фазу
+                if (!f.prisonDone && now - f.phase2At > 4000 && near != null) {
+                    f.prisonDone = true;
+                    f.prisoner = near.getUniqueId();
+                    f.prisonAt = near.getLocation();
+                    f.prisonUntil = now + (long) (roseCfg("prison-seconds", 2.5) * 1000);
+                    w.playSound(f.prisonAt, Sound.BLOCK_VINE_STEP, 1.5f, 0.5f);
+                    near.sendActionBar(pl.text("&cТерновий полон! &7Пагони тримають тебе."));
+                }
+            }
+            // утримання в полоні
+            if (f.prisoner != null) {
+                Player pr = Bukkit.getPlayer(f.prisoner);
+                if (pr == null || now >= f.prisonUntil) {
+                    f.prisoner = null;
+                } else {
+                    Location hold = f.prisonAt.clone();
+                    hold.setYaw(pr.getLocation().getYaw());
+                    hold.setPitch(pr.getLocation().getPitch());
+                    if (pr.getLocation().distanceSquared(hold) > 0.04) {
+                        pr.teleport(hold);
+                    }
+                    for (int a = 0; a < 8; a++) {
+                        double ang = Math.PI * 2 * a / 8 + rTick * 0.3;
+                        w.spawnParticle(Particle.DUST, hold.clone().add(Math.cos(ang) * 0.6, 0.2 + (a % 4) * 0.45, Math.sin(ang) * 0.6), 1, 0, 0, 0, 0, roseDust(40, 90, 30, 1.2f));
+                    }
+                }
+            }
+            // червона стежка: світиться й ранить, поки не вицвіте
+            f.trail.removeIf(t -> t[2] < now);
+            for (double[] t : f.trail) {
+                if (rTick % 2 == 0) {
+                    w.spawnParticle(Particle.DUST, new Location(w, t[0], t[3] + 0.1, t[1]), 1, 0.25, 0, 0.25, 0, roseDust(200, 20, 40, 1.5f));
+                }
+            }
+            if (!f.trail.isEmpty()) {
+                for (Player p : in) {
+                    Location pl0 = p.getLocation();
+                    for (double[] t : f.trail) {
+                        double dx = pl0.getX() - t[0], dz = pl0.getZ() - t[1];
+                        if (dx * dx + dz * dz < 0.8 && Math.abs(pl0.getY() - t[3]) < 1.5) {
+                            if (now >= f.trailHurt.getOrDefault(p.getUniqueId(), 0L)) {
+                                f.trailHurt.put(p.getUniqueId(), now + 1000);
+                                p.damage(roseCfg("trail-damage", 2), lady);
+                                p.sendActionBar(pl.text("&cЧервона стежка пече ноги."));
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            if (second && lady.getFireTicks() > 0) {
+                lady.setFireTicks(0);
+            }
+        }
+    }
+
+    /** Секунду під ногами тремтить земля, потім б'ють пагони. */
+    private void roseThorn(org.bukkit.entity.Mob lady, Location at) {
+        Location spot = at.clone();
+        World w = spot.getWorld();
+        for (int i = 0; i < 4; i++) {
+            Bukkit.getScheduler().runTaskLater(pl, () -> w.spawnParticle(Particle.DUST, spot.clone().add(0, 0.1, 0), 18, 0.6, 0.05, 0.6, 0,
+                    roseDust(60, 110, 40, 1.3f)), i * 5L);
+        }
+        w.playSound(spot, Sound.BLOCK_ROOTED_DIRT_BREAK, 1.0f, 0.6f);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!lady.isValid()) {
+                return;
+            }
+            for (int k = 0; k < 6; k++) {
+                w.spawnParticle(Particle.DUST, spot.clone().add(0, 0.3 + k * 0.35, 0), 6, 0.35, 0.1, 0.35, 0, roseDust(40, 90, 30, 1.5f));
+            }
+            w.spawnParticle(Particle.DUST, spot.clone().add(0, 2.2, 0), 8, 0.3, 0.2, 0.3, 0, roseDust(220, 30, 50, 1.5f));
+            w.playSound(spot, Sound.BLOCK_SWEET_BERRY_BUSH_BREAK, 1.2f, 0.5f);
+            for (Player p : w.getPlayers()) {
+                if (fair(p) && p.getLocation().distanceSquared(spot) <= 1.4 * 1.4) {
+                    p.damage(roseCfg("thorn-damage", 5), lady);
+                    p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 2, false, true));
+                }
+            }
+        }, 20L);
+    }
+
+    /** Ривок крізь арену: за Леді лишається смуга пелюсток. */
+    private void roseDash(RoseFight f, org.bukkit.entity.Mob lady, Player target, long now) {
+        if (target == null || now < f.dashAt) {
+            return;
+        }
+        f.dashAt = now + (long) (roseCfg("dash-seconds", 5) * 1000);
+        Location from = lady.getLocation();
+        Vector dir = target.getLocation().toVector().subtract(from.toVector()).setY(0);
+        if (dir.lengthSquared() < 4) {
+            return;
+        }
+        double len = Math.min(dir.length() + 2, 10);
+        dir.normalize();
+        animate(lady, "attack");
+        lady.getWorld().playSound(from, Sound.ENTITY_BREEZE_JUMP, 1.0f, 0.7f);
+        long until = now + (long) (roseCfg("trail-seconds", 6) * 1000);
+        for (double t = 0; t < len; t += 0.8) {
+            Location p = from.clone().add(dir.clone().multiply(t));
+            if (p.distanceSquared(f.c) > roseCfg("arena-radius", 15) * roseCfg("arena-radius", 15)) {
+                break;
+            }
+            f.trail.add(new double[]{p.getX(), p.getZ(), until, from.getY()});
+        }
+        lady.setVelocity(dir.clone().multiply(Math.min(2.2, 0.35 * len)).setY(0.25));
+    }
+
+    /** Кущ в'яне; якщо Леді переможено - вона розсипається пелюстками. */
+    private void roseWither(RoseFight f, boolean defeated) {
+        Entity bush = f.bush == null ? null : Bukkit.getEntity(f.bush);
+        World w = f.c.getWorld();
+        if (bush != null && bush.isValid()) {
+            animate(bush, "wither");
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                live.remove(bush.getUniqueId());
+                bush.remove();
+            }, 24L);
+        }
+        w.spawnParticle(Particle.DUST, f.c.clone().add(0, 1, 0), 60, 1.2, 0.8, 1.2, 0, roseDust(120, 40, 50, 1.4f));
+        w.playSound(f.c, Sound.BLOCK_AZALEA_LEAVES_BREAK, 1.2f, 0.5f);
+        if (defeated) {
+            for (Player p : roseFighters(f, roseCfg("arena-radius", 15) + 20)) {
+                p.sendMessage(pl.text("&#ff4a5eЛеді: &f«Стежка... нарешті... закінчилася.» &7Вона розсипається пелюстками, кущ в'яне."));
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onRoseDeath(EntityDeathEvent e) {
+        UUID u = e.getEntity().getUniqueId();
+        RoseFight f = roseFights.remove(u);
+        if (f != null) {
+            animate(e.getEntity(), "vanish");
+            Location l = e.getEntity().getLocation();
+            l.getWorld().spawnParticle(Particle.DUST, l.clone().add(0, 1, 0), 150, 0.8, 1.2, 0.8, 0, roseDust(220, 30, 50, 1.8f));
+            roseWither(f, true);
+            if (ThreadLocalRandom.current().nextDouble() * 100 < roseCfg("sword-chance", 10)) {
+                ItemStack sw = new ItemStack(Material.IRON_SWORD);
+                org.bukkit.inventory.meta.ItemMeta m = sw.getItemMeta();
+                m.displayName(pl.text("&#ff4a5eМеч Леді Трояндового Куща").decoration(net.kyori.adventure.text.format.TextDecoration.ITALIC, false));
+                m.lore(List.of(pl.text("&8&oЛезо обплетене тереном, що не в'яне."), pl.text("&7Ним колись прорубали червону стежку.")));
+                m.addEnchant(org.bukkit.enchantments.Enchantment.SHARPNESS, 3, true);
+                m.addEnchant(org.bukkit.enchantments.Enchantment.UNBREAKING, 3, true);
+                sw.setItemMeta(m);
+                e.getDrops().add(sw);
+                for (Player p : roseFighters(f, 40)) {
+                    p.sendMessage(pl.text("&#ff4a5eНа землі лишився її меч."));
+                }
+            }
+            return;
+        }
+        // зрубали кущ: Леді більше не лікується
+        for (RoseFight rf : roseFights.values()) {
+            if (u.equals(rf.bush)) {
+                rf.bush = null;
+                Location l = e.getEntity().getLocation();
+                l.getWorld().playSound(l, Sound.BLOCK_AZALEA_LEAVES_BREAK, 1.2f, 0.5f);
+                for (Player p : roseFighters(rf, roseCfg("arena-radius", 15) + 6)) {
+                    p.sendMessage(pl.text("&7Кущ зрубано. &#ff4a5eЛеді &7більше не черпає з нього сили."));
+                }
+                e.getDrops().clear();
+            }
+        }
+    }
+
+    /** Кущ і Леді не ранять одне одного і не зачіпають кущ замахом. */
+    @EventHandler(ignoreCancelled = true)
+    public void onRoseFriendly(EntityDamageByEntityEvent e) {
+        if (roseFights.containsKey(e.getDamager().getUniqueId())) {
+            for (RoseFight f : roseFights.values()) {
+                if (e.getEntity().getUniqueId().equals(f.bush)) {
+                    e.setCancelled(true);
+                }
+            }
+        }
+    }
+
     // ---------------- 0.26: Грозовий Блукач ----------------
     private final Map<UUID, Integer> stormUnder = new HashMap<>();
     private final Map<UUID, Long> stormBoltAt = new HashMap<>();
@@ -2731,6 +3195,44 @@ final class Creatures implements Listener {
 
     /** Готові вороги, які адмін створює однією командою. */
     private Def preset(String id) {
+        if (id.equals("rose_lady")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = "&#ff4a5eЛеді Трояндового Куща";
+            d.type = "ZOMBIE";
+            d.behavior = "aggressive";
+            d.boss = true;
+            d.health = 300;
+            d.damage = 9;
+            d.armor = 8;
+            d.speed = 0.26;
+            d.xp = 250;
+            d.noBurn = true;
+            d.rose = true;
+            d.model = "lady_rose";
+            d.voice = "ambient=entity.allay.ambient_without_item:0.4;hurt=entity.player.hurt_sweet_berry_bush:0.8;death=block.azalea_leaves.break:1.0";
+            d.sayAttack = new ArrayList<>(List.of("&#ff4a5e*ніхто не пройде до мого куща*", "&#ff4a5e*червона стежка ще не скінчилася*", "&#ff4a5e*ліс тримає мене... і тебе втримає*"));
+            d.sayDeath = new ArrayList<>(List.of("&#ff4a5e*нарешті тиша*"));
+            d.drops.add(Drop.parse("100|2|4||ROSE_BUSH||"));
+            d.drops.add(Drop.parse("60|1|2||DIAMOND||"));
+            d.drops.add(Drop.parse("100|6|12||GOLD_INGOT||"));
+            d.drops.removeIf(java.util.Objects::isNull);
+            return d;
+        }
+        if (id.equals("rose_bush")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = "&#3a8a3aТрояндовий Кущ";
+            d.type = "ZOMBIE";
+            d.behavior = "guard";
+            d.health = 80;
+            d.armor = 6;
+            d.speed = 0;
+            d.xp = 0;
+            d.noBurn = true;
+            d.model = "rose_bush";
+            return d;
+        }
         if (id.equals("storm_wanderer")) {
             Def d = new Def();
             d.id = id;
@@ -3040,7 +3542,7 @@ final class Creatures implements Listener {
                 continue;
             }
             runPhases(mob, d);
-            if ((d.boss || bars.containsKey(id)) && pl.getConfig().getBoolean("creatures.boss-ai.enabled", true)) {
+            if ((d.boss || bars.containsKey(id)) && !d.rose && pl.getConfig().getBoolean("creatures.boss-ai.enabled", true)) {
                 bossBrain(mob, d);
             }
             String abil = abilOverride.getOrDefault(id, d.abilities);
@@ -5289,12 +5791,12 @@ final class Creatures implements Listener {
             }
             case "preset" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara|storm_wanderer> §7- створити готового ворога (перезаписує, якщо вже є)");
+                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara|storm_wanderer|rose_lady|rose_bush> §7- створити готового ворога (перезаписує, якщо вже є)");
                     return true;
                 }
                 Def d = preset(a[1].toLowerCase(Locale.ROOT));
                 if (d == null) {
-                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara, storm_wanderer");
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara, storm_wanderer, rose_lady, rose_bush");
                     return true;
                 }
                 defs.put(d.id, d);
@@ -5308,6 +5810,27 @@ final class Creatures implements Listener {
                     return true;
                 }
                 openSpawners(p);
+                return true;
+            }
+            case "rose" -> {
+                // /mizkoprav rose <x> <y> <z> <світ> [гравець] - Печать Виклику Леді (QuestGlyphs кличе з консолі)
+                Location at = null;
+                Player by = null;
+                if (a.length >= 5) {
+                    World w = Bukkit.getWorld(a[4]);
+                    if (w != null) {
+                        at = new Location(w, intOf(a[1], 0), intOf(a[2], 64), intOf(a[3], 0));
+                    }
+                    by = a.length >= 6 ? Bukkit.getPlayerExact(a[5]) : null;
+                } else if (s instanceof Player p) {
+                    at = p.getLocation().getBlock().getLocation();
+                    by = p;
+                }
+                if (at == null) {
+                    s.sendMessage("§e/mizkoprav rose [x y z світ [гравець]] §7- покликати Леді Трояндового Куща (кущ, арена, бос)");
+                    return true;
+                }
+                s.sendMessage(roseSummon(at, by) ? "§aКущ проростає." : "§cНе вдалося: поруч уже є бій з Леді.");
                 return true;
             }
             case "spawn" -> {

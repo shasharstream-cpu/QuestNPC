@@ -180,7 +180,7 @@ final class MagicItems {
             return new ItemStack(c.vanilla, Math.max(1, Math.min(c.vanilla.getMaxStackSize(), amount)));
         }
         ItemStack it = base(Material.PAPER, "comp", c.id, "comp_" + c.id, c.color + c.title,
-                List.of("&8&o" + c.flavor, (c.id.startsWith("mara_") ? "&8Трофей Мари: компонент тіньових заклинань." : c.id.startsWith("storm_") ? "&8Трофей Грозового Блукача: компонент громових заклинань." : "&8Трофей іллагерів: компонент сильних заклинань."), "&8Клади в Сумочку компонентів."), 64);
+                List.of("&8&o" + c.flavor, (c.id.startsWith("mara_") ? "&8Трофей Мари: компонент тіньових заклинань." : c.id.startsWith("storm_") ? "&8Трофей Грозового Блукача: компонент громових заклинань." : c.id.startsWith("lady_") ? "&8Трофей Леді Трояндового Куща. Колись із неї зроблять іншу печать." : "&8Трофей іллагерів: компонент сильних заклинань."), "&8Клади в Сумочку компонентів."), 64);
         it.setAmount(Math.max(1, amount));
         return it;
     }

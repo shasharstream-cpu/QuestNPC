@@ -37,7 +37,9 @@ enum Comp {
     STORM_LINK("storm_link", "Ланка Грозового Ланцюга", "&#ffe680", null,
             "Мідна, досі тріщить іскрами."),
     STORM_CLOUD("storm_cloud", "Клапоть Грозової Хмари", "&#9aa6c0", null,
-            "Мокрий, важкий і тихо гуркоче.");
+            "Мокрий, важкий і тихо гуркоче."),
+    LADY_ROSE("lady_rose", "Червона Троянда Леді", "&#ff4a5e", null,
+            "Не в'яне. Колеться, якщо тримати не так.");
 
     final String id;
     final String title;

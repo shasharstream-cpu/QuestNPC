@@ -23,7 +23,7 @@ MAGIC = os.path.join(ROOT, "resourcepack", "assets", "questmagic")
 # Печаті (так само в коді, Seals.ALL): id і назва для Bedrock
 SEALS = [("thurisaz", "Печать Турисаз"), ("raidho", "Печать Райдо"), ("perthro", "Печать Перто"), ("algiz", "Печать Альгіз"),
          ("wisteria", "Печать Вістерії"), ("isa", "Печать Іси"), ("ehwaz", "Печать Ехваз"), ("jera", "Печать Йери"),
-         ("ingwaz", "Печать Інгваз")]
+         ("ingwaz", "Печать Інгваз"), ("rose", "Печать Виклику Леді Трояндового Куща")]
 
 # Стан jigsaw для кожної меблі (так само в коді аддона, Bedrock.FAKE)
 FURNITURE = [
@@ -274,8 +274,8 @@ def main():
               open(os.path.join(RP, "textures", "item_texture.json"), "w"), indent=2)
     ns = uuid.UUID("3b7d2a91-5c4e-4f1a-8e2d-9a6b1c0d7f22")
     json.dump({"format_version": 2, "header": {"name": "QuestGlyphs", "description": "Гліфи, аметисти, шкатулка й станції QuestGlyphs для Bedrock (Geyser)",
-               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 10], "min_engine_version": [1, 21, 0]},
-               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 10]}]},
+               "uuid": str(uuid.uuid5(ns, "header")), "version": [1, 0, 11], "min_engine_version": [1, 21, 0]},
+               "modules": [{"type": "resources", "uuid": str(uuid.uuid5(ns, "module")), "version": [1, 0, 11]}]},
               open(os.path.join(RP, "manifest.json"), "w"), indent=2, ensure_ascii=False)
     Image.open(os.path.join(RP, "textures", "items", "concentrator.png")).resize((128, 128), Image.LANCZOS).save(os.path.join(RP, "pack_icon.png"))
     with zipfile.ZipFile(os.path.join(OUT, "QuestGlyphs-Bedrock.mcpack"), "w", zipfile.ZIP_DEFLATED) as z:

@@ -86,6 +86,22 @@ creatures:
     skip-plugin-items: true   # не красти предмети інших плагінів (наплічники, магія, квестові речі)
     never-steal: []           # ще матеріали, яких не чіпати, напр. [DIAMOND, NETHERITE_INGOT]
                               # (голови гравців, шалкери, торбинки й ендер-скрині не краде ніколи)
+  rose:                  # 0.27: Леді Трояндового Куща (Печать Виклику з QuestGlyphs або /mizkoprav rose)
+    arena-radius: 15     # колюча огорожа: вийти можна, але колючки ранять
+    thorn-fence-damage: 4
+    guard-radius: 5      # у першій фазі не відходить від куща далі
+    sweep-radius: 5.5    # широкий замах
+    sweep-damage: 9
+    sweep-seconds: 3
+    thorn-seconds: 4     # тернові пагони з-під ніг тих, хто далі 7 блоків
+    thorn-damage: 5
+    dash-seconds: 5      # друга фаза: ривок і червона стежка
+    trail-seconds: 6
+    trail-damage: 2
+    prison-seconds: 2.5  # терновий полон, раз за фазу
+    bush-heal-percent: 1 # кущ лікує Леді на стільки % раз на 2 с
+    empty-seconds: 60    # стільки секунд в арені нікого - кущ в'яне, Леді йде
+    sword-chance: 10     # шанс, що лишить свій меч
   storm:                 # 0.26: Грозовий Блукач (/mizkoprav preset storm_wanderer), сигіл Турисаз
     radius: 3.5          # радіус дощу під його плащем-хмарою
     shock: 1             # шкода струмом за першу секунду під дощем
