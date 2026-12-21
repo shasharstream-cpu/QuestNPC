@@ -176,7 +176,7 @@ final class Creatures implements Listener {
         boolean mara;
         /** 0.26: грозовий блукач - під плащем-хмарою дощ б'є струмом, кличе блискавку; ланцюги можна розірвати. */
         boolean storm;
-        /** 0.27: Леді Трояндового Куща - бос-вартова з Печаті Виклику (кущ, арена, дві фази). */
+        /** 0.27: Дівча Трояндового Куща - бос-вартова з Печаті Виклику (кущ, арена, дві фази). */
         boolean rose;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
@@ -1943,7 +1943,7 @@ final class Creatures implements Listener {
     }
 
 
-    // ---------------- 0.27: Леді Трояндового Куща (Печать Виклику) ----------------
+    // ---------------- 0.27: Дівча Трояндового Куща (Печать Виклику) ----------------
     /** Бій з Леді: центр арени, кущ, фаза, таймери, червона стежка. Ключ - UUID Леді. */
     private static final class RoseFight {
         Location c;
@@ -1989,7 +1989,7 @@ final class Creatures implements Listener {
         return out;
     }
 
-    /** Печать Виклику: кущ проростає, колючки замикають арену, за кілька секунд з бутона виходить Леді. */
+    /** Печать Виклику: кущ проростає, колючки замикають арену, за кілька секунд з бутона виходить Дівча. */
     boolean roseSummon(Location at, Player by) {
         List<Location> busy = new ArrayList<>(rosePending);
         for (RoseFight f : roseFights.values()) {
@@ -1998,7 +1998,7 @@ final class Creatures implements Listener {
         for (Location bc : busy) {
             if (bc.getWorld() == at.getWorld() && bc.distanceSquared(at) < 40 * 40) {
                 if (by != null) {
-                    by.sendMessage(pl.text("&7Тут уже росте трояндовий кущ. Спершу розберіться з Леді."));
+                    by.sendMessage(pl.text("&7Тут уже росте трояндовий кущ. Спершу розберіться з Дівчам."));
                 }
                 return false;
             }
@@ -2293,7 +2293,7 @@ final class Creatures implements Listener {
             "death", List.of("Стежка... нарешті... закінчилася.", "Хто ж буде наступним у цьому сні?.."));
 
     private String roseName() {
-        return pl.getConfig().getString("creatures.rose.name", "&#ff4a5eЛеді Трояндового Куща");
+        return pl.getConfig().getString("creatures.rose.name", "&#ff4a5eДівча Трояндового Куща");
     }
 
     private String roseLine(String key) {
@@ -2523,7 +2523,7 @@ final class Creatures implements Listener {
                 Location l = e.getEntity().getLocation();
                 l.getWorld().playSound(l, Sound.BLOCK_AZALEA_LEAVES_BREAK, 1.2f, 0.5f);
                 for (Player p : roseFighters(rf, roseCfg("arena-radius", 15) + 6)) {
-                    p.sendMessage(pl.text("&7Кущ зрубано. &#ff4a5eЛеді &7більше не черпає з нього сили."));
+                    p.sendMessage(pl.text("&7Кущ зрубано. &#ff4a5eДівча &7більше не черпає з нього сили."));
                 }
                 e.getDrops().clear();
             }
@@ -3338,7 +3338,7 @@ final class Creatures implements Listener {
         if (id.equals("rose_lady")) {
             Def d = new Def();
             d.id = id;
-            d.name = pl.getConfig().getString("creatures.rose.name", "&#ff4a5eЛеді Трояндового Куща");
+            d.name = pl.getConfig().getString("creatures.rose.name", "&#ff4a5eДівча Трояндового Куща");
             d.type = "ZOMBIE";
             d.behavior = "aggressive";
             d.boss = true;
@@ -5965,10 +5965,10 @@ final class Creatures implements Listener {
                     by = p;
                 }
                 if (at == null) {
-                    s.sendMessage("§e/mizkoprav rose [x y z світ [гравець]] §7- покликати Леді Трояндового Куща (кущ, арена, бос)");
+                    s.sendMessage("§e/mizkoprav rose [x y z світ [гравець]] §7- покликати Дівча Трояндового Куща (кущ, арена, бос)");
                     return true;
                 }
-                s.sendMessage(roseSummon(at, by) ? "§aКущ проростає." : "§cНе вдалося: поруч уже є бій з Леді.");
+                s.sendMessage(roseSummon(at, by) ? "§aКущ проростає." : "§cНе вдалося: поруч уже є бій з Дівчам.");
                 return true;
             }
             case "spawn" -> {

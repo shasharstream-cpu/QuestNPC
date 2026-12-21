@@ -152,9 +152,10 @@ magic:
     rose_lady:
       sigil: algiz
       chance: 25
-      extra: ["lady_rose:100"]   # Червона Троянда Леді - завжди
-  lady-sword:                    # Меч Леді Трояндового Куща (/magic give lady-sword [гравець])
-    drop-chance: 10              # шанс, що Леді лишить меч
+      extra: ["lady_rose:100"]   # Червона Троянда Дівчати - завжди
+  lady-sword:                    # Меч Дівчати Трояндового Куща (/magic give lady-sword [гравець])
+    drop-chance: 4               # шанс, що Дівча лишить меч
+    durability: 900              # міцність (залізний 250, алмазний 1561); лагодження не лягає
     bleed-damage: 1              # терен: рана кровить 3 с по стільки
     lifesteal: 0.15              # у парі з трояндою: частка шкоди, що повертається здоров'ям
     lifesteal-max: 2

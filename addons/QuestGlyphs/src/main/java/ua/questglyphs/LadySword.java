@@ -31,7 +31,7 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 /**
- * Меч Леді Трояндового Куща. Сам по собі: терен (рана кровить 3 с). У парі з Червоною Трояндою Леді в другій руці:
+ * Меч Дівчати Трояндового Куща. Сам по собі: терен (рана кровить 3 с). У парі з Червоною Трояндою Дівчати в другій руці:
  * вампіризм, ПКМ - Червона стежка (ривок, пелюстки ранять ворогів), Shift+ПКМ - Терновий полон.
  * Леді лишає його з шансом magic.lady-sword.drop-chance. Налаштування - magic.lady-sword.*.
  */
@@ -215,7 +215,30 @@ final class LadySword implements Listener {
         return true;
     }
 
-    /** Леді лишає меч із шансом. */
+    /** Лагодження на меч не лягає: ні на ковадлі, ні на столі зачарувань, ні досвідом. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onAnvil(org.bukkit.event.inventory.PrepareAnvilEvent e) {
+        ItemStack r = e.getResult();
+        if (r != null && isSword(r) && r.containsEnchantment(org.bukkit.enchantments.Enchantment.MENDING)) {
+            e.setResult(null);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onEnchant(org.bukkit.event.enchantment.EnchantItemEvent e) {
+        if (isSword(e.getItem())) {
+            e.getEnchantsToAdd().remove(org.bukkit.enchantments.Enchantment.MENDING);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onMend(org.bukkit.event.player.PlayerItemMendEvent e) {
+        if (isSword(e.getItem())) {
+            e.setCancelled(true);
+        }
+    }
+
+    /** Дівча лишає меч із шансом. */
     @EventHandler(priority = EventPriority.HIGH)
     public void onLadyDeath(EntityDeathEvent e) {
         String def = e.getEntity().getPersistentDataContainer().get(new org.bukkit.NamespacedKey("questnpc", "creature"),
@@ -223,7 +246,7 @@ final class LadySword implements Listener {
         if (!"rose_lady".equals(def) || e.getEntity().getKiller() == null) {
             return;
         }
-        if (java.util.concurrent.ThreadLocalRandom.current().nextDouble() * 100 < cfg("drop-chance", 10)) {
+        if (java.util.concurrent.ThreadLocalRandom.current().nextDouble() * 100 < cfg("drop-chance", 4)) {
             e.getDrops().add(m.items.ladySword());
             for (Player p : e.getEntity().getWorld().getPlayers()) {
                 if (p.getLocation().distanceSquared(e.getEntity().getLocation()) < 40 * 40) {

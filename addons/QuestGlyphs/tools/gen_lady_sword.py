@@ -1,4 +1,4 @@
-"""Меч Леді Трояндового Куща 16x16: довге лезо навскіс, обвите тереном, троянда на гарді. python3 gen_lady_sword.py"""
+"""Меч Дівчати Трояндового Куща 16x16: довге лезо навскіс, обвите тереном, троянда на гарді. python3 gen_lady_sword.py"""
 import os, json
 from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
