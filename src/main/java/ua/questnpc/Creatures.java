@@ -1988,6 +1988,7 @@ final class Creatures implements Listener {
         long outSince;
         long warnAt;
         long shieldOffUntil;
+        long hitAt;
         boolean airborne;
     }
 
@@ -2135,7 +2136,7 @@ final class Creatures implements Listener {
         f.chosen = p.getUniqueId();
         f.chosenName = p.getName();
         f.c = c;
-        f.r = valkCfg("ring-radius", 10);
+        f.r = valkCfg("ring-radius", 16);
         long t0 = System.currentTimeMillis();
         f.startAt = t0 + delayMs;
         f.thrustAt = f.startAt;
@@ -2218,6 +2219,18 @@ final class Creatures implements Listener {
         valkDuels.remove(f.valk);
     }
 
+    /** Висота землі під точкою кола (шукаємо поруч із висотою центру, щоб не вилізти на дах чи в печеру). */
+    private static double valkGround(World w, double x, double y0, double z) {
+        int bx = (int) Math.floor(x), bz = (int) Math.floor(z), by = (int) Math.floor(y0);
+        for (int dy = 4; dy >= -6; dy--) {
+            Block b = w.getBlockAt(bx, by + dy, bz);
+            if (b.getType().isSolid() && !b.getRelative(0, 1, 0).getType().isSolid()) {
+                return by + dy + 1;
+            }
+        }
+        return y0;
+    }
+
     private void tickValk() {
         vTick++;
         if (vTick % 4 == 0) {
@@ -2242,12 +2255,17 @@ final class Creatures implements Listener {
                 valkLeave(f, null);
                 continue;
             }
-            // світлове коло
-            double gy = f.c.getY() + 0.2;
-            for (int a = 0; a < 36; a++) {
-                double ang = Math.PI * 2 * a / 36 + vTick * 0.02;
-                w.spawnParticle(Particle.DUST, f.c.getX() + Math.cos(ang) * f.r, gy, f.c.getZ() + Math.sin(ang) * f.r, 1, 0, 0.15, 0, 0,
-                        sunDust(1.3f));
+            // світлове коло: точки по рельєфу, щільно, і світлові стовпчики, щоб межу було видно здалеку
+            int pts = (int) Math.max(48, f.r * 6);
+            for (int a = 0; a < pts; a++) {
+                double ang = Math.PI * 2 * a / pts + vTick * 0.01;
+                double x = f.c.getX() + Math.cos(ang) * f.r;
+                double z = f.c.getZ() + Math.sin(ang) * f.r;
+                double y = valkGround(w, x, f.c.getY(), z);
+                w.spawnParticle(Particle.DUST, x, y + 0.15, z, 1, 0, 0.05, 0, 0, sunDust(2.0f));
+                if (a % 8 == (int) (vTick % 8)) {
+                    w.spawnParticle(Particle.END_ROD, x, y + 0.2, z, 1, 0, 0.6, 0, 0.0);
+                }
             }
             if (vTick % 4 == 0) {
                 w.spawnParticle(Particle.END_ROD, v.getLocation().add(0, 1.6, 0), 2, 0.4, 0.5, 0.4, 0.01);
@@ -2260,13 +2278,20 @@ final class Creatures implements Listener {
             v.getPersistentDataContainer().set(keyProvoked, PersistentDataType.BYTE, (byte) 1);
             Location pl0 = p.getLocation();
             double dc = Math.hypot(pl0.getX() - f.c.getX(), pl0.getZ() - f.c.getZ());
-            if (dc > f.r + 0.5) {
+            if (dc > f.r + 0.5 && now - f.hitAt < 2500) {
+                // вибило її ударом - не рахуємо втечею, м'яко повертаємо в коло
+                f.outSince = 0;
+                Vector back = f.c.toVector().subtract(pl0.toVector()).setY(0);
+                if (back.lengthSquared() > 1e-4) {
+                    p.setVelocity(p.getVelocity().add(back.normalize().multiply(0.35)));
+                }
+            } else if (dc > f.r + 0.5) {
                 if (f.outSince == 0) {
                     f.outSince = now;
                 }
-                long left = 3 - (now - f.outSince) / 1000;
+                long left = (long) valkCfg("leave-seconds", 6) - (now - f.outSince) / 1000;
                 p.sendActionBar(pl.text("&#ffe08aПовернись у коло! &7" + Math.max(0, left) + " с"));
-                if (now - f.outSince > valkCfg("leave-seconds", 3) * 1000) {
+                if (now - f.outSince > valkCfg("leave-seconds", 6) * 1000) {
                     valkLeave(f, "flee");
                     continue;
                 }
@@ -2372,8 +2397,9 @@ final class Creatures implements Listener {
             double along = rel.dot(dir);
             double side = rel.clone().subtract(dir.clone().multiply(along)).length();
             if (along > 0 && along <= len + 0.4 && side <= 1.2 && v.hasLineOfSight(p)) {
+                f.hitAt = System.currentTimeMillis();
                 p.damage(valkDmg(f, "thrust-damage", 8), v);
-                p.setVelocity(p.getVelocity().add(dir.clone().multiply(0.45).setY(0.18)));
+                p.setVelocity(p.getVelocity().add(dir.clone().multiply(0.2).setY(0.1)));
             }
         }, 6L);
     }
@@ -2395,8 +2421,9 @@ final class Creatures implements Listener {
                     dir.normalize();
                 }
                 boolean had = p.isBlocking();
+                f.hitAt = System.currentTimeMillis();
                 p.damage(valkDmg(f, "bash-damage", 4), v);
-                p.setVelocity(dir.multiply(1.25).setY(0.42));
+                p.setVelocity(dir.multiply(0.75).setY(0.3));
                 p.setCooldown(Material.SHIELD, (int) (valkCfg("shield-break-seconds", 5) * 20));
                 if (had) {
                     p.clearActiveItem();
@@ -2468,8 +2495,9 @@ final class Creatures implements Listener {
                 if (out.lengthSquared() < 1e-4) {
                     out = new Vector(0.3, 0, 0);
                 }
+                f.hitAt = System.currentTimeMillis();
                 p.damage(valkDmg(f, "dive-damage", 11), v);
-                p.setVelocity(out.normalize().multiply(0.8).setY(0.5));
+                p.setVelocity(out.normalize().multiply(0.5).setY(0.4));
             }
         }, 26L);
     }
