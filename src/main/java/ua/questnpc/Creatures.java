@@ -178,6 +178,8 @@ final class Creatures implements Listener {
         boolean storm;
         /** 0.27: Дівча Трояндового Куща - бос-вартова з Печаті Виклику (кущ, арена, дві фази). */
         boolean rose;
+        /** 0.28: Заблудлий - житель замеленого села: питає дорогу, іде за світлом, тане біля багаття чи дзвона. */
+        boolean lost;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -249,6 +251,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMara, 46L, 4L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickStorm, 47L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickRose, 48L, 5L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickLost, 49L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickVoice, 45L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
@@ -429,6 +432,7 @@ final class Creatures implements Listener {
                 d.mara = s.getBoolean("mara", false);
                 d.storm = s.getBoolean("storm", false);
                 d.rose = s.getBoolean("rose", false);
+                d.lost = s.getBoolean("lost", false);
                 d.naturalCave = s.getBoolean("natural.cave", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
@@ -554,6 +558,7 @@ final class Creatures implements Listener {
             y.set(b + "mara", d.mara ? Boolean.TRUE : null);
             y.set(b + "storm", d.storm ? Boolean.TRUE : null);
             y.set(b + "rose", d.rose ? Boolean.TRUE : null);
+            y.set(b + "lost", d.lost ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -1520,6 +1525,443 @@ final class Creatures implements Listener {
         Def d = did == null ? null : defs.get(did);
         if (d != null && !d.voice.isBlank()) {
             voice(e.getEntity(), d, "death", 1.2f);
+        }
+    }
+
+    // ---------------- 0.28: Заблудлий (житель замеленого села) ----------------
+    /** Стан кожного Заблудлого: 0 - стоїть/питає, 1 - іде за світлом, 2 - загубився, 3 - тане. */
+    private static final class LostState {
+        int mode;
+        UUID guide;
+        long darkSince, lostUntil, askAt, sayAt, breathAt, lureAt, blinkAt;
+        boolean hurtLately;
+    }
+    private final Map<UUID, LostState> lostStates = new HashMap<>();
+    private long lTick;
+
+    private static final Map<String, List<String>> LOST_LINES = Map.of(
+            "ask", List.of("Ви не бачили дороги додому?", "Тут було село. Я певен, тут було село.", "Котра година? Мене, мабуть, уже шукають."),
+            "follow", List.of("Світло... Ви знаєте дорогу?", "Я піду за вами. Тільки не гасіть його."),
+            "walk", List.of("Холодно... вже не так холодно.", "Тут мав бути млин. Чи то було раніше?", "Не поспішайте. Сніг глибокий."),
+            "lost", List.of("Де ви?.. Тут знову тільки сніг.", "Світло зникло. Я знову не бачу дороги."),
+            "thaw", List.of("Тепло... Я вдома.", "Дзвін... я чую дзвін. Дякую вам."),
+            "hurt", List.of("За що?..", "Я лише шукав дорогу!"),
+            "dawn", List.of("Ранок... Я знову не дійшов.", "Сонце... треба йти, поки не розтанув слід."),
+            "death", List.of("Холодно... вже не холодно.", "Може, звідси видно дім..."));
+
+    private String lostName() {
+        return pl.getConfig().getString("creatures.lost.name", "&#bfe8ffЗаблудлий");
+    }
+
+    private double lostCfg(String k, double def) {
+        return pl.getConfig().getDouble("creatures.lost." + k, def);
+    }
+
+    private void lostSay(Entity mob, String key, double r) {
+        List<String> l = pl.getConfig().getStringList("creatures.lost.lines." + key);
+        if (l.isEmpty()) {
+            l = LOST_LINES.getOrDefault(key, List.of("..."));
+        }
+        String msg = lostName() + ": &7&o«" + l.get(ThreadLocalRandom.current().nextInt(l.size())) + "»";
+        for (Player p : mob.getWorld().getPlayers()) {
+            if (p.getLocation().distanceSquared(mob.getLocation()) <= r * r) {
+                p.sendMessage(pl.text(msg));
+            }
+        }
+    }
+
+    private static boolean holdsLight(Player p) {
+        for (ItemStack it : new ItemStack[]{p.getInventory().getItemInMainHand(), p.getInventory().getItemInOffHand()}) {
+            if (it == null) {
+                continue;
+            }
+            String n = it.getType().name();
+            if (n.endsWith("TORCH") || n.endsWith("LANTERN") || n.endsWith("CANDLE") || n.equals("GLOWSTONE")
+                    || n.equals("SHROOMLIGHT") || n.equals("CAMPFIRE") || n.equals("SOUL_CAMPFIRE")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Багаття, що горить, або дзвін поруч - це «дім». */
+    private static boolean nearHome(Location c, int r) {
+        World w = c.getWorld();
+        for (int x = -r; x <= r; x++) {
+            for (int y = -2; y <= 2; y++) {
+                for (int z = -r; z <= r; z++) {
+                    Block b = w.getBlockAt(c.getBlockX() + x, c.getBlockY() + y, c.getBlockZ() + z);
+                    Material t = b.getType();
+                    if (t == Material.BELL) {
+                        return true;
+                    }
+                    if ((t == Material.CAMPFIRE || t == Material.SOUL_CAMPFIRE)
+                            && b.getBlockData() instanceof org.bukkit.block.data.type.Campfire cf && cf.isLit()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void tickLost() {
+        lTick++;
+        long now = System.currentTimeMillis();
+        for (UUID u : new ArrayList<>(live)) {
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof org.bukkit.entity.Mob mob) || !mob.isValid() || !isDef(mob, d -> d.lost)) {
+                continue;
+            }
+            LostState st = lostStates.computeIfAbsent(u, k -> new LostState());
+            if (st.mode == 3) {
+                continue;
+            }
+            Location c = mob.getLocation();
+            World w = c.getWorld();
+            w.spawnParticle(Particle.SNOWFLAKE, c.clone().add(0, 1.2, 0), 2, 0.35, 0.6, 0.35, 0.01);
+            // під ногами вода береться кригою
+            Block under = c.clone().add(0, -0.5, 0).getBlock();
+            if (under.getType() == Material.WATER && under.getRelative(0, 1, 0).getType().isAir()
+                    && under.getBlockData() instanceof org.bukkit.block.data.Levelled lv && lv.getLevel() == 0) {
+                under.setType(Material.FROSTED_ICE);
+            }
+            // світанок застав - розсипається (лише ті, що прийшли самі)
+            long tm = w.getTime();
+            if (natural.contains(u) && w.getEnvironment() == World.Environment.NORMAL && (tm > 23500 || tm < 12500)
+                    && pl.getConfig().getBoolean("creatures.lost.dawn-crumble", true)) {
+                lostCrumble(mob, "dawn");
+                continue;
+            }
+            boolean hostile = mob.getPersistentDataContainer().has(keyProvoked, PersistentDataType.BYTE);
+            if (hostile) {
+                st.mode = 0;
+                st.guide = null;
+                lostFight(mob, st, now);
+                continue;
+            }
+            Player guide = st.guide == null ? null : Bukkit.getPlayer(st.guide);
+            if (st.mode == 1) {
+                if (guide == null || !guide.isOnline() || guide.getWorld() != w || !fair(guide)
+                        || guide.getLocation().distanceSquared(c) > Math.pow(lostCfg("follow-range", 18), 2)) {
+                    lostLose(mob, st, now);
+                    continue;
+                }
+                if (holdsLight(guide)) {
+                    st.darkSince = 0;
+                } else if (st.darkSince == 0) {
+                    st.darkSince = now;
+                } else if (now - st.darkSince > lostCfg("dark-seconds", 4) * 1000) {
+                    lostLose(mob, st, now);
+                    continue;
+                }
+                if (nearHome(c, 3)) {
+                    lostThaw(mob, st, guide);
+                    continue;
+                }
+                if (guide.getLocation().distanceSquared(c) > 2.6 * 2.6) {
+                    mob.getPathfinder().moveTo(guide, 1.15);
+                } else {
+                    mob.getPathfinder().stopPathfinding();
+                    mob.lookAt(guide);
+                }
+                if (lTick % 2 == 0) {
+                    w.spawnParticle(Particle.DUST, c.clone().add(0, 0.9, 0), 2, 0.2, 0.2, 0.2, 0,
+                            new Particle.DustOptions(org.bukkit.Color.fromRGB(150, 230, 255), 1.1f));
+                }
+                if (now > st.sayAt) {
+                    st.sayAt = now + 30000 + ThreadLocalRandom.current().nextInt(20000);
+                    lostSay(mob, "walk", 16);
+                }
+                continue;
+            }
+            if (st.mode == 2) {
+                if (now < st.lostUntil) {
+                    mob.getPathfinder().stopPathfinding();
+                    continue;
+                }
+                st.mode = 0;
+            }
+            // стоїть і питає дорогу; світло в руці гравця - і він іде слідом
+            Player near = null;
+            double bd = Math.pow(lostCfg("notice-range", 10), 2);
+            for (Player p : w.getPlayers()) {
+                double dd = p.getLocation().distanceSquared(c);
+                if (dd < bd && fair(p)) {
+                    bd = dd;
+                    near = p;
+                }
+            }
+            if (near == null) {
+                continue;
+            }
+            mob.lookAt(near);
+            if (holdsLight(near)) {
+                st.mode = 1;
+                st.guide = near.getUniqueId();
+                st.darkSince = 0;
+                st.sayAt = now + 20000;
+                lostSay(mob, "follow", 16);
+                w.playSound(c, Sound.ENTITY_VILLAGER_YES, 0.6f, 0.6f);
+            } else if (now > st.askAt) {
+                st.askAt = now + (long) (lostCfg("ask-seconds", 25) * 1000);
+                lostSay(mob, "ask", 16);
+                w.playSound(c, Sound.ENTITY_VILLAGER_AMBIENT, 0.6f, 0.55f);
+            }
+        }
+        lostStates.keySet().removeIf(k -> Bukkit.getEntity(k) == null);
+    }
+
+    private static double parseChance(String v) {
+        try {
+            return Double.parseDouble(v.trim());
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private void lostLose(org.bukkit.entity.Mob mob, LostState st, long now) {
+        st.mode = 2;
+        st.guide = null;
+        st.lostUntil = now + (long) (lostCfg("lost-seconds", 6) * 1000);
+        mob.getPathfinder().stopPathfinding();
+        lostSay(mob, "lost", 16);
+        mob.getWorld().playSound(mob.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6f, 0.55f);
+    }
+
+    /** Розсипається снігом (світанок) - без нагороди. */
+    private void lostCrumble(org.bukkit.entity.Mob mob, String line) {
+        LostState st = lostStates.computeIfAbsent(mob.getUniqueId(), k -> new LostState());
+        st.mode = 3;
+        lostSay(mob, line, 16);
+        mob.setAI(false);
+        mob.setInvulnerable(true);
+        animate(mob, "vanish");
+        Location c = mob.getLocation();
+        c.getWorld().playSound(c, Sound.BLOCK_POWDER_SNOW_BREAK, 1.0f, 0.7f);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (mob.isValid()) {
+                mob.getWorld().spawnParticle(Particle.SNOWFLAKE, mob.getLocation().add(0, 1, 0), 60, 0.5, 0.8, 0.5, 0.05);
+                mob.getWorld().spawnParticle(Particle.BLOCK, mob.getLocation().add(0, 0.5, 0), 40, 0.4, 0.5, 0.4, 0,
+                        Material.SNOW_BLOCK.createBlockData());
+                mob.remove();
+            }
+        }, 12L);
+    }
+
+    /** Довели до багаття чи дзвона: тане й лишає подарунок провідникові. */
+    private void lostThaw(org.bukkit.entity.Mob mob, LostState st, Player guide) {
+        st.mode = 3;
+        mob.getPathfinder().stopPathfinding();
+        mob.setAI(false);
+        mob.setInvulnerable(true);
+        lostSay(mob, "thaw", 24);
+        animate(mob, "thaw");
+        Location c = mob.getLocation();
+        World w = c.getWorld();
+        w.playSound(c, Sound.BLOCK_BELL_RESONATE, 0.8f, 1.2f);
+        for (int i = 0; i < 6; i++) {
+            final int k = i;
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (!mob.isValid()) {
+                    return;
+                }
+                Location l = mob.getLocation();
+                l.getWorld().spawnParticle(Particle.DRIPPING_WATER, l.clone().add(0, 1.4, 0), 6, 0.3, 0.6, 0.3, 0);
+                l.getWorld().spawnParticle(Particle.END_ROD, l.clone().add(0, 1.0 + k * 0.25, 0), 3, 0.3, 0.3, 0.3, 0.01);
+            }, i * 8L);
+        }
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            Location l = mob.isValid() ? mob.getLocation() : c;
+            l.getWorld().spawnParticle(Particle.SNOWFLAKE, l.clone().add(0, 1.5, 0), 80, 0.4, 1.0, 0.4, 0.08);
+            l.getWorld().playSound(l, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.0f, 0.8f);
+            mob.remove();
+            if (guide == null || !guide.isOnline()) {
+                return;
+            }
+            ThreadLocalRandom r = ThreadLocalRandom.current();
+            List<String> rewards = pl.getConfig().getStringList("creatures.lost.thaw-rewards");
+            if (rewards.isEmpty() && !pl.getConfig().isList("creatures.lost.thaw-rewards")) {
+                rewards = List.of("40|magic give sigil isa {player}", "100|magic give comp lost_lantern {player}");
+            }
+            for (String line : rewards) {
+                String[] p = line.split("\\|", 2);
+                if (p.length == 2 && r.nextDouble() * 100 < parseChance(p[0])) {
+                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), p[1].replace("{player}", guide.getName()));
+                }
+            }
+            NamespacedKey k = new NamespacedKey(pl, "lost_guided");
+            int n = guide.getPersistentDataContainer().getOrDefault(k, PersistentDataType.INTEGER, 0) + 1;
+            guide.getPersistentDataContainer().set(k, PersistentDataType.INTEGER, n);
+            int need = (int) lostCfg("guide-title-at", 5);
+            guide.sendMessage(pl.text("&#bfe8ffЗаблудлий дійшов додому. &7Виведено: &f" + n));
+            if (n == need) {
+                guide.sendMessage(pl.text("&#bfe8ff&lТебе тепер звуть Провідником."));
+                for (String cmd : pl.getConfig().getStringList("creatures.lost.guide-title-commands")) {
+                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("{player}", guide.getName()));
+                }
+            }
+        }, 48L);
+    }
+
+    /** Розлючений: морозний подих, приманка ліхтарем, розсипається й постає за спиною. */
+    private void lostFight(org.bukkit.entity.Mob mob, LostState st, long now) {
+        if (!(mob.getTarget() instanceof Player t) || !fair(t) || t.getWorld() != mob.getWorld()) {
+            return;
+        }
+        Location c = mob.getLocation();
+        World w = c.getWorld();
+        double dist = t.getLocation().distance(c);
+        if (st.hurtLately && now > st.blinkAt && ThreadLocalRandom.current().nextDouble() < lostCfg("blink-chance", 0.35)) {
+            st.hurtLately = false;
+            st.blinkAt = now + (long) (lostCfg("blink-seconds", 8) * 1000);
+            lostBlink(mob, t);
+            return;
+        }
+        st.hurtLately = false;
+        if (dist <= lostCfg("breath-range", 5) && now > st.breathAt) {
+            st.breathAt = now + (long) (lostCfg("breath-seconds", 7) * 1000);
+            animate(mob, "breath");
+            w.playSound(c, Sound.ENTITY_PLAYER_BREATH, 1.0f, 0.5f);
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (!mob.isValid()) {
+                    return;
+                }
+                Location eye = mob.getEyeLocation();
+                Vector dir = t.getEyeLocation().toVector().subtract(eye.toVector()).normalize();
+                for (double s = 0.5; s <= 5.5; s += 0.5) {
+                    Location p = eye.clone().add(dir.clone().multiply(s));
+                    w.spawnParticle(Particle.SNOWFLAKE, p, 4, s * 0.12, s * 0.12, s * 0.12, 0.02);
+                    w.spawnParticle(Particle.CLOUD, p, 1, s * 0.1, s * 0.1, s * 0.1, 0.0);
+                }
+                w.playSound(eye, Sound.BLOCK_POWDER_SNOW_STEP, 1.2f, 0.6f);
+                for (Player p : w.getPlayers()) {
+                    Vector to = p.getEyeLocation().toVector().subtract(eye.toVector());
+                    if (fair(p) && to.length() <= 5.8 && to.clone().normalize().dot(dir) > 0.8) {
+                        p.damage(lostCfg("breath-damage", 3), mob);
+                        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 80, 1, false, true));
+                        p.setFreezeTicks(Math.min(p.getMaxFreezeTicks() + 60, p.getFreezeTicks() + (int) lostCfg("breath-freeze", 140)));
+                        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_HURT_FREEZE, 1.0f, 1.0f);
+                    }
+                }
+            }, 10L);
+        } else if (dist >= 6 && dist <= lostCfg("lure-range", 14) && now > st.lureAt && mob.hasLineOfSight(t)) {
+            st.lureAt = now + (long) (lostCfg("lure-seconds", 12) * 1000);
+            animate(mob, "lure");
+            w.playSound(c, Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 1.0f, 1.4f);
+            for (int i = 0; i < 4; i++) {
+                Bukkit.getScheduler().runTaskLater(pl, () -> {
+                    if (mob.isValid()) {
+                        w.spawnParticle(Particle.END_ROD, mob.getLocation().add(0, 1.6, 0).add(mob.getLocation().getDirection().multiply(0.6)),
+                                6, 0.15, 0.15, 0.15, 0.02);
+                    }
+                }, i * 4L);
+            }
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (!mob.isValid() || !t.isOnline() || t.getWorld() != w) {
+                    return;
+                }
+                Vector pull = mob.getLocation().toVector().subtract(t.getLocation().toVector());
+                if (pull.lengthSquared() < 1) {
+                    return;
+                }
+                t.setVelocity(pull.normalize().multiply(lostCfg("lure-pull", 1.1)).setY(0.3));
+                t.sendActionBar(pl.text("&#bfe8ff&oСвітло ліхтаря кличе тебе..."));
+            }, 16L);
+        }
+    }
+
+    private void lostBlink(org.bukkit.entity.Mob mob, Player t) {
+        animate(mob, "scatter");
+        Location from = mob.getLocation();
+        World w = from.getWorld();
+        w.spawnParticle(Particle.BLOCK, from.clone().add(0, 0.8, 0), 50, 0.4, 0.7, 0.4, 0, Material.SNOW_BLOCK.createBlockData());
+        w.playSound(from, Sound.BLOCK_POWDER_SNOW_BREAK, 1.2f, 0.8f);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!mob.isValid() || !t.isOnline() || t.getWorld() != w) {
+                return;
+            }
+            Vector back = t.getLocation().getDirection().setY(0);
+            if (back.lengthSquared() < 0.01) {
+                back = new Vector(1, 0, 0);
+            }
+            back.normalize().multiply(-lostCfg("blink-distance", 5));
+            Location to = t.getLocation().add(back);
+            Block feet = w.getHighestBlockAt(to.getBlockX(), to.getBlockZ()).getRelative(0, 1, 0);
+            if (Math.abs(feet.getY() - t.getLocation().getY()) > 4 || !feet.isPassable() || !feet.getRelative(0, 1, 0).isPassable()) {
+                feet = t.getLocation().getBlock();
+                to = from;
+            } else {
+                to = feet.getLocation().add(0.5, 0, 0.5);
+            }
+            to.setDirection(t.getLocation().toVector().subtract(to.toVector()));
+            mob.teleport(to);
+            animate(mob, "idle");
+            w.spawnParticle(Particle.SNOWFLAKE, to.clone().add(0, 1, 0), 40, 0.4, 0.8, 0.4, 0.05);
+            w.playSound(to, Sound.BLOCK_POWDER_SNOW_PLACE, 1.2f, 0.6f);
+            if (feet.getType().isAir() && feet.getRelative(0, -1, 0).getType().isSolid()) {
+                feet.setType(Material.SNOW);
+            }
+        }, 12L);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onLostHurt(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (!isDef(e.getEntity(), d -> d.lost)) {
+            return;
+        }
+        LostState st = lostStates.computeIfAbsent(e.getEntity().getUniqueId(), k -> new LostState());
+        if (st.mode == 3) {
+            e.setCancelled(true);
+            return;
+        }
+        switch (e.getCause()) {
+            case FIRE, FIRE_TICK, LAVA, HOT_FLOOR, CAMPFIRE -> e.setDamage(e.getDamage() * lostCfg("fire-multiplier", 2.0));
+            default -> { }
+        }
+        if (e instanceof EntityDamageByEntityEvent be) {
+            Entity src = be.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Entity sh ? sh : be.getDamager();
+            if (src instanceof Player p) {
+                ItemStack hand = p.getInventory().getItemInMainHand();
+                if (hand != null && hand.containsEnchantment(org.bukkit.enchantments.Enchantment.FIRE_ASPECT)) {
+                    e.setDamage(e.getDamage() * 1.5);
+                }
+                if (!e.getEntity().getPersistentDataContainer().has(keyProvoked, PersistentDataType.BYTE)) {
+                    lostSay(e.getEntity(), "hurt", 16);
+                }
+                st.hurtLately = true;
+            }
+            if (be.getDamager() instanceof org.bukkit.entity.Fireball || be.getDamager() instanceof org.bukkit.entity.Blaze) {
+                e.setDamage(e.getDamage() * lostCfg("fire-multiplier", 2.0));
+            }
+        }
+    }
+
+    @EventHandler
+    public void onLostDeath(EntityDeathEvent e) {
+        if (!isDef(e.getEntity(), d -> d.lost)) {
+            return;
+        }
+        Location c = e.getEntity().getLocation();
+        lostSay(e.getEntity(), "death", 16);
+        c.getWorld().spawnParticle(Particle.BLOCK, c.clone().add(0, 0.8, 0), 60, 0.4, 0.8, 0.4, 0, Material.SNOW_BLOCK.createBlockData());
+        lostStates.remove(e.getEntity().getUniqueId());
+        // жителі поблизу на мить завмирають і дивляться туди
+        List<org.bukkit.entity.Villager> vs = new ArrayList<>();
+        for (Entity n : e.getEntity().getNearbyEntities(24, 8, 24)) {
+            if (n instanceof org.bukkit.entity.Villager v) {
+                vs.add(v);
+            }
+        }
+        for (int i = 0; i < 12; i++) {
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                for (org.bukkit.entity.Villager v : vs) {
+                    if (v.isValid()) {
+                        v.getPathfinder().stopPathfinding();
+                        v.lookAt(c.clone().add(0, 1, 0));
+                    }
+                }
+            }, i * 5L);
         }
     }
 
@@ -3229,6 +3671,9 @@ final class Creatures implements Listener {
                 if (d.storm && !p.getWorld().isThundering()) {
                     continue;
                 }
+                if (d.lost && (env != World.Environment.NORMAL || p.getWorld().getTime() < 13000 || p.getWorld().getTime() > 23000)) {
+                    continue;
+                }
                 boolean maraTired = false;
                 if (d.mara) {
                     long tm = p.getWorld().getTime();
@@ -3335,6 +3780,30 @@ final class Creatures implements Listener {
 
     /** Готові вороги, які адмін створює однією командою. */
     private Def preset(String id) {
+        if (id.equals("lost_one")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = pl.getConfig().getString("creatures.lost.name", "&#bfe8ffЗаблудлий");
+            d.type = "ZOMBIE";
+            d.behavior = "neutral";
+            d.health = pl.getConfig().getDouble("creatures.lost.health", 44);
+            d.damage = 4;
+            d.armor = 2;
+            d.speed = 0.17;
+            d.xp = 35;
+            d.noBurn = true;
+            d.lost = true;
+            d.model = "lost_one";
+            d.voice = "ambient=entity.villager.ambient:0.4;hurt=entity.player.hurt_freeze:0.7;death=block.powder_snow.break:1.0";
+            d.naturalBiomes = "snow,frozen,ice_spikes,grove,jagged_peaks";
+            d.naturalChance = 5.0;
+            d.naturalMax = 1;
+            d.drops.add(Drop.parse("80|2|5||SNOWBALL||"));
+            d.drops.add(Drop.parse("30|1|2||PACKED_ICE||"));
+            d.drops.add(Drop.parse("10|1|1||LANTERN||"));
+            d.drops.removeIf(java.util.Objects::isNull);
+            return d;
+        }
         if (id.equals("rose_lady")) {
             Def d = new Def();
             d.id = id;
@@ -5929,12 +6398,12 @@ final class Creatures implements Listener {
             }
             case "preset" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara|storm_wanderer|rose_lady|rose_bush> §7- створити готового ворога (перезаписує, якщо вже є)");
+                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara|storm_wanderer|rose_lady|rose_bush|lost_one> §7- створити готового ворога (перезаписує, якщо вже є)");
                     return true;
                 }
                 Def d = preset(a[1].toLowerCase(Locale.ROOT));
                 if (d == null) {
-                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara, storm_wanderer, rose_lady, rose_bush");
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara, storm_wanderer, rose_lady, rose_bush, lost_one");
                     return true;
                 }
                 defs.put(d.id, d);

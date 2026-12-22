@@ -153,6 +153,9 @@ magic:
       sigil: algiz
       chance: 25
       extra: ["lady_rose:100"]   # Червона Троянда Дівчати - завжди
+    lost_one:                    # Заблудлий, якого вбили; виведений додому дарує більше (creatures.lost.thaw-rewards у QuestNPC)
+      sigil: isa
+      chance: 8
   lady-sword:                    # Меч Дівчати Трояндового Куща (/magic give lady-sword [гравець])
     drop-chance: 4               # шанс, що Дівча лишить меч
     durability: 900              # міцність (залізний 250, алмазний 1561); лагодження не лягає
