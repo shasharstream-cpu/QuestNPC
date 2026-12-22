@@ -38,6 +38,7 @@ final class ValkGear implements Listener {
     private final Map<UUID, Long> counterUntil = new HashMap<>();
     private final Map<UUID, Long> diveUntil = new HashMap<>();
     private final Set<UUID> gliding = new HashSet<>();
+    private final Map<UUID, Long> bashReady = new HashMap<>();
 
     ValkGear(Magic m) {
         this.m = m;
@@ -95,9 +96,19 @@ final class ValkGear implements Listener {
     }
 
     /** Блок щитом зі списом у руці - на 1.5 с готовий контрудар. */
-    @EventHandler(priority = EventPriority.MONITOR)
+    @SuppressWarnings("deprecation")
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onBlocked(EntityDamageByEntityEvent e) {
-        if (!(e.getEntity() instanceof Player p) || !p.isBlocking() || !isSpear(p.getInventory().getItemInMainHand())) {
+        if (!(e.getEntity() instanceof Player p) || !isSpear(p.getInventory().getItemInMainHand())) {
+            return;
+        }
+        boolean blocked = p.isBlocking() || p.isHandRaised() && p.getActiveItem().getType() == Material.SHIELD;
+        try {
+            blocked |= e.isApplicable(EntityDamageEvent.DamageModifier.BLOCKING) && e.getDamage(EntityDamageEvent.DamageModifier.BLOCKING) < 0;
+        } catch (RuntimeException ignored) {
+            // модифікаторів може не бути
+        }
+        if (!blocked) {
             return;
         }
         Entity src = e.getDamager() instanceof org.bukkit.entity.Projectile pr && pr.getShooter() instanceof Entity sh ? sh : e.getDamager();
@@ -214,12 +225,80 @@ final class ValkGear implements Listener {
         }
     }
 
+    /** Удар щитом: спис у правій, щит у лівій, клавіша F (поміняти руки). Відкидає всіх перед тобою, приголомшує,
+     *  вибиває щит у гравців. Одразу після блоку (вікно контрудару) - сильніший і зупиняє ціль. */
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onShieldBash(org.bukkit.event.player.PlayerSwapHandItemsEvent e) {
+        Player p = e.getPlayer();
+        if (!isSpear(p.getInventory().getItemInMainHand()) || p.getInventory().getItemInOffHand().getType() != Material.SHIELD) {
+            return;
+        }
+        e.setCancelled(true);
+        long now = System.currentTimeMillis();
+        Long ready = bashReady.get(p.getUniqueId());
+        if (ready != null && now < ready) {
+            m.actionbar(p, "&7Удар щитом: ще " + ((ready - now) / 1000 + 1) + " с");
+            return;
+        }
+        if (p.hasCooldown(Material.SHIELD)) {
+            m.actionbar(p, "&7Щит вибито - удар щитом неможливий.");
+            return;
+        }
+        Long cu = counterUntil.get(p.getUniqueId());
+        boolean strong = cu != null && now <= cu;
+        bashReady.put(p.getUniqueId(), now + (long) (cfg("bash-cooldown", 5) * 1000));
+        org.bukkit.World w = p.getWorld();
+        Vector d0 = p.getLocation().getDirection().setY(0);
+        final Vector dir = d0.lengthSquared() < 1e-4 ? new Vector(0, 0, 1) : d0.normalize();
+        p.swingOffHand();
+        p.setVelocity(p.getVelocity().add(dir.clone().multiply(0.35)));
+        w.playSound(p.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.3f, strong ? 0.6f : 0.85f);
+        double range = cfg("bash-range", 3.0);
+        int hit = 0;
+        for (Entity n : p.getNearbyEntities(range, 2, range)) {
+            if (!target(n, p)) {
+                continue;
+            }
+            Vector to = n.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
+            if (to.lengthSquared() > range * range || to.lengthSquared() < 1e-4 || to.clone().normalize().dot(dir) < 0.45) {
+                continue;
+            }
+            LivingEntity le = (LivingEntity) n;
+            hit++;
+            le.setNoDamageTicks(0);
+            m.plugin.combat.hurt(le, cfg("bash-damage", 3) * (strong ? 2 : 1), p);
+            le.setVelocity(dir.clone().multiply(strong ? 1.5 : 1.0).setY(0.35));
+            le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, strong ? 40 : 20, strong ? 3 : 1, false, false));
+            if (le instanceof Player o) {
+                o.setCooldown(Material.SHIELD, (int) (cfg("charge-shield-seconds", 4) * 20));
+                o.clearActiveItem();
+                m.actionbar(o, "&#ffe08aУдар щитом вибив твій щит!");
+            } else if (strong && le instanceof org.bukkit.entity.Mob mob) {
+                mob.setAI(false);
+                Bukkit.getScheduler().runTaskLater(m.plugin, () -> {
+                    if (mob.isValid()) {
+                        mob.setAI(true);
+                    }
+                }, 25L);
+            }
+            w.spawnParticle(Particle.CRIT, le.getLocation().add(0, le.getHeight() * 0.6, 0), 14, 0.3, 0.3, 0.3, 0.2);
+        }
+        w.spawnParticle(Particle.DUST, p.getLocation().add(dir.clone().multiply(1.2)).add(0, 1.1, 0), 18, 0.5, 0.4, 0.5, 0, sun(1.3f));
+        if (strong) {
+            counterUntil.put(p.getUniqueId(), now + (long) (cfg("counter-window", 1.5) * 1000));
+            m.actionbar(p, "&#ffe08aБлок, удар щитом - і списом!" + (hit > 0 ? "" : " &7(нікого)"));
+        } else {
+            m.actionbar(p, hit > 0 ? "&#ffe08aУдар щитом!" : "&7Удар щитом у повітря.");
+        }
+    }
+
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         UUID u = e.getPlayer().getUniqueId();
         gliding.remove(u);
         counterUntil.remove(u);
         diveUntil.remove(u);
+        bashReady.remove(u);
     }
 
     /** Лагодження на спис не лягає. */

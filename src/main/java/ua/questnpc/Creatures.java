@@ -2123,33 +2123,65 @@ final class Creatures implements Listener {
             w.strikeLightningEffect(spot);
             w.spawnParticle(Particle.END_ROD, spot.clone().add(0, 1, 0), 80, 0.6, 3, 0.6, 0.05);
             w.playSound(spot, Sound.ITEM_TRIDENT_THUNDER, 1.0f, 1.3f);
-            ValkDuel f = new ValkDuel();
-            f.valk = v.getUniqueId();
-            f.chosen = p.getUniqueId();
-            f.chosenName = p.getName();
-            f.c = pl0.clone().add(spot).multiply(0.5);
-            f.r = valkCfg("ring-radius", 10);
-            long t0 = System.currentTimeMillis();
-            f.startAt = t0 + 3500;
-            f.thrustAt = f.startAt;
-            f.bashAt = f.startAt + 3000;
-            f.diveAt = f.startAt + 9000;
-            f.flashAt = f.startAt + 6000;
-            valkDuels.put(f.valk, f);
-            valkSay(f, "arrive", true);
-            Bukkit.getScheduler().runTaskLater(pl, () -> {
-                if (valkDuels.containsKey(f.valk)) {
-                    f.sayAt = 0;
-                    valkSay(f, "duel", true);
-                    Player ch = Bukkit.getPlayer(f.chosen);
-                    if (ch != null) {
-                        ch.showTitle(net.kyori.adventure.title.Title.title(pl.text("&#ffe08aДуель Валькірії"),
-                                pl.text("&7Один на один. Не виходь із кола.")));
-                    }
-                }
-            }, 50L);
+            valkBegin(v, p, pl0.clone().add(spot).multiply(0.5), 3500);
         }, force ? 30L : 50L);
         return true;
+    }
+
+    /** Почати дуель Валькірії v з гравцем p: коло в c, бій через delayMs. */
+    private void valkBegin(LivingEntity v, Player p, Location c, long delayMs) {
+        ValkDuel f = new ValkDuel();
+        f.valk = v.getUniqueId();
+        f.chosen = p.getUniqueId();
+        f.chosenName = p.getName();
+        f.c = c;
+        f.r = valkCfg("ring-radius", 10);
+        long t0 = System.currentTimeMillis();
+        f.startAt = t0 + delayMs;
+        f.thrustAt = f.startAt;
+        f.bashAt = f.startAt + 3000;
+        f.diveAt = f.startAt + 9000;
+        f.flashAt = f.startAt + 6000;
+        valkDuels.put(f.valk, f);
+        valkSay(f, "arrive", true);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (valkDuels.containsKey(f.valk)) {
+                f.sayAt = 0;
+                valkSay(f, "duel", true);
+                Player ch = Bukkit.getPlayer(f.chosen);
+                if (ch != null) {
+                    ch.showTitle(net.kyori.adventure.title.Title.title(pl.text("&#ffe08aДуель Валькірії"),
+                            pl.text("&7Один на один. Не виходь із кола.")));
+                }
+            }
+        }, Math.max(1L, delayMs / 50 - 20));
+    }
+
+    /** Валькірія без дуелі (поставлена командою spawn, спавнером): кидає виклик найближчому гравцеві поруч. */
+    private void valkAdopt() {
+        for (UUID u : new ArrayList<>(live)) {
+            if (valkDuels.containsKey(u)) {
+                continue;
+            }
+            Entity en = Bukkit.getEntity(u);
+            if (!(en instanceof LivingEntity v) || !v.isValid() || v.isDead() || !isDef(v, d -> d.valk)) {
+                continue;
+            }
+            Player best = null;
+            double bd = 16 * 16;
+            for (Player p : v.getWorld().getPlayers()) {
+                double dd = p.getLocation().distanceSquared(v.getLocation());
+                if (dd < bd && fair(p) && valkDuelOf(p.getUniqueId()) == null) {
+                    bd = dd;
+                    best = p;
+                }
+            }
+            if (best != null) {
+                v.getWorld().spawnParticle(Particle.END_ROD, v.getLocation().add(0, 1, 0), 40, 0.5, 1.5, 0.5, 0.05);
+                v.getWorld().playSound(v.getLocation(), Sound.ITEM_TRIDENT_THUNDER, 0.8f, 1.4f);
+                valkBegin(v, best, best.getLocation().clone().add(v.getLocation()).multiply(0.5), 2500);
+            }
+        }
     }
 
     /** Кінець дуелі без нагороди (втручання, втеча) або після того, як Валькірія «забрала» гравця. */
@@ -2188,6 +2220,9 @@ final class Creatures implements Listener {
 
     private void tickValk() {
         vTick++;
+        if (vTick % 4 == 0) {
+            valkAdopt();
+        }
         if (valkDuels.isEmpty()) {
             return;
         }
@@ -2594,6 +2629,7 @@ final class Creatures implements Listener {
         }
         ValkDuel f = valkDuels.get(e.getEntity().getUniqueId());
         if (f == null) {
+            e.setCancelled(true);
             return;
         }
         if (System.currentTimeMillis() < f.startAt || f.over || !e.getTarget().getUniqueId().equals(f.chosen)) {
