@@ -234,11 +234,30 @@ final class ValkGear implements Listener {
             return;
         }
         e.setCancelled(true);
+        shieldBash(p);
+    }
+
+    /** Те саме без клавіші F (і на Bedrock): тримаєш щит піднятим і натискаєш Shift. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onSneakBash(org.bukkit.event.player.PlayerToggleSneakEvent e) {
+        Player p = e.getPlayer();
+        if (!e.isSneaking() || !isSpear(p.getInventory().getItemInMainHand()) || p.getInventory().getItemInOffHand().getType() != Material.SHIELD) {
+            return;
+        }
+        if (p.isBlocking() || p.isHandRaised() && p.getActiveItem().getType() == Material.SHIELD) {
+            shieldBash(p);
+        }
+    }
+
+    private void shieldBash(Player p) {
         long now = System.currentTimeMillis();
         Long ready = bashReady.get(p.getUniqueId());
         if (ready != null && now < ready) {
             m.actionbar(p, "&7Удар щитом: ще " + ((ready - now) / 1000 + 1) + " с");
             return;
+        }
+        if (p.isHandRaised()) {
+            p.clearActiveItem();
         }
         if (p.hasCooldown(Material.SHIELD)) {
             m.actionbar(p, "&7Щит вибито - удар щитом неможливий.");
