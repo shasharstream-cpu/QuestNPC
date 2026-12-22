@@ -226,6 +226,25 @@ GRIDS["lost_lantern"] = (dict(O="#14181e", m="#3a4048", M="#6a7480", c="#8a9098"
 "................"])
 
 
+GRIDS["valk_feather"] = (dict(O="#3a3020", w="#fbfaf4", W="#e4e2da", s="#b8bccc", y="#ffd85a", Y="#c89a30"), [
+"..............OO",
+"............OOwO",
+"..........OOwwWO",
+".........OwwwWyO",
+"........OwwwWyO.",
+".......OwwwWyWO.",
+"......OwwwWyWO..",
+".....OwwWWyWO...",
+"....OwwWWyWO....",
+"...OwWWsyWO.....",
+"...OWWsyWO......",
+"..OWssyOO.......",
+"..OssYO.........",
+".OOO.Y..........",
+".....Y..........",
+"....Y..........."])
+
+
 def draw(key):
     pal, rows = GRIDS[key]
     im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))

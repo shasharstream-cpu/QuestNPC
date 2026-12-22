@@ -66,6 +66,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         Bukkit.getPluginManager().registerEvents(seals, plugin);
         Bukkit.getPluginManager().registerEvents(new CreatureDrops(this), plugin);
         Bukkit.getPluginManager().registerEvents(new LadySword(this), plugin);
+        Bukkit.getPluginManager().registerEvents(new ValkGear(this), plugin);
         caster.start();
         registerRecipes();
         if (plugin.getCommand("magic") != null) {
@@ -298,7 +299,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
 
     private void give(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|altar|kit|wisteria-sapling|wisteria-petals|seal|lady-sword> [id] [гравець] [кількість]");
+            msg(s, "/magic give <sigil|focus|comp|parchment|stylus|thunder-stylus|pouch|table|altar|kit|wisteria-sapling|wisteria-petals|seal|lady-sword|valk-spear> [id] [гравець] [кількість]");
             return;
         }
         String what = a[1].toLowerCase(Locale.ROOT);
@@ -356,6 +357,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
             }
             case "wisteria-petals" -> out.add(wisteria.petals(Math.min(64, amount)));
             case "lady-sword" -> out.add(items.ladySword());
+            case "valk-spear" -> out.add(items.valkSpear());
             case "seal" -> {
                 if (a.length > 2 && a[2].equalsIgnoreCase("all")) {
                     for (Seals.Def d : Seals.ALL) {
@@ -390,7 +392,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         if (a.length == 1) {
             opts.addAll(s.hasPermission("questmagic.admin") ? List.of("give", "rest", "list", "reload", "wisteria") : List.of());
         } else if (a.length == 2 && a[0].equalsIgnoreCase("give")) {
-            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "altar", "kit", "wisteria-sapling", "wisteria-petals", "seal", "lady-sword"));
+            opts.addAll(List.of("sigil", "focus", "comp", "parchment", "stylus", "thunder-stylus", "pouch", "table", "altar", "kit", "wisteria-sapling", "wisteria-petals", "seal", "lady-sword", "valk-spear"));
         } else if (a.length == 3 && a[0].equalsIgnoreCase("give")) {
             switch (a[1].toLowerCase(Locale.ROOT)) {
                 case "sigil" -> { for (Sigil g : Sigil.values()) opts.add(g.id); }

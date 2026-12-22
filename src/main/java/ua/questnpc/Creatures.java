@@ -180,6 +180,7 @@ final class Creatures implements Listener {
         boolean rose;
         /** 0.28: Заблудлий - житель замеленого села: питає дорогу, іде за світлом, тане біля багаття чи дзвона. */
         boolean lost;
+        boolean valk;
         /** 0.25: природний спавн. biomes: підрядки id біома через кому, «!» виключає, «*» будь-який; порожньо = вимкнено. */
         String naturalBiomes = "";
         boolean naturalWater;
@@ -252,6 +253,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickStorm, 47L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickRose, 48L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickLost, 49L, 5L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickValk, 47L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickVoice, 45L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
@@ -433,6 +435,7 @@ final class Creatures implements Listener {
                 d.storm = s.getBoolean("storm", false);
                 d.rose = s.getBoolean("rose", false);
                 d.lost = s.getBoolean("lost", false);
+                d.valk = s.getBoolean("valk", false);
                 d.naturalCave = s.getBoolean("natural.cave", false);
                 d.naturalBiomes = s.getString("natural.biomes", "");
                 d.naturalWater = s.getBoolean("natural.water", false);
@@ -559,6 +562,7 @@ final class Creatures implements Listener {
             y.set(b + "storm", d.storm ? Boolean.TRUE : null);
             y.set(b + "rose", d.rose ? Boolean.TRUE : null);
             y.set(b + "lost", d.lost ? Boolean.TRUE : null);
+            y.set(b + "valk", d.valk ? Boolean.TRUE : null);
             if (!d.naturalBiomes.isEmpty()) {
                 y.set(b + "natural.biomes", d.naturalBiomes);
                 y.set(b + "natural.water", d.naturalWater);
@@ -1963,6 +1967,701 @@ final class Creatures implements Listener {
                 }
             }, i * 5L);
         }
+    }
+
+    // ======================= 0.29: Валькірія =======================
+    /** Дуель Валькірії: одна обрана людина, світлове коло, таймери прийомів. Ключ - UUID Валькірії. */
+    private static final class ValkDuel {
+        UUID valk;
+        UUID chosen;
+        String chosenName;
+        Location c;
+        double r;
+        boolean phase2;
+        boolean over;
+        long startAt;
+        long thrustAt;
+        long bashAt;
+        long diveAt;
+        long flashAt;
+        long sayAt;
+        long outSince;
+        long warnAt;
+        long shieldOffUntil;
+        boolean airborne;
+    }
+
+    private final Map<UUID, ValkDuel> valkDuels = new HashMap<>();
+    private final Map<UUID, Long> valkCooldown = new HashMap<>();
+    private final Set<UUID> valkPending = new HashSet<>();
+    private long vTick;
+
+    private static final Map<String, List<String>> VALK_LINES = Map.ofEntries(
+            Map.entry("arrive", List.of("Я бачила твою звитягу. Доведи, що вона не випадкова.", "Сонце помітило тебе. Стань у коло.",
+                    "Небо шукало гідного. Покажи, що не помилилось.")),
+            Map.entry("duel", List.of("Один на один. Так велить честь.", "Коло світла - наше поле. Ніхто інший сюди не ступить.")),
+            Map.entry("thrust", List.of("Тримай стрій!", "Вістря не бреше.", "Ближче, ще ближче...")),
+            Map.entry("block", List.of("Мій щит бачив і не таке.", "Слабко.", "Обійди мене, якщо зможеш.")),
+            Map.entry("shieldoff", List.of("Добрий удар. Нарешті.", "Ти розбив мій захист... ненадовго.")),
+            Map.entry("bash", List.of("Назад!", "Не стій так близько.")),
+            Map.entry("flash", List.of("Не дивись на сонце!", "Світло судить!")),
+            Map.entry("dive", List.of("Дивись угору.", "З неба!")),
+            Map.entry("rage", List.of("Нарешті гідний бій!", "Сонце ще не сіло!")),
+            Map.entry("interfere", List.of("Ви прийшли юрбою? Тут немає честі.", "Двоє на одного. Мені соромно за тебе.")),
+            Map.entry("flee", List.of("Утікаєш? Тоді ти не той, кого я шукала.", "Коло порожнє. І твоя слава теж.")),
+            Map.entry("take", List.of("Не сьогодні. Вальгалла почекає на тебе.", "Ти впав з честю. Повертайся сильнішим.")),
+            Map.entry("defeat", List.of("Гідний... Візьми моє світло.", "Ти переміг чесно. Сонце пам'ятає таких.")));
+
+    private String valkName() {
+        return pl.getConfig().getString("creatures.valkyrie.name", "&#ffe08aВалькірія");
+    }
+
+    private double valkCfg(String k, double def) {
+        return pl.getConfig().getDouble("creatures.valkyrie." + k, def);
+    }
+
+    private String valkLine(String key) {
+        List<String> l = pl.getConfig().getStringList("creatures.valkyrie.lines." + key);
+        if (l.isEmpty()) {
+            l = VALK_LINES.getOrDefault(key, List.of("..."));
+        }
+        return l.get(ThreadLocalRandom.current().nextInt(l.size()));
+    }
+
+    private void valkSay(ValkDuel f, String key, boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && now < f.sayAt) {
+            return;
+        }
+        f.sayAt = now + 5000;
+        for (Player p : f.c.getWorld().getPlayers()) {
+            if (p.getLocation().distanceSquared(f.c) < (f.r + 24) * (f.r + 24)) {
+                p.sendMessage(pl.text(valkName() + ": &f«" + valkLine(key) + "»"));
+            }
+        }
+    }
+
+    private static Particle.DustOptions sunDust(float size) {
+        return new Particle.DustOptions(org.bukkit.Color.fromRGB(255, 214, 90), size);
+    }
+
+    private ValkDuel valkDuelOf(UUID player) {
+        for (ValkDuel f : valkDuels.values()) {
+            if (f.chosen.equals(player)) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    /** Чи бачить небо гравця: Валькірія спускається згори, під землю не прийде. */
+    private static boolean underSky(Location l) {
+        return l.getWorld().getEnvironment() == World.Environment.NORMAL
+                && l.getWorld().getHighestBlockYAt(l) <= l.getBlockY() + 1;
+    }
+
+    /** Покликати Валькірію до гравця. force - з команди (без шансу, кулдауну і неба). */
+    boolean valkCall(Player p, boolean force) {
+        if (p == null || !fair(p) && !force) {
+            return false;
+        }
+        if (valkPending.contains(p.getUniqueId()) || valkDuelOf(p.getUniqueId()) != null) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (!force) {
+            Long cd = valkCooldown.get(p.getUniqueId());
+            if (cd != null && now < cd) {
+                return false;
+            }
+            if (valkDuels.size() >= (int) valkCfg("max-active", 2) || !underSky(p.getLocation())) {
+                return false;
+            }
+        }
+        Def vd = preset("valkyrie");
+        defs.put(vd.id, vd);
+        save();
+        valkPending.add(p.getUniqueId());
+        World w = p.getWorld();
+        p.sendMessage(pl.text("&#ffe08aНебо над тобою світлішає. Хтось дивиться згори..."));
+        w.playSound(p.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 1.2f, 1.4f);
+        for (int i = 0; i < 4; i++) {
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (p.isOnline()) {
+                    w.spawnParticle(Particle.END_ROD, p.getLocation().add(0, 8, 0), 25, 2.5, 1.5, 2.5, 0.02);
+                }
+            }, i * 10L);
+        }
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            valkPending.remove(p.getUniqueId());
+            if (!p.isOnline() || p.isDead()) {
+                return;
+            }
+            Location pl0 = p.getLocation();
+            Vector fwd = pl0.getDirection().setY(0);
+            if (fwd.lengthSquared() < 0.01) {
+                fwd = new Vector(0, 0, 1);
+            }
+            fwd.normalize();
+            Location spot = null;
+            for (double d = 6; d >= 2.5 && spot == null; d -= 1) {
+                Location t = pl0.clone().add(fwd.clone().multiply(d));
+                Location s2 = spotAround(t, 1);
+                if (s2 != null && Math.abs(s2.getY() - pl0.getY()) < 4) {
+                    spot = s2;
+                }
+            }
+            if (spot == null) {
+                spot = pl0.clone();
+            }
+            spot.setDirection(pl0.toVector().subtract(spot.toVector()).setY(0));
+            LivingEntity v = spawn(defs.get("valkyrie"), spot, null, null);
+            if (v == null) {
+                return;
+            }
+            animate(v, "arrive");
+            w.strikeLightningEffect(spot);
+            w.spawnParticle(Particle.END_ROD, spot.clone().add(0, 1, 0), 80, 0.6, 3, 0.6, 0.05);
+            w.playSound(spot, Sound.ITEM_TRIDENT_THUNDER, 1.0f, 1.3f);
+            ValkDuel f = new ValkDuel();
+            f.valk = v.getUniqueId();
+            f.chosen = p.getUniqueId();
+            f.chosenName = p.getName();
+            f.c = pl0.clone().add(spot).multiply(0.5);
+            f.r = valkCfg("ring-radius", 10);
+            long t0 = System.currentTimeMillis();
+            f.startAt = t0 + 3500;
+            f.thrustAt = f.startAt;
+            f.bashAt = f.startAt + 3000;
+            f.diveAt = f.startAt + 9000;
+            f.flashAt = f.startAt + 6000;
+            valkDuels.put(f.valk, f);
+            valkSay(f, "arrive", true);
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (valkDuels.containsKey(f.valk)) {
+                    f.sayAt = 0;
+                    valkSay(f, "duel", true);
+                    Player ch = Bukkit.getPlayer(f.chosen);
+                    if (ch != null) {
+                        ch.showTitle(net.kyori.adventure.title.Title.title(pl.text("&#ffe08aДуель Валькірії"),
+                                pl.text("&7Один на один. Не виходь із кола.")));
+                    }
+                }
+            }, 50L);
+        }, force ? 30L : 50L);
+        return true;
+    }
+
+    /** Кінець дуелі без нагороди (втручання, втеча) або після того, як Валькірія «забрала» гравця. */
+    private void valkLeave(ValkDuel f, String line) {
+        if (f.over) {
+            return;
+        }
+        f.over = true;
+        valkCooldown.put(f.chosen, System.currentTimeMillis() + (long) (valkCfg("cooldown-minutes", 90) * 60000));
+        if (line != null) {
+            f.sayAt = 0;
+            valkSay(f, line, true);
+        }
+        Entity en = Bukkit.getEntity(f.valk);
+        if (en instanceof org.bukkit.entity.Mob v && v.isValid()) {
+            v.setAI(false);
+            v.setInvulnerable(true);
+            animate(v, "vanish");
+            v.getWorld().playSound(v.getLocation(), Sound.ENTITY_PHANTOM_FLAP, 1.2f, 0.8f);
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (v.isValid()) {
+                    v.getWorld().spawnParticle(Particle.END_ROD, v.getLocation().add(0, 3, 0), 40, 0.6, 2, 0.6, 0.05);
+                    v.remove();
+                }
+                live.remove(f.valk);
+                BossBar bar = bars.remove(f.valk);
+                if (bar != null) {
+                    for (Player pp : Bukkit.getOnlinePlayers()) {
+                        pp.hideBossBar(bar);
+                    }
+                }
+            }, 24L);
+        }
+        valkDuels.remove(f.valk);
+    }
+
+    private void tickValk() {
+        vTick++;
+        if (valkDuels.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (ValkDuel f : new ArrayList<>(valkDuels.values())) {
+            Entity en = Bukkit.getEntity(f.valk);
+            if (!(en instanceof org.bukkit.entity.Mob v) || !v.isValid() || v.isDead()) {
+                if (en == null || !en.isValid()) {
+                    valkDuels.remove(f.valk);
+                }
+                continue;
+            }
+            World w = v.getWorld();
+            Player p = Bukkit.getPlayer(f.chosen);
+            if (p == null || !p.isOnline() || p.isDead() || p.getWorld() != w
+                    || p.getGameMode() == org.bukkit.GameMode.CREATIVE || p.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+                valkLeave(f, null);
+                continue;
+            }
+            // світлове коло
+            double gy = f.c.getY() + 0.2;
+            for (int a = 0; a < 36; a++) {
+                double ang = Math.PI * 2 * a / 36 + vTick * 0.02;
+                w.spawnParticle(Particle.DUST, f.c.getX() + Math.cos(ang) * f.r, gy, f.c.getZ() + Math.sin(ang) * f.r, 1, 0, 0.15, 0, 0,
+                        sunDust(1.3f));
+            }
+            if (vTick % 4 == 0) {
+                w.spawnParticle(Particle.END_ROD, v.getLocation().add(0, 1.6, 0), 2, 0.4, 0.5, 0.4, 0.01);
+            }
+            if (now < f.startAt) {
+                v.setTarget(null);
+                v.lookAt(p);
+                continue;
+            }
+            v.getPersistentDataContainer().set(keyProvoked, PersistentDataType.BYTE, (byte) 1);
+            Location pl0 = p.getLocation();
+            double dc = Math.hypot(pl0.getX() - f.c.getX(), pl0.getZ() - f.c.getZ());
+            if (dc > f.r + 0.5) {
+                if (f.outSince == 0) {
+                    f.outSince = now;
+                }
+                long left = 3 - (now - f.outSince) / 1000;
+                p.sendActionBar(pl.text("&#ffe08aПовернись у коло! &7" + Math.max(0, left) + " с"));
+                if (now - f.outSince > valkCfg("leave-seconds", 3) * 1000) {
+                    valkLeave(f, "flee");
+                    continue;
+                }
+            } else {
+                f.outSince = 0;
+            }
+            if (now >= f.warnAt) {
+                for (Player o : w.getPlayers()) {
+                    if (!o.equals(p) && fair(o) && Math.hypot(o.getLocation().getX() - f.c.getX(), o.getLocation().getZ() - f.c.getZ()) < f.r) {
+                        o.sendActionBar(pl.text("&#ffe08aЦе не твій бій. &7Удар по Валькірії зруйнує дуель."));
+                        f.warnAt = now + 2500;
+                    }
+                }
+            }
+            if (f.airborne) {
+                continue;
+            }
+            Location vl = v.getLocation();
+            if (Math.hypot(vl.getX() - f.c.getX(), vl.getZ() - f.c.getZ()) > f.r - 1) {
+                v.getPathfinder().moveTo(f.c, 1.3);
+            } else {
+                v.setTarget(p);
+            }
+            double max = v.getAttribute(Attribute.MAX_HEALTH).getValue();
+            if (!f.phase2 && v.getHealth() <= max * valkCfg("rage-at", 0.4)) {
+                f.phase2 = true;
+                animate(v, "rage");
+                f.sayAt = 0;
+                valkSay(f, "rage", true);
+                v.setHealth(Math.min(max, v.getHealth() + max * 0.05));
+                AttributeInstance sp = v.getAttribute(Attribute.MOVEMENT_SPEED);
+                if (sp != null) {
+                    sp.setBaseValue(sp.getBaseValue() * 1.2);
+                }
+                v.setGlowing(true);
+                w.playSound(vl, Sound.ENTITY_WARDEN_SONIC_CHARGE, 0.7f, 1.8f);
+                w.spawnParticle(Particle.FLASH, vl.clone().add(0, 1.5, 0), 1, 0, 0, 0, 0, org.bukkit.Color.WHITE);
+                w.spawnParticle(Particle.DUST, vl.clone().add(0, 1.2, 0), 120, 1.5, 1.2, 1.5, 0, sunDust(1.8f));
+                f.thrustAt = now + 1700;
+                continue;
+            }
+            double cd = f.phase2 ? 0.7 : 1.0;
+            double d = vl.distance(pl0);
+            if (d <= 2.6 && now >= f.bashAt) {
+                f.bashAt = now + (long) (valkCfg("bash-seconds", 7) * 1000 * cd);
+                f.thrustAt = Math.max(f.thrustAt, now + 900);
+                valkBash(f, v, p);
+            } else if (d <= 5.0 && now >= f.thrustAt) {
+                f.thrustAt = now + (long) (valkCfg("thrust-seconds", 2.2) * 1000 * cd);
+                valkThrust(f, v, p);
+            } else if (d >= 5.5 && now >= f.diveAt) {
+                f.diveAt = now + (long) (valkCfg("dive-seconds", 14) * 1000 * cd);
+                f.thrustAt = Math.max(f.thrustAt, now + 2000);
+                valkDive(f, v, p);
+            } else if (now >= f.flashAt) {
+                f.flashAt = now + (long) (valkCfg("flash-seconds", 16) * 1000 * cd);
+                f.thrustAt = Math.max(f.thrustAt, now + 1400);
+                valkFlash(f, v, p);
+            }
+        }
+    }
+
+    private double valkDmg(ValkDuel f, String k, double def) {
+        return valkCfg(k, def) * (f.phase2 ? valkCfg("rage-damage", 1.3) : 1.0);
+    }
+
+    private static boolean inFront(LivingEntity who, Location of, double minDot) {
+        Vector look = who.getLocation().getDirection().setY(0);
+        Vector to = of.toVector().subtract(who.getLocation().toVector()).setY(0);
+        if (look.lengthSquared() < 1e-4 || to.lengthSquared() < 1e-4) {
+            return true;
+        }
+        return look.normalize().dot(to.normalize()) >= minDot;
+    }
+
+    /** Випад списом: короткий розгін і довгий укол по прямій. Щит гравця його приймає. */
+    private void valkThrust(ValkDuel f, org.bukkit.entity.Mob v, Player p) {
+        v.lookAt(p);
+        animate(v, "attack");
+        if (ThreadLocalRandom.current().nextInt(3) == 0) {
+            valkSay(f, "thrust", false);
+        }
+        World w = v.getWorld();
+        w.playSound(v.getLocation(), Sound.ITEM_CROSSBOW_LOADING_START, 1.0f, 1.4f);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!v.isValid() || f.over) {
+                return;
+            }
+            Location from = v.getLocation();
+            Vector dir = p.getLocation().toVector().subtract(from.toVector()).setY(0);
+            if (dir.lengthSquared() < 1e-4) {
+                return;
+            }
+            dir.normalize();
+            v.setVelocity(dir.clone().multiply(0.5).setY(0.05));
+            w.playSound(from, Sound.ITEM_TRIDENT_THROW, 1.1f, 1.2f);
+            double len = valkCfg("thrust-reach", 5.0);
+            for (double t = 0.6; t <= len; t += 0.35) {
+                w.spawnParticle(Particle.DUST, from.clone().add(dir.clone().multiply(t)).add(0, 1.3, 0), 1, 0.02, 0.02, 0.02, 0,
+                        t > len - 0.8 ? new Particle.DustOptions(org.bukkit.Color.WHITE, 1.1f) : sunDust(0.9f));
+            }
+            Vector rel = p.getLocation().toVector().subtract(from.toVector()).setY(0);
+            double along = rel.dot(dir);
+            double side = rel.clone().subtract(dir.clone().multiply(along)).length();
+            if (along > 0 && along <= len + 0.4 && side <= 1.2 && v.hasLineOfSight(p)) {
+                p.damage(valkDmg(f, "thrust-damage", 8), v);
+                p.setVelocity(p.getVelocity().add(dir.clone().multiply(0.45).setY(0.18)));
+            }
+        }, 6L);
+    }
+
+    /** Удар щитом: відкидає і вибиває щит із рук на 5 с. */
+    private void valkBash(ValkDuel f, org.bukkit.entity.Mob v, Player p) {
+        v.lookAt(p);
+        animate(v, "bash");
+        valkSay(f, "bash", false);
+        World w = v.getWorld();
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!v.isValid() || f.over) {
+                return;
+            }
+            w.playSound(v.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.3f, 0.6f);
+            if (p.getLocation().distanceSquared(v.getLocation()) <= 3.4 * 3.4 && inFront(v, p.getLocation(), 0.2)) {
+                Vector dir = p.getLocation().toVector().subtract(v.getLocation().toVector()).setY(0);
+                if (dir.lengthSquared() > 1e-4) {
+                    dir.normalize();
+                }
+                boolean had = p.isBlocking();
+                p.damage(valkDmg(f, "bash-damage", 4), v);
+                p.setVelocity(dir.multiply(1.25).setY(0.42));
+                p.setCooldown(Material.SHIELD, (int) (valkCfg("shield-break-seconds", 5) * 20));
+                if (had) {
+                    p.clearActiveItem();
+                    w.playSound(p.getLocation(), Sound.ITEM_SHIELD_BREAK, 1.0f, 1.0f);
+                    p.sendActionBar(pl.text("&#ffe08aЩит вибито з рук!"));
+                }
+                w.spawnParticle(Particle.CRIT, p.getLocation().add(0, 1, 0), 18, 0.3, 0.4, 0.3, 0.2);
+            }
+        }, 6L);
+    }
+
+    /** Піке: злітає, коло на землі показує, куди впаде, за секунду - удар згори. */
+    private void valkDive(ValkDuel f, org.bukkit.entity.Mob v, Player p) {
+        animate(v, "dive");
+        valkSay(f, "dive", false);
+        World w = v.getWorld();
+        f.airborne = true;
+        v.setTarget(null);
+        w.playSound(v.getLocation(), Sound.ENTITY_PHANTOM_FLAP, 1.4f, 0.7f);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (v.isValid() && !f.over) {
+                v.setVelocity(new Vector(0, 1.25, 0));
+            }
+        }, 4L);
+        final Location[] spot = new Location[1];
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!v.isValid() || f.over) {
+                f.airborne = false;
+                return;
+            }
+            spot[0] = p.getLocation().clone();
+        }, 9L);
+        for (int t = 10; t <= 20; t += 2) {
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (spot[0] == null || f.over) {
+                    return;
+                }
+                for (int a = 0; a < 24; a++) {
+                    double ang = Math.PI * 2 * a / 24;
+                    w.spawnParticle(Particle.DUST, spot[0].clone().add(Math.cos(ang) * 2.6, 0.15, Math.sin(ang) * 2.6), 1, 0, 0, 0, 0, sunDust(1.4f));
+                }
+                w.spawnParticle(Particle.END_ROD, spot[0].clone().add(0, 0.2, 0), 3, 0.6, 0, 0.6, 0);
+            }, t);
+        }
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!v.isValid() || spot[0] == null || f.over) {
+                f.airborne = false;
+                return;
+            }
+            Location above = spot[0].clone().add(0, 5, 0);
+            above.setDirection(spot[0].toVector().subtract(above.toVector()));
+            if (above.getBlock().isPassable() && above.clone().add(0, 1, 0).getBlock().isPassable()) {
+                v.teleport(above);
+            }
+            v.setVelocity(new Vector(0, -1.8, 0));
+        }, 20L);
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            f.airborne = false;
+            if (!v.isValid() || spot[0] == null || f.over) {
+                return;
+            }
+            Location c = spot[0];
+            w.playSound(c, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.6f);
+            w.playSound(c, Sound.ITEM_TRIDENT_HIT_GROUND, 1.4f, 0.7f);
+            w.spawnParticle(Particle.EXPLOSION, c.clone().add(0, 0.4, 0), 2, 0.3, 0, 0.3, 0);
+            w.spawnParticle(Particle.DUST, c.clone().add(0, 0.4, 0), 60, 2, 0.2, 2, 0, sunDust(1.6f));
+            if (p.getLocation().distanceSquared(c) <= 2.8 * 2.8) {
+                Vector out = p.getLocation().toVector().subtract(c.toVector()).setY(0);
+                if (out.lengthSquared() < 1e-4) {
+                    out = new Vector(0.3, 0, 0);
+                }
+                p.damage(valkDmg(f, "dive-damage", 11), v);
+                p.setVelocity(out.normalize().multiply(0.8).setY(0.5));
+            }
+        }, 26L);
+    }
+
+    /** Спалах: блискавка б'є туди, де стояв гравець; хто дивиться на Валькірію в цю мить - засліплений. */
+    private void valkFlash(ValkDuel f, org.bukkit.entity.Mob v, Player p) {
+        animate(v, "flash");
+        f.sayAt = 0;
+        valkSay(f, "flash", true);
+        World w = v.getWorld();
+        Location at = p.getLocation().clone();
+        w.playSound(v.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 1.2f, 1.6f);
+        for (int t = 0; t <= 14; t += 2) {
+            final int k = t;
+            Bukkit.getScheduler().runTaskLater(pl, () -> {
+                if (f.over) {
+                    return;
+                }
+                double rr = 2.2 * (1 - k / 16.0) + 0.3;
+                for (int a = 0; a < 16; a++) {
+                    double ang = Math.PI * 2 * a / 16 + k * 0.2;
+                    w.spawnParticle(Particle.DUST, at.clone().add(Math.cos(ang) * rr, 0.15, Math.sin(ang) * rr), 1, 0, 0, 0, 0, sunDust(1.2f));
+                }
+                w.spawnParticle(Particle.END_ROD, v.getLocation().add(0, 3.2, 0), 2, 0.1, 0.3, 0.1, 0.02);
+            }, t);
+        }
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (!v.isValid() || f.over) {
+                return;
+            }
+            w.strikeLightningEffect(at);
+            w.spawnParticle(Particle.FLASH, v.getLocation().add(0, 2.5, 0), 1, 0, 0, 0, 0, org.bukkit.Color.WHITE);
+            if (p.getLocation().distanceSquared(at) <= 2.2 * 2.2) {
+                p.damage(valkDmg(f, "flash-damage", 7), v);
+            }
+            Vector look = p.getEyeLocation().getDirection();
+            Vector to = v.getEyeLocation().toVector().subtract(p.getEyeLocation().toVector());
+            if (to.lengthSquared() > 1e-4 && look.dot(to.normalize()) > 0.72 && p.hasLineOfSight(v)) {
+                p.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, (int) (valkCfg("blind-seconds", 2.5) * 20), 0, false, false));
+                p.sendActionBar(pl.text("&#ffe08aТи подивився на сонце."));
+            }
+        }, 16L);
+    }
+
+    /** Чесність дуелі: б'є тільки обраний; щит Валькірії тримає удари спереду; падіння їй не шкодить. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onValkHurt(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (!isDef(e.getEntity(), d -> d.valk)) {
+            return;
+        }
+        if (e.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.FALL) {
+            e.setCancelled(true);
+            return;
+        }
+        ValkDuel f = valkDuels.get(e.getEntity().getUniqueId());
+        if (f == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now < f.startAt || f.over) {
+            e.setCancelled(true);
+            return;
+        }
+        if (!(e instanceof EntityDamageByEntityEvent be)) {
+            return;
+        }
+        Entity src = be.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Entity sh ? sh : be.getDamager();
+        if (src instanceof Player o && !o.getUniqueId().equals(f.chosen)) {
+            e.setCancelled(true);
+            for (Player pp : f.c.getWorld().getPlayers()) {
+                if (pp.getLocation().distanceSquared(f.c) < (f.r + 24) * (f.r + 24)) {
+                    pp.sendMessage(pl.text("&7" + o.getName() + " втрутився в чесну дуель."));
+                }
+            }
+            valkLeave(f, "interfere");
+            return;
+        }
+        if (!(src instanceof Player p)) {
+            // чужі звірі, големи, моби - не рахуються
+            e.setCancelled(true);
+            return;
+        }
+        LivingEntity v = (LivingEntity) e.getEntity();
+        if (f.airborne || !inFront(v, p.getLocation(), 0.35) || now < f.shieldOffUntil) {
+            return;
+        }
+        ItemStack hand = p.getInventory().getItemInMainHand();
+        boolean axe = hand != null && hand.getType().name().endsWith("_AXE");
+        boolean charge = p.isSprinting() && hand != null && hand.hasItemMeta() && hand.getItemMeta().hasItemModel()
+                && "valk_spear".equals(hand.getItemMeta().getItemModel().getKey());
+        boolean projectile = be.getDamager() instanceof Projectile;
+        double chance = f.phase2 ? valkCfg("block-chance-rage", 0.35) : valkCfg("block-chance", 0.55);
+        if (!projectile && !axe && !charge && ThreadLocalRandom.current().nextDouble() >= chance) {
+            return;
+        }
+        World w = v.getWorld();
+        if (axe || charge) {
+            // сокира або натиск списом вибиває її щит - удар проходить
+            f.shieldOffUntil = now + (long) (valkCfg("shield-break-seconds", 5) * 1000);
+            w.playSound(v.getLocation(), Sound.ITEM_SHIELD_BREAK, 1.2f, 0.9f);
+            p.sendActionBar(pl.text("&#ffe08aЩит Валькірії вибито! &7" + (int) valkCfg("shield-break-seconds", 5) + " с"));
+            valkSay(f, "shieldoff", false);
+            return;
+        }
+        e.setCancelled(true);
+        animate(v, "block");
+        w.playSound(v.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.2f, 1.0f);
+        w.spawnParticle(Particle.DUST, v.getLocation().add(v.getLocation().getDirection().setY(0).multiply(0.7)).add(0, 1.2, 0), 10, 0.3, 0.3, 0.3, 0,
+                sunDust(1.2f));
+        if (be.getDamager() instanceof Projectile pr) {
+            pr.remove();
+        }
+        if (ThreadLocalRandom.current().nextInt(3) == 0) {
+            valkSay(f, "block", false);
+        }
+        // відповідь після блоку
+        f.thrustAt = Math.min(f.thrustAt, now + 350);
+    }
+
+    /** Обрана людина не гине в дуелі: Валькірія «забирає» її з поля бою. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onValkChosenHurt(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (!(e.getEntity() instanceof Player p) || valkDuels.isEmpty()) {
+            return;
+        }
+        ValkDuel f = valkDuelOf(p.getUniqueId());
+        if (f == null || f.over || e.getFinalDamage() < p.getHealth()) {
+            return;
+        }
+        if (p.getInventory().getItemInMainHand().getType() == Material.TOTEM_OF_UNDYING
+                || p.getInventory().getItemInOffHand().getType() == Material.TOTEM_OF_UNDYING) {
+            return;
+        }
+        e.setCancelled(true);
+        p.setHealth(Math.min(p.getAttribute(Attribute.MAX_HEALTH).getValue(), 6));
+        p.setFireTicks(0);
+        valkLeave(f, "take");
+        Location home = p.getRespawnLocation();
+        if (home == null) {
+            home = p.getWorld().getSpawnLocation();
+        }
+        Location fromL = p.getLocation();
+        p.getWorld().spawnParticle(Particle.END_ROD, fromL.clone().add(0, 1, 0), 40, 0.4, 1.2, 0.4, 0.05);
+        p.teleport(home);
+        p.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, (int) (valkCfg("taken-weakness-seconds", 120) * 20), 0));
+        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 200, 0));
+        p.showTitle(net.kyori.adventure.title.Title.title(pl.text("&#ffe08aТебе забрали з поля бою"),
+                pl.text("&7Вальгалла почекає. Повертайся сильнішим.")));
+        p.getWorld().playSound(home, Sound.BLOCK_BEACON_DEACTIVATE, 1.0f, 1.2f);
+    }
+
+    /** Ціль Валькірії - лише обраний, і лише коли дуель почалась. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onValkTarget(EntityTargetLivingEntityEvent e) {
+        if (e.getTarget() == null || !isDef(e.getEntity(), d -> d.valk)) {
+            return;
+        }
+        ValkDuel f = valkDuels.get(e.getEntity().getUniqueId());
+        if (f == null) {
+            return;
+        }
+        if (System.currentTimeMillis() < f.startAt || f.over || !e.getTarget().getUniqueId().equals(f.chosen)) {
+            e.setCancelled(true);
+        } else {
+            e.setCancelled(false);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onValkDeath(EntityDeathEvent e) {
+        if (!isDef(e.getEntity(), d -> d.valk)) {
+            return;
+        }
+        ValkDuel f = valkDuels.remove(e.getEntity().getUniqueId());
+        Location c = e.getEntity().getLocation();
+        World w = c.getWorld();
+        w.spawnParticle(Particle.END_ROD, c.clone().add(0, 1, 0), 120, 0.5, 2.5, 0.5, 0.08);
+        w.spawnParticle(Particle.DUST, c.clone().add(0, 1, 0), 100, 1.2, 1.4, 1.2, 0, sunDust(1.8f));
+        w.playSound(c, Sound.BLOCK_BEACON_DEACTIVATE, 1.3f, 0.8f);
+        if (f == null) {
+            return;
+        }
+        f.over = true;
+        valkCooldown.put(f.chosen, System.currentTimeMillis() + (long) (valkCfg("cooldown-minutes", 90) * 60000));
+        Player k = e.getEntity().getKiller();
+        if (k == null || !k.getUniqueId().equals(f.chosen)) {
+            e.getDrops().clear();
+            e.setDroppedExp(0);
+            return;
+        }
+        f.sayAt = 0;
+        valkSay(f, "defeat", true);
+        k.showTitle(net.kyori.adventure.title.Title.title(pl.text("&#ffe08aГідний"), pl.text("&7Ти переміг Валькірію в чесній дуелі.")));
+        for (String cmd : pl.getConfig().getStringList("creatures.valkyrie.win-commands")) {
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("{player}", k.getName()));
+        }
+    }
+
+    /** Слава кличе Валькірію: сильний ворог, убитий гравцем під відкритим небом - з невеликим шансом. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onGloryKill(EntityDeathEvent e) {
+        Player k = e.getEntity().getKiller();
+        if (k == null || !pl.getConfig().getBoolean("creatures.valkyrie.glory.enabled", true)) {
+            return;
+        }
+        LivingEntity dead = e.getEntity();
+        if (isDef(dead, d -> d.valk || d.ally) || dead instanceof Player) {
+            return;
+        }
+        String did = defIdOf(dead);
+        Def d = did == null ? null : defs.get(did);
+        boolean strong = (d != null && (d.boss || d.health >= valkCfg("glory.min-health", 120)))
+                || switch (dead.getType()) {
+                    case WITHER, ENDER_DRAGON, WARDEN, ELDER_GUARDIAN, RAVAGER -> true;
+                    default -> false;
+                };
+        if (!strong) {
+            return;
+        }
+        if (ThreadLocalRandom.current().nextDouble() * 100 >= valkCfg("glory.chance", 15)) {
+            return;
+        }
+        Bukkit.getScheduler().runTaskLater(pl, () -> {
+            if (k.isOnline() && fair(k)) {
+                valkCall(k, false);
+            }
+        }, 60L);
     }
 
     // ======================= 0.25: вихор =======================
@@ -3780,6 +4479,28 @@ final class Creatures implements Listener {
 
     /** Готові вороги, які адмін створює однією командою. */
     private Def preset(String id) {
+        if (id.equals("valkyrie")) {
+            Def d = new Def();
+            d.id = id;
+            d.name = pl.getConfig().getString("creatures.valkyrie.name", "&#ffe08aВалькірія");
+            d.type = "ZOMBIE";
+            d.behavior = "aggressive";
+            d.boss = true;
+            d.health = pl.getConfig().getDouble("creatures.valkyrie.health", 220);
+            d.damage = 6;
+            d.armor = 12;
+            d.speed = 0.27;
+            d.xp = 300;
+            d.noBurn = true;
+            d.valk = true;
+            d.model = "valkyrie";
+            d.voice = "ambient=entity.allay.ambient_without_item:0.3;hurt=item.armor.equip_iron:0.9;death=block.beacon.deactivate:1.0";
+            d.drops.add(Drop.parse("100|4|8||GOLD_INGOT||"));
+            d.drops.add(Drop.parse("60|4|10||GLOWSTONE_DUST||"));
+            d.drops.add(Drop.parse("25|1|1||DIAMOND||"));
+            d.drops.removeIf(java.util.Objects::isNull);
+            return d;
+        }
         if (id.equals("lost_one")) {
             Def d = new Def();
             d.id = id;
@@ -4149,7 +4870,7 @@ final class Creatures implements Listener {
                 continue;
             }
             runPhases(mob, d);
-            if ((d.boss || bars.containsKey(id)) && !d.rose && pl.getConfig().getBoolean("creatures.boss-ai.enabled", true)) {
+            if ((d.boss || bars.containsKey(id)) && !d.rose && !d.valk && pl.getConfig().getBoolean("creatures.boss-ai.enabled", true)) {
                 bossBrain(mob, d);
             }
             String abil = abilOverride.getOrDefault(id, d.abilities);
@@ -6398,12 +7119,12 @@ final class Creatures implements Listener {
             }
             case "preset" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara|storm_wanderer|rose_lady|rose_bush|lost_one> §7- створити готового ворога (перезаписує, якщо вже є)");
+                    s.sendMessage("§e/mizkoprav preset <water_elemental|fire_imp|stone_troll|whirlwind|mara|storm_wanderer|rose_lady|rose_bush|lost_one|valkyrie> §7- створити готового ворога (перезаписує, якщо вже є)");
                     return true;
                 }
                 Def d = preset(a[1].toLowerCase(Locale.ROOT));
                 if (d == null) {
-                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara, storm_wanderer, rose_lady, rose_bush, lost_one");
+                    s.sendMessage("§cНемає такої заготовки. Є: water_elemental, fire_imp, stone_troll, whirlwind, mara, storm_wanderer, rose_lady, rose_bush, lost_one, valkyrie");
                     return true;
                 }
                 defs.put(d.id, d);
@@ -6417,6 +7138,16 @@ final class Creatures implements Listener {
                     return true;
                 }
                 openSpawners(p);
+                return true;
+            }
+            case "valkyrie" -> {
+                // /mizkoprav valkyrie [гравець] - Валькірія спускається до гравця і кидає виклик
+                Player t = a.length >= 2 ? Bukkit.getPlayerExact(a[1]) : (s instanceof Player sp ? sp : null);
+                if (t == null) {
+                    s.sendMessage("§e/mizkoprav valkyrie [гравець] §7- покликати Валькірію на дуель");
+                    return true;
+                }
+                s.sendMessage(valkCall(t, true) ? "§aВалькірія спускається до " + t.getName() + "." : "§cНе вдалося: у гравця вже є дуель.");
                 return true;
             }
             case "rose" -> {

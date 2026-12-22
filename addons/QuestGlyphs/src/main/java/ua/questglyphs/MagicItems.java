@@ -201,12 +201,41 @@ final class MagicItems {
         return it;
     }
 
+    /** Спис Валькірії: одноручний, зі щитом у другій руці. Бонуси - у ValkGear. */
+    ItemStack valkSpear() {
+        ItemStack it = base(Material.IRON_SWORD, "valk_spear", "valk_spear", "valk_spear", "&#ffe08aСпис Валькірії", List.of(
+                "&8&oЯсеневе древко, вістря з вушками. Створений для строю зі щитом.",
+                "&7Довгий: дістає на 1.5 блока далі за меч. Не рубає навколо.",
+                "&7Прокол: ворог просто за ціллю дістає половину шкоди.",
+                "&7Контрудар: прийняв удар на щит - наступний укол за 1.5 с подвійний.",
+                "&7Натиск: удар на бігу вибиває щит із рук супротивника.",
+                "",
+                "&#ffe08aУ парі з Пір'їною Валькірії &7(в інвентарі): після планерування - піке.",
+                "",
+                "&8Лагодження (Mending) на нього не лягає."), 0);
+        ItemMeta meta = it.getItemMeta();
+        meta.addAttributeModifier(org.bukkit.attribute.Attribute.ATTACK_DAMAGE, new org.bukkit.attribute.AttributeModifier(
+                new NamespacedKey(pl.plugin, "valk_spear_damage"), pl.getConfig().getDouble("valk-spear.damage", 6.0),
+                org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER, org.bukkit.inventory.EquipmentSlotGroup.MAINHAND));
+        meta.addAttributeModifier(org.bukkit.attribute.Attribute.ATTACK_SPEED, new org.bukkit.attribute.AttributeModifier(
+                new NamespacedKey(pl.plugin, "valk_spear_speed"), -2.6, org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
+                org.bukkit.inventory.EquipmentSlotGroup.MAINHAND));
+        meta.addAttributeModifier(org.bukkit.attribute.Attribute.ENTITY_INTERACTION_RANGE, new org.bukkit.attribute.AttributeModifier(
+                new NamespacedKey(pl.plugin, "valk_spear_reach"), pl.getConfig().getDouble("valk-spear.reach", 1.5),
+                org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER, org.bukkit.inventory.EquipmentSlotGroup.MAINHAND));
+        if (meta instanceof org.bukkit.inventory.meta.Damageable dm) {
+            dm.setMaxDamage(Math.max(1, pl.getConfig().getInt("valk-spear.durability", 1100)));
+        }
+        it.setItemMeta(meta);
+        return it;
+    }
+
     ItemStack comp(Comp c, int amount) {
         if (!c.trophy()) {
             return new ItemStack(c.vanilla, Math.max(1, Math.min(c.vanilla.getMaxStackSize(), amount)));
         }
         ItemStack it = base(Material.PAPER, "comp", c.id, "comp_" + c.id, c.color + c.title,
-                List.of("&8&o" + c.flavor, (c.id.startsWith("mara_") ? "&8Трофей Мари: компонент тіньових заклинань." : c.id.startsWith("storm_") ? "&8Трофей Грозового Блукача: компонент громових заклинань." : c.id.startsWith("lady_") ? "&8Трофей Дівчати Трояндового Куща. Колись із неї зроблять іншу печать." : "&8Трофей іллагерів: компонент сильних заклинань."), "&8Клади в Сумочку компонентів."), 64);
+                List.of("&8&o" + c.flavor, (c.id.startsWith("mara_") ? "&8Трофей Мари: компонент тіньових заклинань." : c.id.startsWith("storm_") ? "&8Трофей Грозового Блукача: компонент громових заклинань." : c.id.startsWith("lady_") ? "&8Трофей Дівчати Трояндового Куща. Колись із неї зроблять іншу печать." : c.id.startsWith("valk_") ? "&7Поки при тобі: падіння з висоти стає плавним планеруванням. &8Зі Списом Валькірії - піке." : "&8Трофей іллагерів: компонент сильних заклинань."), "&8Клади в Сумочку компонентів."), 64);
         it.setAmount(Math.max(1, amount));
         return it;
     }

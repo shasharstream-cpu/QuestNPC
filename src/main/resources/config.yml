@@ -86,6 +86,36 @@ creatures:
     skip-plugin-items: true   # не красти предмети інших плагінів (наплічники, магія, квестові речі)
     never-steal: []           # ще матеріали, яких не чіпати, напр. [DIAMOND, NETHERITE_INGOT]
                               # (голови гравців, шалкери, торбинки й ендер-скрині не краде ніколи)
+  valkyrie:                    # Валькірія: приходить за славою, дуель один на один (/mizkoprav valkyrie [гравець])
+    name: '&#ffe08aВалькірія'
+    health: 220
+    ring-radius: 10            # світлове коло дуелі; вийшов і не повернувся за leave-seconds - вона йде без нагороди
+    leave-seconds: 3
+    cooldown-minutes: 90       # після дуелі (будь-якої) Валькірія не прийде до того ж гравця стільки хвилин
+    max-active: 2              # скільки дуелей одночасно на сервері
+    glory:
+      enabled: true
+      chance: 15               # % шанс після вбивства сильного ворога під відкритим небом
+      min-health: 120          # «сильний» = бос, ворог QuestNPC з таким здоров'ям, Візер, Дракон, Вартовий, Древній страж, Спустошувач
+    thrust-damage: 8           # випад списом (щит гравця приймає)
+    thrust-reach: 5
+    thrust-seconds: 2.2
+    bash-damage: 4             # удар щитом: відкидає і вибиває щит гравця
+    bash-seconds: 7
+    shield-break-seconds: 5
+    dive-damage: 11            # піке з неба; коло на землі показує, куди впаде
+    dive-seconds: 14
+    flash-damage: 7            # спалах: блискавка туди, де ти стояв; хто дивиться на неї - засліплений
+    flash-seconds: 16
+    blind-seconds: 2.5
+    block-chance: 0.55         # її щит тримає удари спереду; сокира або натиск Списом Валькірії вибиває щит
+    block-chance-rage: 0.35
+    rage-at: 0.4               # друге дихання: швидша, б'є сильніше, перерви коротші
+    rage-damage: 1.3
+    taken-weakness-seconds: 120  # програв - вона «забирає»: точка відродження, слабкість
+    win-commands: []           # команди переможцю, {player}
+    # lines: {arrive: [...], duel: [...], thrust: [...], block: [...], shieldoff: [...], bash: [...], flash: [...], dive: [...],
+    #         rage: [...], interfere: [...], flee: [...], take: [...], defeat: [...]}
   lost:                  # 0.28: Заблудлий (/mizkoprav preset lost_one; сам приходить уночі на снігових біомах)
     name: "&#bfe8ffЗаблудлий"
     health: 44

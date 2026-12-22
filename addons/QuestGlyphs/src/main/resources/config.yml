@@ -153,6 +153,10 @@ magic:
       sigil: algiz
       chance: 25
       extra: ["lady_rose:100"]   # Червона Троянда Дівчати - завжди
+    valkyrie:                    # Валькірія, переможена в чесній дуелі (нечесна - без нагород)
+      sigil: sowilo
+      chance: 100
+      extra: ["valk_feather:100"]
     lost_one:                    # Заблудлий, якого вбили; виведений додому дарує більше (creatures.lost.thaw-rewards у QuestNPC)
       sigil: isa
       chance: 8
@@ -168,6 +172,19 @@ magic:
     prison-cooldown: 25          # Shift+ПКМ: Терновий полон
     prison-seconds: 3
     prison-damage: 3
+  valk-spear:                    # Спис Валькірії (/magic give valk-spear [гравець])
+    drop-chance: 20              # шанс, що переможена Валькірія лишить спис
+    damage: 6                    # +до шкоди руки (разом 7; залізний меч 6); швидкість 1.4 удару/с
+    reach: 1.5                   # на скільки блоків довший удар
+    durability: 1100             # лагодження не лягає
+    pierce-share: 0.5            # прокол: частка шкоди ворогу просто за ціллю
+    pierce-reach: 2.5
+    counter-window: 1.5          # контрудар: секунд після блоку щитом
+    counter-multiplier: 2.0
+    charge-shield-seconds: 4     # натиск на бігу: щит супротивника вибито на стільки
+    feather-fall-blocks: 4       # пір'їна: з якої висоти падіння вмикається планерування
+    dive-window: 3               # піке: секунд після приземлення на перший удар
+    dive-bonus: 6                # +шкоди піке
   inscribe-cost: 25            # енергії за кожен сигіл сувою; вписують Стилусом Заклинача
   seals:                         # печаті з Ритуального Вівтаря: багаторазові, з кулдауном (секунди)
     energy: 75                   # енергії стилуса за обряд печаті
