@@ -79,6 +79,9 @@ final class Guides implements Listener {
         meta.lore(List.of(MagicItems.text(k.sub), MagicItems.text("&8ПКМ - читати.")));
         meta.setEnchantmentGlintOverride(true);
         meta.setMaxStackSize(1);
+        if (m.getConfig().getBoolean("use-item-models", true)) {
+            meta.setItemModel(new NamespacedKey("questmagic", "guide_" + k.id));
+        }
         meta.getPersistentDataContainer().set(m.items.type, PersistentDataType.STRING, "guide");
         meta.getPersistentDataContainer().set(m.items.id, PersistentDataType.STRING, k.id);
         it.setItemMeta(meta);
@@ -161,9 +164,9 @@ final class Guides implements Listener {
                     continue;
                 }
                 Incant inc = Incant.of(list, null);
-                StringBuilder sb = new StringBuilder("&5" + inc.title() + "\n\n&0Сигіли:");
+                StringBuilder sb = new StringBuilder(head(k, inc.title()) + "&0Сигіли:");
                 for (Sigil s : list) {
-                    sb.append("\n- ").append(s.title).append(" &8(").append(s.role.title).append(")&0");
+                    sb.append("\n{s:").append(s.id).append("} ").append(s.title).append(" &8(").append(s.role.title).append(")&0");
                 }
                 List<String> lore = inc.lore();
                 if (!lore.isEmpty()) {
@@ -173,13 +176,14 @@ final class Guides implements Listener {
             } else if (k == Kind.GLYPH && what.equals("flow")) {
                 Flow f = Flow.of(id);
                 if (f != null) {
-                    out.add("&3" + f.title + "\n&8" + (f.weapon ? "гліф зброї" : "гліф броні") + "\n\n&0I: " + strip(f.describe(1))
+                    out.add(head(k, f.title) + "{g:" + f.id + "} &8" + (f.weapon ? "гліф зброї" : "гліф броні") + "\n\n&0I: " + strip(f.describe(1))
                             + "\n\n&8У фокусі: " + strip(Hallow.focusDescribe(f, 1)));
                 }
             } else if (k == Kind.RITUAL && what.equals("seal")) {
                 Seals.Def d = Seals.def(id);
                 if (d != null) {
-                    StringBuilder sb = new StringBuilder("&6" + d.title() + "\n\n&0");
+                    StringBuilder sb = new StringBuilder(head(k, strip(d.title()).replace("Печать Виклику Дівчати Трояндового Куща", "Виклик Дівчати"))
+                            + "{p:" + d.id() + "} &0");
                     for (java.util.Map.Entry<String, Integer> en : d.recipe().entrySet()) {
                         sb.append(en.getValue()).append("× ").append(Seals.ingName(en.getKey())).append("\n");
                     }
@@ -189,7 +193,7 @@ final class Guides implements Listener {
             } else if (k == Kind.RITUAL && what.equals("hallow")) {
                 Comp tr = Comp.of(id);
                 if (tr != null) {
-                    out.add("&6Освячення: " + Hallow.title(tr) + "\n\n&0Трофей: " + tr.title + "\n\n&8" + Hallow.describe(tr) + ".");
+                    out.add(head(k, "Освячення") + "{t:" + tr.id + "} &0&l" + Hallow.title(tr) + "&r\n\n&0Трофей: " + tr.title + "\n\n&8" + Hallow.describe(tr) + ".");
                 }
             }
         }
@@ -200,52 +204,192 @@ final class Guides implements Listener {
         return s.replaceAll("&#[0-9a-fA-F]{6}", "").replaceAll("&[0-9a-fk-orA-FK-OR]", "");
     }
 
-    void open(Player p, Kind k) {
-        List<Component> pages = new ArrayList<>();
-        for (String pg : pages(k)) {
-            pages.add(MagicItems.text(pg));
+    // ================================================================== вигляд
+
+    private static final net.kyori.adventure.key.Key FONT = net.kyori.adventure.key.Key.key("questmagic", "book");
+    private static final java.util.regex.Pattern TOKEN = java.util.regex.Pattern.compile("\\{(\\w+)(?::(\\w+))?\\}");
+    private static final List<String> SIGILS = List.of("kenaz", "isa", "thurisaz", "laguz", "sowilo", "perthro", "algiz", "raidho",
+            "ansuz", "eihwaz", "ingwaz", "ehwaz", "mannaz", "gebo", "tiwaz", "jera",
+            "uruz", "dagaz", "fehu", "hagalaz", "naudiz", "othala", "berkano", "wunjo");
+    private static final List<String> FLOWS = List.of("entropy", "progression", "gravity", "regression", "storm", "frost", "glide", "journey",
+            "adhesion", "detonation", "impulse", "echo", "lightness", "current", "light", "shadow", "time");
+    private static final List<String> TROPHY_IDS = List.of("lady_rose", "lost_lantern", "valk_feather", "storm_cloud");
+    private static final List<String> SEAL_IDS = List.of("thurisaz", "raidho", "perthro", "algiz", "wisteria", "isa", "ehwaz", "jera", "ingwaz", "rose");
+
+    /** Код символу картинки у шрифті questmagic:book (див. tools/gen_books.py) або -1. */
+    private static int glyph(String kind, String id, Kind book) {
+        int i;
+        return switch (kind) {
+            case "s" -> (i = SIGILS.indexOf(id)) < 0 ? -1 : 0xE200 + i;
+            case "g" -> (i = FLOWS.indexOf(id)) < 0 ? -1 : 0xE240 + i;
+            case "t" -> (i = TROPHY_IDS.indexOf(id)) < 0 ? -1 : 0xE280 + i;
+            case "p" -> (i = SEAL_IDS.indexOf(id)) < 0 ? -1 : 0xE2A0 + i;
+            case "div" -> 0xE2C0 + book.ordinal();
+            case "big" -> 0xE2C8 + book.ordinal();
+            default -> -1;
+        };
+    }
+
+    /** Рядок з &-кольорами і {s:id} {g:id} {t:id} {p:id} {div} {big} у сторінку. Bedrock - без картинок. */
+    private Component render(String src, Kind book, boolean icons) {
+        Component out = Component.empty();
+        java.util.regex.Matcher mt = TOKEN.matcher(src);
+        int last = 0;
+        String color = "&0";
+        while (mt.find()) {
+            String before = src.substring(last, mt.start());
+            out = out.append(MagicItems.text(color + before));
+            color = lastColor(color + before);
+            int code = glyph(mt.group(1), mt.group(2), book);
+            if (code > 0 && icons) {
+                out = out.append(Component.text(String.valueOf((char) code)).font(FONT)
+                        .color(net.kyori.adventure.text.format.NamedTextColor.WHITE));
+            } else if (mt.group(1).equals("div")) {
+                out = out.append(MagicItems.text("&8 ─────────────"));
+            }
+            last = mt.end();
         }
+        out = out.append(MagicItems.text(color + src.substring(last)));
+        return out;
+    }
+
+    private static String lastColor(String s) {
+        java.util.regex.Matcher c = java.util.regex.Pattern.compile("&#[0-9a-fA-F]{6}|&[0-9a-fA-F]").matcher(s);
+        String last = "&0";
+        while (c.find()) {
+            last = c.group();
+        }
+        return last;
+    }
+
+    /** Розділ книги: назва для змісту і його сторінки. */
+    private record Section(String name, List<String> pages) {
+    }
+
+    void open(Player p, Kind k) {
+        boolean icons = m.plugin.bedrock == null || !m.plugin.bedrock.isBedrock(p);
+        List<Section> secs = new ArrayList<>(sections(k));
         List<String> mine = found(p, k);
-        pages.add(MagicItems.text(switch (k) {
-            case SPELL -> "&5&lТвої відкриття\n\n&0Тут з'являються іменні заклинання, які ти вписав сам.";
-            case GLYPH -> "&3&lТвої гліфи\n\n&0Тут з'являються Потоки, які ти вже врізав у свої речі.";
-            case RITUAL -> "&6&lТвої обряди\n\n&0Тут з'являються печаті й освячення, які ти здійснив сам.";
-        } + (mine.isEmpty() ? "\n\n&8Поки що порожньо." : "\n\n&8Записів: " + mine.size() + ".")));
-        for (String pg : mine) {
-            pages.add(MagicItems.text(pg));
+        List<String> minePages = new ArrayList<>();
+        minePages.add(head(k, switch (k) {
+            case SPELL -> "Твої відкриття";
+            case GLYPH -> "Твої гліфи";
+            case RITUAL -> "Твої обряди";
+        }) + (switch (k) {
+            case SPELL -> "&0Іменні заклинання, які ти вписав сам.";
+            case GLYPH -> "&0Потоки, які ти вже врізав у свої речі.";
+            case RITUAL -> "&0Печаті й освячення, які ти здійснив сам.";
+        }) + (mine.isEmpty() ? "\n\n&8&oПоки що порожньо. Сторінки заповнюються самі." : "\n\n&8Записів: " + mine.size() + "."));
+        minePages.addAll(mine);
+        secs.add(new Section(mine.isEmpty() ? "Твої відкриття" : "Твої відкриття (" + mine.size() + ")", minePages));
+
+        List<Component> pages = new ArrayList<>();
+        String accent = accent(k);
+        // титул
+        pages.add(render("\n          {big}\n\n\n\n" + accent + "&l" + strip(k.title) + "\n{div}\n&8&o" + strip(k.sub)
+                + "\n\n\n&8Зміст - на наступній сторінці.", k, icons));
+        // зміст: 1 - титул, 2 - зміст, далі розділи; назва розділу клікабельна
+        Component toc = render(accent + "&lЗміст\n{div}\n", k, icons);
+        int page = 3;
+        for (Section sec : secs) {
+            toc = toc.append(MagicItems.text(accent + "▸ &0" + sec.name() + "\n")
+                    .clickEvent(net.kyori.adventure.text.event.ClickEvent.changePage(page))
+                    .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(MagicItems.text("&7Сторінка " + page))));
+            page += sec.pages().size();
+        }
+        pages.add(toc);
+        for (Section sec : secs) {
+            for (String pg : sec.pages()) {
+                pages.add(render(pg, k, icons));
+            }
         }
         p.openBook(Book.book(MagicItems.text(k.title), MagicItems.text("&7Майстри"), pages));
     }
 
-    private static List<String> pages(Kind k) {
+    private static String accent(Kind k) {
         return switch (k) {
-            case SPELL -> List.of(
-                    "&5&lКнига Заклинача\n\n&0Заклинання пишуть сигілами на пергаменті, а випускають через фокус.\n\n&8Гортай далі.",
-                    "&5Сигіли\n\n&0Є три роди:\n&3Стихія&0 - що саме б'є (вогонь, лід, блискавка...).\n&0Форма - як летить (снаряд, коло, стіна...).\n&6Сила&0 - як змінюється (сильніше, довше, швидше...).",
-                    "&5Пергамент\n\n&0На пергамент вміщується три сигіли. Стихія плюс форма вже дають заклинання, сила - приправа.\n\nДеякі поєднання мають власні імена й діють по-особливому.",
-                    "&5Стіл Заклинача\n\n&0ПКМ сигілом - покласти сигіл.\nПКМ пергаментом - покласти пергамент.\nПКМ стилусом - вписати.\nПКМ порожньою рукою - що вийде.\nШифт+ПКМ - забрати все.",
-                    "&5Каст\n\n&0Фокус в одній руці, сувій у другій. Затисни ПКМ фокусом, поки коло не замкнеться, і відпусти.\n\nВідпустив зарано - заклинання зірветься.",
-                    "&5Фокуси\n\n&0Кожен фокус має комірки для заклинань 1, 2 і 3 рівня й свою швидкість. Комірки відновлюються з відпочинком.\n\nКоли комірок нема, каст бере енергію з аметистів.",
-                    "&5Bedrock\n\n&0Сувій в основній руці, фокус у лівій чи в хотбарі. Один клік - і каст набирається сам, поки сувій у руці.",
-                    "&5Порада\n\n&0Не всі поєднання записані в книгах. Пробуй, дивись, що показує стіл, і веди власні нотатки.");
-            case GLYPH -> List.of(
-                    "&3&lНотатки Різьбяра Гліфів\n\n&0Гліфи - застиглі Потоки. Вони врізаються в гнізда речей і змінюють їх назавжди.",
-                    "&3Гнізда\n\n&0Залізні й золоті речі мають гніздо, діамантові й незеритові зброї - два, речі з підземель - найбільше.\n\nФокус мага має одне гніздо, Гримуар - два.",
-                    "&3Зброя і броня\n\n&0Гліфи зброї діють у руці, гліфи броні - коли вона вдягнена.\n\nУ фокус лягає будь-який: гліф зброї спрацьовує, коли влучає заклинання, гліф броні захищає мага після касту.",
-                    "&3Стіл гліфів\n\n&0Ліворуч кладеш річ, праворуч гліф, натискаєш на гніздо.\n\n&4Гліф не виймається:&0 новий знищує старий.",
-                    "&3Злиття\n\n&0Три однакові гліфи I дають гліф II.\nТри однакові гліфи II і Сяючий аметист дають гліф III.",
-                    "&3Енергія\n\n&0Вставка й кожне спрацювання гліфа беруть енергію з аметистів у тебе в сумці чи в шкатулці.\n\nЗаряджені аметисти потроху витікають, Сяючі - повільніше.",
-                    "&3Порада\n\n&0Числовий Потік складається з кількох речей, решта діє за найвищим рівнем. Не клади все в одне.");
-            case RITUAL -> List.of(
-                    "&6&lВведення в Ритуалістику\n\n&0Ритуал - це розмова з гліцинією. Без неї вівтар мовчить.",
-                    "&6Вівтар\n\n&0Ставиться поруч із гліцинією (до 10 блоків).\nПКМ предметом - покласти один.\nШифт+ПКМ - увесь стос.\nПКМ порожньою рукою - що лежить.\nШифт+ПКМ порожньою - забрати.",
-                    "&6Обряд\n\n&0Коли все розкладено, ПКМ стилусом. Якщо гліцинія впізнає поєднання - народиться печать, якщо ні - лише дим і підказка.",
-                    "&6Пробудження\n\n&0Перший обряд будить саму гліцинію. Дари для неї світлі й рідкісні: те, що згадується в легендах про її насіння.",
-                    "&6Печаті\n\n&0Печать - згорнуте заклинання, яке не потребує фокуса. Більшість мають перезарядку, печаті виклику згорають, щойно покличуть.",
-                    "&6Освячення\n\n&0Поклади на вівтар сувій із сигілами й трофей переможеної істоти, ПКМ стилусом.\n\nОсвячення має заряди: один каст - один заряд. На сувої не більше двох.",
-                    "&6Трофеї\n\n&0Троянда - шипи.\nЛіхтар - холод.\nПір'їна - сонячне вістря.\nКлапоть хмари - відлуння удару.\n\nІнші трофеї мовчать... поки що.",
-                    "&6Порада\n\n&0Рецепти печатей не записують: їх передають пошепки. Слухай гліцинію - вона іноді підказує.");
+            case SPELL -> "&#6a2fa8";
+            case GLYPH -> "&#11746a";
+            case RITUAL -> "&#9a6410";
         };
+    }
+
+    private static String head(Kind k, String title) {
+        return accent(k) + "&l" + title + "\n{div}\n";
+    }
+
+    private static List<String> chunk(Kind k, String title, List<String> rows, int per) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i += per) {
+            StringBuilder sb = new StringBuilder(head(k, title));
+            for (int j = i; j < Math.min(rows.size(), i + per); j++) {
+                sb.append(rows.get(j)).append("\n");
+            }
+            out.add(sb.toString());
+        }
+        return out;
+    }
+
+    private static List<String> sigilRows(Sigil.Role role) {
+        List<String> out = new ArrayList<>();
+        for (Sigil s : Sigil.values()) {
+            if (s.role == role) {
+                out.add("{s:" + s.id + "} &0&l" + s.title + "&r&8 " + strip(s.describe));
+            }
+        }
+        return out;
+    }
+
+    private static List<Section> sections(Kind k) {
+        List<Section> out = new ArrayList<>();
+        switch (k) {
+            case SPELL -> {
+                out.add(new Section("Що таке заклинання", List.of(
+                        head(k, "Заклинання") + "&0Заклинання пишуть сигілами на пергаменті, а випускають через фокус.\n\n"
+                                + "{s:kenaz} &3Стихія&0 - що б'є.\n{s:ansuz} &0&lФорма&r&0 - як летить.\n{s:uruz} &6Сила&0 - як змінюється.")));
+                List<String> sig = new ArrayList<>();
+                sig.addAll(chunk(k, "Стихії", sigilRows(Sigil.Role.ELEMENT), 4));
+                sig.addAll(chunk(k, "Форми", sigilRows(Sigil.Role.FORM), 4));
+                sig.addAll(chunk(k, "Сили", sigilRows(Sigil.Role.POWER), 4));
+                out.add(new Section("Сигіли", sig));
+                out.add(new Section("Пергамент і Стіл", List.of(
+                        head(k, "Пергамент") + "&0На пергамент лягає три сигіли. Стихія і форма вже дають заклинання, сила - приправа.\n\n&8&oДеякі поєднання мають власні імена.",
+                        head(k, "Стіл Заклинача") + "&0ПКМ сигілом - покласти.\nПКМ пергаментом - покласти.\nПКМ стилусом - вписати.\nПКМ рукою - що вийде.\nШифт+ПКМ - забрати все.")));
+                out.add(new Section("Каст і фокуси", List.of(
+                        head(k, "Каст") + "&0Фокус в одній руці, сувій у другій. Затисни ПКМ фокусом, поки коло не замкнеться, і відпусти.\n\n&8Зарано - заклинання зірветься.",
+                        head(k, "Фокуси") + "&0Кожен фокус має комірки для заклинань 1, 2 і 3 рівня й свою швидкість. Комірки відновлюються з відпочинком.\n\n&0Немає комірок - каст бере енергію з аметистів.",
+                        head(k, "Bedrock") + "&0Сувій в основній руці, фокус у лівій чи в хотбарі. Один клік - і каст набирається сам, поки сувій у руці.")));
+            }
+            case GLYPH -> {
+                out.add(new Section("Гліфи й гнізда", List.of(
+                        head(k, "Гліфи") + "&0Гліфи - застиглі Потоки. Вони врізаються в гнізда речей і змінюють їх назавжди.\n\n{g:storm} {g:frost} {g:echo} {g:light}",
+                        head(k, "Гнізда") + "&0Залізо й золото - одне гніздо.\nДіамантова зброя - два.\nРечі з підземель - найбільше.\n\n&0Фокус мага - одне, Гримуар - два.")));
+                List<String> rows = new ArrayList<>();
+                for (Flow f : Flow.values()) {
+                    rows.add("{g:" + f.id + "} " + f.color() + "&l" + f.title + "&r&8 " + (f.weapon ? "зброя" : "броня"));
+                }
+                out.add(new Section("Сімнадцять Потоків", chunk(k, "Потоки", rows, 9)));
+                out.add(new Section("Стіл гліфів і злиття", List.of(
+                        head(k, "Стіл гліфів") + "&0Ліворуч кладеш річ, праворуч гліф, натискаєш на гніздо.\n\n&4Гліф не виймається:&0 новий знищує старий.",
+                        head(k, "Злиття") + "&0Три однакові гліфи I дають гліф II.\n\nТри однакові гліфи II і Сяючий аметист дають гліф III.")));
+                out.add(new Section("Фокус мага", List.of(
+                        head(k, "Гліф у фокусі") + "&0Гліф зброї спрацьовує, коли влучає заклинання.\n\nГліф броні захищає мага одразу після касту.\n\n&8Кожне спрацювання бере енергію.")));
+                out.add(new Section("Енергія", List.of(
+                        head(k, "Енергія") + "&0Вставка й кожне спрацювання гліфа беруть енергію з аметистів у сумці чи в шкатулці.\n\n&8Заряджені аметисти потроху витікають, Сяючі - повільніше.")));
+            }
+            case RITUAL -> {
+                out.add(new Section("Вівтар і гліцинія", List.of(
+                        head(k, "Вівтар") + "&0Ритуал - розмова з гліцинією. Вівтар живий, лише коли вона росте поруч (до 10 блоків).",
+                        head(k, "Як класти") + "&0ПКМ предметом - один.\nШифт+ПКМ - увесь стос.\nПКМ рукою - що лежить.\nШифт+ПКМ рукою - забрати.\n\n&0Потім ПКМ стилусом - обряд.",
+                        head(k, "Пробудження") + "&0Перший обряд будить саму гліцинію. Дари для неї світлі й рідкісні.\n\n&8&oПро них шепочуть легенди про її насіння.")));
+                out.add(new Section("Печаті", List.of(
+                        head(k, "Печаті") + "{p:thurisaz} {p:isa} {p:jera} {p:rose}\n\n&0Печать - згорнуте заклинання без фокуса. Більшість мають перезарядку, печаті виклику згорають.\n\n&8&oРецепти передають пошепки.")));
+                out.add(new Section("Освячення сувоїв", List.of(
+                        head(k, "Освячення") + "&0Сувій із сигілами й трофей на вівтар, ПКМ стилусом.\n\nОдин каст - один заряд. На сувої не більше двох освячень.",
+                        head(k, "Трофеї") + "{t:lady_rose} &#c01e3c&lТерен&r&8 шипи\n\n{t:lost_lantern} &#2a7aa0&lІній&r&8 холод\n\n{t:valk_feather} &#a87a10&lСонячне вістря&r&8 світло\n\n{t:storm_cloud} &#56607a&lВідлуння&r&8 повтор удару")));
+            }
+        }
+        return out;
     }
 
     static List<String> ids() {

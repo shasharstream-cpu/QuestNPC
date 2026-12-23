@@ -1,0 +1,559 @@
+{
+ "providers": [
+  {
+   "type": "space",
+   "advances": {
+    " ": 4
+   }
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_kenaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue200"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_isa.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue201"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_thurisaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue202"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_laguz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue203"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_sowilo.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue204"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_perthro.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue205"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_algiz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue206"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_raidho.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue207"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_ansuz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue208"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_eihwaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue209"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_ingwaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue20a"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_ehwaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue20b"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_mannaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue20c"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_gebo.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue20d"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_tiwaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue20e"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_jera.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue20f"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_uruz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue210"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_dagaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue211"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_fehu.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue212"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_hagalaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue213"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_naudiz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue214"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_othala.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue215"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_berkano.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue216"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/sigil_wunjo.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue217"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_entropy_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue240"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_progression_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue241"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_gravity_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue242"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_regression_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue243"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_storm_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue244"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_frost_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue245"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_glide_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue246"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_journey_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue247"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_adhesion_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue248"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_detonation_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue249"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_impulse_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue24a"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_echo_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue24b"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_lightness_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue24c"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_current_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue24d"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_light_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue24e"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_shadow_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue24f"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questglyphs:item/glyph_time_1.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue250"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/comp_lady_rose.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue280"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/comp_lost_lantern.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue281"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/comp_valk_feather.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue282"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/comp_storm_cloud.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue283"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_thurisaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a0"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_raidho.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a1"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_perthro.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a2"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_algiz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a3"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_wisteria.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a4"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_isa.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a5"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_ehwaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a6"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_jera.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a7"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_ingwaz.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a8"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:item/seal_rose.png",
+   "height": 8,
+   "ascent": 7,
+   "chars": [
+    "\ue2a9"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:font/book_div_spell.png",
+   "height": 7,
+   "ascent": 6,
+   "chars": [
+    "\ue2c0"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:font/book_big_spell.png",
+   "height": 32,
+   "ascent": 7,
+   "chars": [
+    "\ue2c8"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:font/book_div_glyph.png",
+   "height": 7,
+   "ascent": 6,
+   "chars": [
+    "\ue2c1"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:font/book_big_glyph.png",
+   "height": 32,
+   "ascent": 7,
+   "chars": [
+    "\ue2c9"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:font/book_div_ritual.png",
+   "height": 7,
+   "ascent": 6,
+   "chars": [
+    "\ue2c2"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "questmagic:font/book_big_ritual.png",
+   "height": 32,
+   "ascent": 7,
+   "chars": [
+    "\ue2ca"
+   ]
+  }
+ ]
+}
