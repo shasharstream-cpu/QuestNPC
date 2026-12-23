@@ -23,7 +23,10 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -43,6 +46,9 @@ final class Decor implements Listener {
     private final NamespacedKey keyAnim;
     private final NamespacedKey keyOrbit;
     private final NamespacedKey keyGroup;
+    private final NamespacedKey keyTool;
+    /** Останній вибір у меню Мобдекоратора: хто, поза, розмір, радіус, висота, кількість, швидкість. */
+    private final java.util.Map<UUID, String[]> last = new java.util.HashMap<>();
     /** Кружляльники в завантажених чанках. */
     private final Set<UUID> orbiters = new HashSet<>();
     private long tick;
@@ -55,6 +61,7 @@ final class Decor implements Listener {
         this.keyAnim = new NamespacedKey(pl, "decor_anim");
         this.keyOrbit = new NamespacedKey(pl, "decor_orbit");
         this.keyGroup = new NamespacedKey(pl, "decor_group");
+        this.keyTool = new NamespacedKey(pl, "mob_decorator");
     }
 
     void start() {
@@ -267,9 +274,178 @@ final class Decor implements Listener {
     /** Ні торгівлі з жителем-статуєю, ні повідця, ні бирки з іменем. */
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onTouch(PlayerInteractEntityEvent e) {
-        if (kindOf(e.getRightClicked()) != null) {
-            e.setCancelled(true);
+        if (kindOf(e.getRightClicked()) == null) {
+            return;
         }
+        e.setCancelled(true);
+        Player p = e.getPlayer();
+        if (e.getHand() == org.bukkit.inventory.EquipmentSlot.HAND && isTool(p.getInventory().getItemInMainHand())
+                && p.hasPermission("questnpc.admin")) {
+            openEntity(p, e.getRightClicked());
+        }
+    }
+
+    // ======================= Мобдекоратор (предмет і меню) =======================
+
+    ItemStack tool() {
+        ItemStack it = new ItemStack(org.bukkit.Material.AMETHYST_SHARD);
+        org.bukkit.inventory.meta.ItemMeta m = it.getItemMeta();
+        m.displayName(pl.text("&dМобдекоратор"));
+        m.lore(List.of(pl.text("&7ПКМ - меню: статуї й кружляння в повітрі."),
+                pl.text("&7ПКМ по статуї чи кружляльнику - змінити або прибрати.")));
+        m.setEnchantmentGlintOverride(true);
+        m.getPersistentDataContainer().set(keyTool, PersistentDataType.BYTE, (byte) 1);
+        it.setItemMeta(m);
+        return it;
+    }
+
+    boolean isTool(ItemStack it) {
+        return it != null && it.hasItemMeta() && it.getItemMeta().getPersistentDataContainer().has(keyTool, PersistentDataType.BYTE);
+    }
+
+    @EventHandler(priority = EventPriority.LOW)
+    public void onUseTool(PlayerInteractEvent e) {
+        if (e.getHand() != org.bukkit.inventory.EquipmentSlot.HAND || !isTool(e.getItem())) {
+            return;
+        }
+        if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK) {
+            return;
+        }
+        e.setCancelled(true);
+        Player p = e.getPlayer();
+        if (!p.hasPermission("questnpc.admin")) {
+            p.sendMessage(pl.text("&cМобдекоратор лише для адміністрації."));
+            return;
+        }
+        openMain(p);
+    }
+
+    /** Аметист не має ставитись на блок і не крафтиться в інше. */
+    @EventHandler(ignoreCancelled = true)
+    public void onCraft(org.bukkit.event.inventory.PrepareItemCraftEvent e) {
+        for (ItemStack it : e.getInventory().getMatrix()) {
+            if (isTool(it)) {
+                e.getInventory().setResult(null);
+                return;
+            }
+        }
+    }
+
+    private String[] lastOf(Player p) {
+        return last.computeIfAbsent(p.getUniqueId(), u -> new String[] {"valkyrie", "idle", "1", "16", "20", "3", "6"});
+    }
+
+    private String ours() {
+        StringBuilder b = new StringBuilder();
+        for (Creatures.Def d : cr.defs.values()) {
+            if (b.length() > 0) {
+                b.append(", ");
+            }
+            b.append(d.id);
+        }
+        return b.length() == 0 ? "немає" : b.toString();
+    }
+
+    void openMain(Player p) {
+        String[] l = lastOf(p);
+        List<io.papermc.paper.registry.data.dialog.input.DialogInput> in = List.of(
+                pl.line("dwho", "Хто: id нашого ворога або тип моба (ZOMBIE, ALLAY...)", l[0], 40),
+                pl.line("dpose", "Поза: анімація моделі (idle, attack, block...), - без пози", l[1], 24),
+                pl.line("dscale", "Розмір статуї (1 = звичайний)", l[2], 6));
+        List<io.papermc.paper.registry.data.dialog.ActionButton> b = new ArrayList<>();
+        b.add(pl.btn("&aСтатуя тут", v -> pl.sync(() -> {
+            remember(p, v);
+            command(p, new String[] {"statue", l[0], l[1], l[2]});
+        })));
+        b.add(pl.btn("&bКоло в повітрі над тобою...", v -> pl.sync(() -> {
+            remember(p, v);
+            openOrbit(p);
+        })));
+        b.add(pl.btn("&eЩо поруч", v -> pl.sync(() -> command(p, new String[] {"decor", "list"}))));
+        b.add(pl.btn("&cПрибрати найближче", v -> pl.sync(() -> command(p, new String[] {"decor", "remove"}))));
+        pl.showMenu(p, "&dМобдекоратор", "Статуя стане там, де ти стоїш, обличчям до тебе. Декорації не говорять, не б'ються й не гинуть.\n"
+                + "&7Наші вороги: &f" + ours(), in, b, null);
+    }
+
+    private void remember(Player p, java.util.function.Function<String, String> v) {
+        String[] l = lastOf(p);
+        l[0] = QuestNPC.clean(v.apply("dwho"), l[0]);
+        l[1] = QuestNPC.clean(v.apply("dpose"), "-");
+        l[2] = QuestNPC.clean(v.apply("dscale"), "1");
+    }
+
+    private void openOrbit(Player p) {
+        String[] l = lastOf(p);
+        List<io.papermc.paper.registry.data.dialog.input.DialogInput> in = List.of(
+                pl.line("orad", "Радіус кола (блоків)", l[3], 4),
+                pl.line("ohgt", "Висота над тобою (блоків)", l[4], 4),
+                pl.line("ocnt", "Скільки (1-12)", l[5], 3),
+                pl.line("ospd", "Швидкість, блоків/с (мінус - в інший бік)", l[6], 6));
+        pl.showMenu(p, "&bКоло: " + l[0], "Центр кола - точно над тобою. Стань посередині площі чи храму.", in, List.of(
+                pl.btn("&aЗапустити", v -> pl.sync(() -> {
+                    l[3] = QuestNPC.clean(v.apply("orad"), l[3]);
+                    l[4] = QuestNPC.clean(v.apply("ohgt"), l[4]);
+                    l[5] = QuestNPC.clean(v.apply("ocnt"), l[5]);
+                    l[6] = QuestNPC.clean(v.apply("ospd"), l[6]);
+                    String pose = l[1].equals("-") ? "idle" : l[1];
+                    command(p, new String[] {"orbit", l[0], l[3], l[4], l[5], l[6], pose});
+                }))), () -> openMain(p));
+    }
+
+    private void openEntity(Player p, Entity en) {
+        String kind = kindOf(en);
+        String group = en.getPersistentDataContainer().get(keyGroup, PersistentDataType.STRING);
+        String model = en.getPersistentDataContainer().get(keyModel, PersistentDataType.STRING);
+        String anim = en.getPersistentDataContainer().getOrDefault(keyAnim, PersistentDataType.STRING, "-");
+        double sc = en instanceof LivingEntity le && le.getAttribute(Attribute.SCALE) != null ? le.getAttribute(Attribute.SCALE).getBaseValue() : 1.0;
+        List<io.papermc.paper.registry.data.dialog.input.DialogInput> in = List.of(
+                pl.line("epose", "Поза (анімація моделі), - без пози", anim, 24),
+                pl.line("escale", "Розмір", String.valueOf(sc), 6));
+        List<io.papermc.paper.registry.data.dialog.ActionButton> b = new ArrayList<>();
+        b.add(pl.btn("&aЗастосувати позу й розмір", v -> pl.sync(() -> {
+            if (!en.isValid() || !(en instanceof LivingEntity le)) {
+                return;
+            }
+            String pose = QuestNPC.clean(v.apply("epose"), "-");
+            double ns = num(new String[] {QuestNPC.clean(v.apply("escale"), "1")}, 0, 1);
+            AttributeInstance ai = le.getAttribute(Attribute.SCALE);
+            if (ai != null) {
+                ai.setBaseValue(Math.max(0.0625, Math.min(16.0, ns)));
+            }
+            if (pose.equals("-")) {
+                le.getPersistentDataContainer().remove(keyAnim);
+            } else {
+                pose(le, pose);
+            }
+            p.sendMessage(pl.text("&aГотово."));
+        })));
+        if ("statue".equals(kind)) {
+            b.add(pl.btn("&bПовернути обличчям до мене", v -> pl.sync(() -> {
+                if (en.isValid()) {
+                    Location to = p.getLocation().clone().subtract(en.getLocation());
+                    en.setRotation((float) Math.toDegrees(Math.atan2(-to.getX(), to.getZ())), 0f);
+                }
+            })));
+        }
+        b.add(pl.btn("&cПрибрати" + (group != null ? " все коло" : ""), v -> pl.sync(() -> {
+            int n = 0;
+            for (Entity o : group == null ? List.of(en) : en.getWorld().getEntities()) {
+                if (o == en || (group != null && group.equals(o.getPersistentDataContainer().get(keyGroup, PersistentDataType.STRING)))) {
+                    orbiters.remove(o.getUniqueId());
+                    o.remove();
+                    n++;
+                }
+            }
+            p.sendMessage(pl.text("&aПрибрано: " + n));
+        })));
+        if (group != null) {
+            b.add(pl.btn("&cПрибрати лише цю", v -> pl.sync(() -> {
+                orbiters.remove(en.getUniqueId());
+                en.remove();
+            })));
+        }
+        pl.showMenu(p, "&d" + ("orbit".equals(kind) ? "Кружляє" : "Статуя") + ": " + en.getType().name().toLowerCase(Locale.ROOT),
+                (model != null ? "Модель: &f" + model : "Ванільний вигляд") + "&7. Поза зараз: &f" + anim, in, b, null);
     }
 
     // ======================= команди =======================
@@ -359,6 +535,11 @@ final class Decor implements Listener {
                         near.add(en);
                     }
                 }
+                if (act.equals("give") || act.equals("tool")) {
+                    p.getInventory().addItem(tool()).values().forEach(rest -> p.getWorld().dropItemNaturally(p.getLocation(), rest));
+                    s.sendMessage("§aМобдекоратор у тебе. ПКМ - меню.");
+                    return true;
+                }
                 if (act.equals("list")) {
                     s.sendMessage("§eДекорації в радіусі " + (int) rad + ": " + near.size());
                     for (Entity en : near) {
@@ -394,7 +575,7 @@ final class Decor implements Listener {
                     s.sendMessage("§aПрибрано: " + n);
                     return true;
                 }
-                s.sendMessage("§e/mizkoprav statue ... §7| §e/mizkoprav orbit ... §7| §e/mizkoprav decor list [радіус] §7| §e/mizkoprav decor remove [радіус]"
+                s.sendMessage("§e/mizkoprav statue ... §7| §e/mizkoprav orbit ... §7| §e/mizkoprav decor give §7(Мобдекоратор) |  §e/mizkoprav decor list [радіус] §7| §e/mizkoprav decor remove [радіус]"
                         + " §7- прибрати найближчу статую або все коло, під центром якого стоїш");
                 return true;
             }

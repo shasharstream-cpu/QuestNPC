@@ -2832,6 +2832,7 @@ TabExecutor {
         })));
         buttons.add(this.btn("&bЛінійки квестів", v -> this.sync(() -> this.openLineAdmin(p))));
         buttons.add(this.btn("&5Вороги й найманці", v -> this.sync(() -> this.creatures.openList(p))));
+        buttons.add(this.btn("&dМобдекоратор: статуї й кружляння", v -> this.sync(() -> this.creatures.decor.openMain(p))));
         buttons.add(this.btn("&cГрупи гравців і адмін-група", v -> this.sync(() -> this.party.openAdmin(p))));
         buttons.add(this.btn("&5Квестові об'єкти й трупи", v -> this.sync(() -> this.objects.openList(p))));
         buttons.add(this.btn("&6Досягнення", v -> this.sync(() -> this.achievements.openList(p))));
