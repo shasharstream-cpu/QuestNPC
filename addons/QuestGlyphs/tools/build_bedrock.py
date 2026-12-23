@@ -115,6 +115,8 @@ def magic_base(mid):
         return "minecraft:iron_sword"
     if mid == "wisteria_sapling":
         return "minecraft:cherry_sapling"
+    if mid.startswith("guide_"):
+        return "minecraft:book"
     return "minecraft:paper"
 
 
@@ -133,7 +135,9 @@ MAGIC_TITLES = {"parchment": "Пергамент заклинання", "pouch":
                 "stylus": "Стилус Заклинача", "thunder_stylus": "Громовий стилус", "wisteria_petals": "Пелюстки гліцинії",
                 "wisteria_sapling": "Саджанець гліцинії", "wisteria_cluster": "Грона гліцинії",
                 "lady_sword": "Меч Дівчати Трояндового Куща",
-                "valk_spear": "Спис Валькірії"}
+                "valk_spear": "Спис Валькірії",
+                "guide_spell": "Книга Заклинача", "guide_glyph": "Нотатки Різьбяра Гліфів",
+                "guide_ritual": "Введення в Ритуалістику"}
 
 
 def conv_cube(el, mat_of):
@@ -317,7 +321,7 @@ def main():
     paper = [d(fid, title, fid) for fid, _, title, _, _ in FURNITURE if fid != "menhir"]
     paper += [d(fid, title, fid) for fid, _, title, _, _ in BIG + STRUCT]
     seal_titles = dict(("seal_" + sid, t) for sid, t in SEALS)
-    by_base = {"minecraft:paper": paper, "minecraft:stick": [], "minecraft:cherry_sapling": [], "minecraft:iron_sword": []}
+    by_base = {"minecraft:paper": paper, "minecraft:stick": [], "minecraft:cherry_sapling": [], "minecraft:iron_sword": [], "minecraft:book": []}
     for mid, base, _ in magic_items():
         title = seal_titles.get(mid) or MAGIC_TITLES.get(mid) or mid.replace("_", " ")
         by_base[base].append({"type": "definition", "model": "questmagic:" + mid, "bedrock_identifier": "questmagic:" + mid,
@@ -332,6 +336,7 @@ def main():
     json.dump({"format_version": 2, "items": {"minecraft:paper": paper, "minecraft:stick": by_base["minecraft:stick"],
                                            "minecraft:cherry_sapling": by_base["minecraft:cherry_sapling"],
                                            "minecraft:iron_sword": by_base["minecraft:iron_sword"],
+                                           "minecraft:book": by_base["minecraft:book"],
                                            "minecraft:echo_shard": echo, "minecraft:amethyst_shard": shard}},
               open(os.path.join(OUT, "custom_mappings", "questglyphs_items.json"), "w"), indent=2, ensure_ascii=False)
     print("built", OUT)
