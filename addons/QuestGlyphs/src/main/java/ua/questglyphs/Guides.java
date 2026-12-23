@@ -274,7 +274,7 @@ final class Guides implements Listener {
                 found.add("u:charged");
             } else if (m.wisteria.isPetals(it)) {
                 found.add("u:petals");
-            } else if (Hallow.TROPHIES.contains(m.items.compOf(it))) {
+            } else if (m.items.compOf(it) != null && Hallow.TROPHIES.contains(m.items.compOf(it))) {
                 found.add("u:trophy");
             }
         }

@@ -601,6 +601,7 @@ final class Dance implements Listener {
             bless(p, (long) (cfg("blessing.minutes", 120) * 60000));
             p.getPersistentDataContainer().set(keyBlessDay, PersistentDataType.LONG, now);
             p.showTitle(Title.title(pl.text("&#ffe08aБлагословення Битви"), pl.text("&7Валькірії дарують його тобі на дві години")));
+            p.sendMessage(pl.text("&#ffe08aБлагословення Битви &7(2 год): зцілення поза боєм і в бою, +15% до удару зблизька, тебе важче відкинути. Золоті іскри - це воно."));
         }
         for (Player o : w.getPlayers()) {
             if (o.getLocation().distanceSquared(run.c) < 120 * 120) {
@@ -733,7 +734,7 @@ final class Dance implements Listener {
             int clock = regenClock.merge(p.getUniqueId(), 1, Integer::sum);
             boolean fighting = now - combatAt.getOrDefault(p.getUniqueId(), 0L) < 6000;
             boolean pvp = now - pvpAt.getOrDefault(p.getUniqueId(), 0L) < 10000;
-            int every = fighting ? (int) cfg("blessing.combat-every", 4) : (int) cfg("blessing.calm-every", 3);
+            int every = fighting ? (int) cfg("blessing.combat-every", 2) : (int) cfg("blessing.calm-every", 3);
             double amount = fighting ? cfg("blessing.combat-heal", 1) : cfg("blessing.calm-heal", 2);
             if (pvp) {
                 amount *= 0.5;
@@ -745,6 +746,12 @@ final class Dance implements Listener {
             double m = max == null ? 20 : max.getValue();
             if (p.getHealth() < m) {
                 p.setHealth(Math.min(m, p.getHealth() + amount));
+                // видно, що лікує: золотий спалах і тихий дзвін
+                p.getWorld().spawnParticle(Particle.DUST, p.getLocation().add(0, 1.2, 0), 10, 0.4, 0.5, 0.4, 0, gold(1.3f));
+                p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.5f, 1.6f);
+            }
+            if (clock % 60 == 0) {
+                p.sendActionBar(pl.text("&#ffe08a✦ Благословення Битви &7ще " + (blessLeft(p) / 60000 + 1) + " хв"));
             }
         }
     }
@@ -767,8 +774,12 @@ final class Dance implements Listener {
             boolean melee = e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
                     || e.getCause() == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK;
             if (melee && e.getDamager() == p && blessLeft(p) > 0) {
-                double bonus = cfg("blessing.melee-bonus", 0.10) * (e.getEntity() instanceof Player ? 0.5 : 1.0);
+                double bonus = cfg("blessing.melee-bonus", 0.15) * (e.getEntity() instanceof Player ? 0.5 : 1.0);
                 e.setDamage(e.getDamage() * (1 + bonus));
+                // золоті іскри на цілі: удар посилений
+                Entity v = e.getEntity();
+                v.getWorld().spawnParticle(Particle.DUST, v.getLocation().add(0, v.getHeight() * 0.6, 0), 8, 0.3, 0.3, 0.3, 0, gold(1.1f));
+                v.getWorld().playSound(v.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_HIT, 0.7f, 1.5f);
             }
         }
     }
