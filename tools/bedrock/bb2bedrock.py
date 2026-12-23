@@ -85,9 +85,34 @@ def convert(path, out):
     print(mid, len(bones), "bones", list(anims))
 
 def bump(rp_dir):
-    """Підняти версію пакета GeyserModelEngine (шаблон і вже зібраний manifest), інакше Bedrock-клієнт
-    бере старий пакет зі свого кешу і нових моделей не бачить (той самий uuid + та сама версія)."""
-    for f in (os.path.join(rp_dir, "Templates", "packmanifest.json"), os.path.join(rp_dir, "generated_pack", "manifest.json")):
+    """Підготувати пакет GeyserModelEngine до перезбирання.
+
+    1) Розширення НЕ перезаписує файли в generated_pack, якщо вони вже є (animations, entity, geometry,
+       textures, контролери): без чистки Bedrock і далі отримує старі моделі й старий список анімацій
+       (нові анімації випадають, номери анімацій з'їжджають). Тому стару теку відсуваємо вбік
+       (видаляти нам не можна) - розширення збере її заново з input під час запуску сервера.
+    2) Підняти версію (шаблон і manifest), інакше Bedrock-клієнт бере пакет зі свого кешу
+       (той самий uuid + та сама версія).
+    Сервер має бути вимкнений: пакет збирається під час запуску."""
+    import shutil, time
+    gen = os.path.join(rp_dir, "generated_pack")
+    tpl = os.path.join(rp_dir, "Templates", "packmanifest.json")
+    man = None
+    if os.path.isdir(gen):
+        mf = os.path.join(gen, "manifest.json")
+        man = open(mf).read() if os.path.exists(mf) else None
+        old = os.path.join(os.path.dirname(os.path.abspath(rp_dir)), "old-packs")
+        os.makedirs(old, exist_ok=True)
+        tag = time.strftime("%Y%m%d-%H%M%S")
+        shutil.move(gen, os.path.join(old, "generated_pack-" + tag))
+        z = gen + ".zip"
+        if os.path.exists(z):
+            shutil.move(z, os.path.join(old, "generated_pack-" + tag + ".zip"))
+        print("стару зібрану теку відсунуто в", old)
+    os.makedirs(gen, exist_ok=True)
+    if man:
+        open(os.path.join(gen, "manifest.json"), "w").write(man)
+    for f in (tpl, os.path.join(gen, "manifest.json")):
         if not os.path.exists(f):
             continue
         d = json.load(open(f))
