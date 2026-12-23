@@ -30,6 +30,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
     Effects effects;
     SpellTable table;
     FocusPerks perks;
+    Hallow hallow;
     private final List<NamespacedKey> recipes = new ArrayList<>();
 
     Magic(QuestGlyphs plugin) {
@@ -47,6 +48,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
     void start() {
         items = new MagicItems(this);
         effects = new Effects(this);
+        hallow = new Hallow(this);
         caster = new Caster(this);
         table = new SpellTable(this);
         perks = new FocusPerks(this);
@@ -55,6 +57,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
         Bukkit.getPluginManager().registerEvents(perks, plugin);
         Bukkit.getPluginManager().registerEvents(caster, plugin);
         Bukkit.getPluginManager().registerEvents(effects, plugin);
+        Bukkit.getPluginManager().registerEvents(hallow, plugin);
         Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
         pouch = new Pouch(this);
         Bukkit.getPluginManager().registerEvents(pouch, plugin);

@@ -29,7 +29,7 @@ import java.util.Map;
 /** Гліфи як предмети, гнізда у спорядженні, лор і вигляд (руна на іконці, обробка броні). */
 final class Gear implements Listener {
 
-    enum Kind { NONE, WEAPON, ARMOR }
+    enum Kind { NONE, WEAPON, ARMOR, FOCUS }
 
     private final QuestGlyphs pl;
     private final Keys k;
@@ -97,6 +97,10 @@ final class Gear implements Listener {
         if (it == null || it.getType().isAir() || it.getAmount() != 1) {
             return Kind.NONE;
         }
+        String fid = focusId(it);
+        if (fid != null) {
+            return Kind.FOCUS;
+        }
         String n = it.getType().name();
         if (n.endsWith("_HELMET") || n.endsWith("_CHESTPLATE") || n.endsWith("_LEGGINGS") || n.endsWith("_BOOTS")) {
             return Kind.ARMOR;
@@ -111,6 +115,31 @@ final class Gear implements Listener {
         return Kind.NONE;
     }
 
+    private final org.bukkit.NamespacedKey magicType = new org.bukkit.NamespacedKey("questglyphs", "magic_type");
+    private final org.bukkit.NamespacedKey magicId = new org.bukkit.NamespacedKey("questglyphs", "magic_id");
+
+    /** id фокуса мага (wood, master...) або null. */
+    String focusId(ItemStack it) {
+        if (it == null || !it.hasItemMeta()) {
+            return null;
+        }
+        PersistentDataContainer c = it.getItemMeta().getPersistentDataContainer();
+        return "focus".equals(c.get(magicType, PersistentDataType.STRING)) ? c.get(magicId, PersistentDataType.STRING) : null;
+    }
+
+    /** Гліфи у фокусі: зброї - на влучання заклинанням, броні - захист мага після касту. */
+    List<Slot> focusGlyphs(ItemStack focus) {
+        List<Slot> out = new ArrayList<>();
+        if (kindOf(focus) == Kind.FOCUS) {
+            for (Slot g : sockets(focus)) {
+                if (g != null) {
+                    out.add(g);
+                }
+            }
+        }
+        return out;
+    }
+
     boolean isDungeonItem(ItemStack it) {
         return it != null && it.hasItemMeta() && it.getItemMeta().getPersistentDataContainer().has(k.qCustomItem, PersistentDataType.STRING);
     }
@@ -120,6 +149,12 @@ final class Gear implements Listener {
         Kind kind = kindOf(it);
         if (kind == Kind.NONE) {
             return 0;
+        }
+        if (kind == Kind.FOCUS) {
+            // фокус мага: 1 гніздо, Гримуар Заклинателя - 2; гліф зброї чи броні, будь-який
+            boolean master = "master".equals(focusId(it));
+            int v = pl.getConfig().getInt(master ? "sockets.focus.master" : "sockets.focus.default", master ? 2 : 1);
+            return Math.max(0, Math.min(3, v));
         }
         String tier;
         String n = it.getType().name();
@@ -180,13 +215,16 @@ final class Gear implements Listener {
             if (g == null) {
                 add.add(pl.text("&8◇ порожнє гніздо"));
             } else {
-                add.add(pl.text(g.flow().color() + "◆ " + g.flow().title + " " + Flow.roman(g.lvl()) + "&7: " + g.flow().describe(g.lvl())));
+                add.add(pl.text(g.flow().color() + "◆ " + g.flow().title + " " + Flow.roman(g.lvl()) + "&7: "
+                        + (kindOf(it) == Kind.FOCUS ? Hallow.focusDescribe(g.flow(), g.lvl()) : g.flow().describe(g.lvl()))));
             }
         }
         lore.addAll(add);
         pdc.set(k.loreN, PersistentDataType.INTEGER, add.size());
         m.lore(lore);
-        applyLook(m, it.getType(), s);
+        if (kindOf(it) != Kind.FOCUS) {
+            applyLook(m, it.getType(), s);
+        }
         it.setItemMeta(m);
         applyLayer(it, s);
     }

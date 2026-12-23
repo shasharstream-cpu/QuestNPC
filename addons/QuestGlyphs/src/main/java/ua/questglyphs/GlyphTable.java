@@ -139,7 +139,7 @@ final class GlyphTable implements Listener {
         for (int i = 0; i < SOCKETS.length; i++) {
             int slot = SOCKETS[i];
             if (kind == Gear.Kind.NONE) {
-                t.inv.setItem(slot, i == 0 ? pl.stations.gui(Material.BARRIER, "&8Поклади зброю чи броню", "&7у ліве віконце, а гліф поруч.") : fill);
+                t.inv.setItem(slot, i == 0 ? pl.stations.gui(Material.BARRIER, "&8Поклади зброю, броню чи фокус", "&7у ліве віконце, а гліф поруч.") : fill);
                 continue;
             }
             if (s.length == 0) {
@@ -160,11 +160,11 @@ final class GlyphTable implements Listener {
             } else {
                 title = s[i].flow().color() + "◆ Гніздо " + (i + 1) + ": " + s[i].flow().title + " " + Flow.roman(s[i].lvl());
                 icon = Material.AMETHYST_SHARD;
-                lore.add("&7" + s[i].flow().describe(s[i].lvl()));
+                lore.add("&7" + (kind == Gear.Kind.FOCUS ? Hallow.focusDescribe(s[i].flow(), s[i].lvl()) : s[i].flow().describe(s[i].lvl())));
             }
             if (glyph == null) {
                 lore.add("&8Поклади гліф у праве віконце.");
-            } else if (glyph.flow().weapon != (kind == Gear.Kind.WEAPON)) {
+            } else if (kind != Gear.Kind.FOCUS && glyph.flow().weapon != (kind == Gear.Kind.WEAPON)) {
                 lore.add(glyph.flow().weapon ? "&cЦей гліф вставляється лише у зброю." : "&cЦей гліф вставляється лише в броню.");
             } else if (s[i] == null) {
                 lore.add("&eНатисни, щоб вставити гліф.");
@@ -180,7 +180,8 @@ final class GlyphTable implements Listener {
             t.inv.setItem(slot, pl.stations.gui(icon, title, lore.toArray(new String[0])));
         }
         t.inv.setItem(INFO, pl.stations.gui(Material.BOOK, "&dСтіл гліфів",
-                "&7Ліворуч - зброя чи броня, праворуч - гліф.",
+                "&7Ліворуч - зброя, броня чи фокус мага, праворуч - гліф.",
+                "&7У фокус лягає будь-який гліф: він діє на заклинання.",
                 "&7Натисни на гніздо, щоб вставити гліф.",
                 "&7Вставка коштує " + Flow.f(cost()) + " енергії (з шкатулки чи аметистів).",
                 "&cГліф не можна вийняти: новий знищує старий."));
@@ -386,7 +387,7 @@ final class GlyphTable implements Listener {
         if (kind == Gear.Kind.NONE || glyph == null) {
             return;
         }
-        if (glyph.flow().weapon != (kind == Gear.Kind.WEAPON)) {
+        if (kind != Gear.Kind.FOCUS && glyph.flow().weapon != (kind == Gear.Kind.WEAPON)) {
             p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
             return;
         }

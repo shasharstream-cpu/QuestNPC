@@ -148,7 +148,7 @@ final class Effects implements Listener {
 
     // ================================================================== допоміжне
 
-    private boolean hostile(Player caster, Entity e) {
+    boolean hostile(Player caster, Entity e) {
         if (!(e instanceof LivingEntity le) || e.equals(caster) || le.isDead() || e instanceof ArmorStand) {
             return false;
         }
@@ -175,7 +175,7 @@ final class Effects implements Listener {
         return out;
     }
 
-    private static boolean undead(Entity e) {
+    static boolean undead(Entity e) {
         return e instanceof Zombie || e instanceof AbstractSkeleton || e instanceof Phantom || e instanceof Wither
                 || e instanceof Zoglin || e.getType().name().contains("SKELETON_HORSE") || e.getType().name().contains("ZOMBIE_HORSE");
     }
@@ -295,7 +295,7 @@ final class Effects implements Listener {
                     at.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, at, 1);
                     at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.3f);
                     for (LivingEntity le : around(p, at, 3.0)) {
-                        le.damage(6, p);
+                        pl.hallow.zap(le, 6, p);
                         le.setFireTicks(Math.max(le.getFireTicks(), 40));
                     }
                     cancel();
@@ -527,7 +527,7 @@ final class Effects implements Listener {
             Location to = cur.getLocation().add(0, cur.getHeight() / 2, 0);
             line(from, to, dust(Spell.CHAIN_LIGHTNING, 1.0f));
             cur.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, to, 15, 0.3, 0.4, 0.3, 0.1);
-            cur.damage(6 * mul, p);
+            pl.hallow.zap(cur, 6 * mul, p);
             from = to;
             LivingEntity next = null;
             double best = 36;
@@ -554,7 +554,7 @@ final class Effects implements Listener {
             w.playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1.2f, 0.9f);
             for (LivingEntity le : around(p, at, 5)) {
                 double d = le.getLocation().distance(at);
-                le.damage(14 * mul * Math.max(0.35, 1 - d / 6), p);
+                pl.hallow.zap(le, 14 * mul * Math.max(0.35, 1 - d / 6), p);
                 le.setFireTicks(Math.max(le.getFireTicks(), 80));
                 le.setVelocity(le.getLocation().toVector().subtract(at.toVector()).normalize().multiply(0.8).setY(0.4));
             }
@@ -562,7 +562,7 @@ final class Effects implements Listener {
                 Bukkit.getScheduler().runTaskLater(pl.plugin, () -> {
                     w.strikeLightningEffect(at);
                     for (LivingEntity le : around(p, at, 3)) {
-                        le.damage(8, p);
+                        pl.hallow.zap(le, 8, p);
                     }
                 }, 10L);
             }
@@ -589,7 +589,7 @@ final class Effects implements Listener {
                 } else {
                     LivingEntity t = targets.get((int) (Math.random() * targets.size()));
                     at = t.getLocation();
-                    t.damage(8 * mul, p);
+                    pl.hallow.zap(t, 8 * mul, p);
                 }
                 at.getWorld().strikeLightningEffect(at);
             }
@@ -879,46 +879,46 @@ final class Effects implements Listener {
         Location at = le.getLocation().add(0, 1, 0);
         switch (el) {
             case KENAZ -> {
-                le.damage(dmg, p);
+                pl.hallow.zap(le, dmg, p);
                 le.setFireTicks(Math.max(le.getFireTicks(), (int) (60 * dur)));
             }
             case ISA -> {
-                le.damage(dmg * 0.8, p);
+                pl.hallow.zap(le, dmg * 0.8, p);
                 le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, (int) (60 * dur), 1, false, true));
                 le.setFreezeTicks(Math.max(le.getFreezeTicks(), 140));
             }
             case THURISAZ -> {
-                le.damage(dmg * 1.2, p);
+                pl.hallow.zap(le, dmg * 1.2, p);
                 le.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, at, 25, 0.3, 0.6, 0.3, 0.2);
                 le.getWorld().playSound(at, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.4f, 1.6f);
             }
             case LAGUZ -> {
-                le.damage(dmg * 0.6, p);
+                pl.hallow.zap(le, dmg * 0.6, p);
                 le.setVelocity(le.getVelocity().add(away.clone().multiply(0.8).setY(0.3)));
                 le.getWorld().spawnParticle(Particle.SPLASH, at, 30, 0.4, 0.5, 0.4, 0.1);
             }
             case SOWILO -> {
-                le.damage(undead(le) ? dmg * 2 : dmg, p);
+                pl.hallow.zap(le, undead(le) ? dmg * 2 : dmg, p);
                 le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, (int) (100 * dur), 0, false, false));
             }
             case PERTHRO -> {
-                le.damage(dmg, p);
+                pl.hallow.zap(le, dmg, p);
                 le.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, (int) (40 * dur), 0, false, true));
                 le.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, (int) (80 * dur), 0, false, true));
             }
             case ALGIZ -> {
-                le.damage(dmg, p);
+                pl.hallow.zap(le, dmg, p);
                 le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, (int) (30 * dur), 3, false, true));
                 le.setVelocity(le.getVelocity().setY(0.35));
             }
             default -> {
-                le.damage(dmg * 0.5, p);
+                pl.hallow.zap(le, dmg * 0.5, p);
                 le.setVelocity(away.clone().multiply(1.4).setY(0.45));
             }
         }
         le.getWorld().spawnParticle(Particle.DUST, at, 12, 0.3, 0.5, 0.3, 0, dust(el.color(), 1.2f));
         if (rend) {
-            le.damage(2, p);
+            pl.hallow.zap(le, 2, p);
             le.setVelocity(le.getVelocity().add(away.clone().multiply(1.0).setY(0.5)));
             le.getWorld().spawnParticle(Particle.CRIT, at, 15, 0.3, 0.5, 0.3, 0.3);
         }
@@ -1393,9 +1393,9 @@ final class Effects implements Listener {
                         line(mob.getLocation().add(0, 0.6, 0), best.getLocation().add(0, 1, 0), dust(el.color(), 1.1f));
                         if (el == Sigil.THURISAZ) {
                             best.getWorld().strikeLightningEffect(best.getLocation());
-                            best.damage(5, p);
+                            pl.hallow.zap(best, 5, p);
                         } else {
-                            best.damage(undead(best) ? 8 : 4, p);
+                            pl.hallow.zap(best, undead(best) ? 8 : 4, p);
                             best.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0, false, false));
                         }
                     }
@@ -1504,7 +1504,7 @@ final class Effects implements Listener {
                         pos.getWorld().spawnParticle(Particle.FIREWORK, pos, 15, 0.2, 0.2, 0.2, 0.15);
                         pos.getWorld().playSound(pos, Sound.ENTITY_FIREWORK_ROCKET_BLAST, 0.8f, 1.2f);
                         for (LivingEntity le : around(p, pos, 2.5)) {
-                            le.damage(undead(le) ? 10 : 5, p);
+                            pl.hallow.zap(le, undead(le) ? 10 : 5, p);
                             le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0, false, false));
                         }
                         cancel();
@@ -1540,7 +1540,7 @@ final class Effects implements Listener {
                             target.getWorld().spawnParticle(Particle.ITEM_SNOWBALL, target, 6, 0.2, 0.1, 0.2, 0.05);
                             target.getWorld().playSound(target, Sound.BLOCK_GLASS_BREAK, 0.4f, 1.6f);
                             for (LivingEntity le : around(p, target, 1.4)) {
-                                le.damage(4 * mul, p);
+                                pl.hallow.zap(le, 4 * mul, p);
                                 le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1, false, true));
                             }
                             spear.remove();
@@ -1579,7 +1579,7 @@ final class Effects implements Listener {
                     target.setVelocity(new Vector(0, -3.2, 0));
                     target.getWorld().spawnParticle(Particle.CLOUD, target.getLocation(), 10, 0.3, 0.3, 0.3, 0.05);
                 } else if (down && (target.isOnGround() || t > 40)) {
-                    target.damage(8, p);
+                    pl.hallow.zap(target, 8, p);
                     shockwave(p, target.getLocation(), target);
                     cancel();
                 }
@@ -1598,7 +1598,7 @@ final class Effects implements Listener {
             if (le.equals(skip)) {
                 continue;
             }
-            le.damage(4, p);
+            pl.hallow.zap(le, 4, p);
             Vector away = le.getLocation().toVector().subtract(at.toVector()).setY(0);
             if (away.lengthSquared() > 0.01) {
                 le.setVelocity(away.normalize().multiply(1.2).setY(0.5));
@@ -1612,7 +1612,7 @@ final class Effects implements Listener {
             Vector away = le.getLocation().toVector().subtract(c.toVector()).setY(0);
             away = away.lengthSquared() < 0.01 ? new Vector(1, 0, 0) : away.normalize();
             le.setVelocity(away.multiply(2.2).setY(0.7));
-            le.damage(3, p);
+            pl.hallow.zap(le, 3, p);
         }
         for (int k = 1; k <= 4; k++) {
             final double r = k * 2;

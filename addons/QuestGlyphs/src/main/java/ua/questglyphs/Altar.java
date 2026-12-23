@@ -194,6 +194,29 @@ final class Altar {
         if (aw != 0) {
             return;
         }
+        // освячення сувою трофеєм
+        ItemStack[] blessed = new ItemStack[1];
+        String hal = m.hallow.consecrate(p, list, blessed);
+        if (hal != null) {
+            if (!hal.isEmpty()) {
+                m.actionbar(p, hal);
+                return;
+            }
+            if (!m.table.payStylus(p, p.getInventory().getItemInMainHand(), m.hallow.consecrateEnergy())) {
+                return;
+            }
+            save(d, List.of());
+            refresh(b, d);
+            Location top = b.getLocation().add(1.0, 1.5, 1.0);
+            b.getWorld().spawnParticle(Particle.DUST, top, 30, 0.35, 0.3, 0.35, 0, new Particle.DustOptions(Color.fromRGB(0xFFE08A), 1.2f));
+            b.getWorld().spawnParticle(Particle.END_ROD, top, 20, 0.3, 0.3, 0.3, 0.04);
+            b.getWorld().playSound(top, Sound.BLOCK_BEACON_POWER_SELECT, 0.8f, 1.4f);
+            for (ItemStack left : p.getInventory().addItem(blessed[0]).values()) {
+                p.getWorld().dropItemNaturally(p.getLocation(), left);
+            }
+            p.sendMessage(MagicItems.text("&#ffe08aСувій освячено. &7Заряди тануть з кожним кастом."));
+            return;
+        }
         Seals.Recipe r = m.seals == null ? null : m.seals.match(list);
         if (r == null) {
             m.actionbar(p, "&7Гліцинія не впізнає цього поєднання. Нічого не сталося.");

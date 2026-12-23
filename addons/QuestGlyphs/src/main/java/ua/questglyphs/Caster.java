@@ -42,6 +42,8 @@ final class Caster implements Listener {
         /** Bedrock: каст пергаментом в основній руці (фокус у лівій), без утримання - триває, поки пергамент у руці. */
         boolean auto;
         ItemStack focusItem;
+        /** Сувій, з якого кастуємо (для освячень). */
+        ItemStack parch;
 
         Cast(Incant plan, Focus focus, int need, long start) {
             this.plan = plan;
@@ -128,7 +130,9 @@ final class Caster implements Listener {
             return;
         }
         if (!casting.containsKey(p.getUniqueId())) {
-            casting.put(p.getUniqueId(), new Cast(plan, focus, Math.max(6, (int) Math.round(focus.castTicks * plan.castMul())), tick));
+            Cast nc = new Cast(plan, focus, Math.max(6, (int) Math.round(focus.castTicks * plan.castMul() * pl.hallow.castMul(p))), tick);
+            nc.parch = other;
+            casting.put(p.getUniqueId(), nc);
             if (focus != Focus.SILENCE) {
                 p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.5f, 1.4f);
             }
@@ -171,7 +175,8 @@ final class Caster implements Listener {
             p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_HIT, 0.6f, 0.6f);
             return;
         }
-        Cast c = new Cast(plan, focus, Math.max(6, (int) Math.round(focus.castTicks * plan.castMul())), tick);
+        Cast c = new Cast(plan, focus, Math.max(6, (int) Math.round(focus.castTicks * plan.castMul() * pl.hallow.castMul(p))), tick);
+        c.parch = p.getInventory().getItemInMainHand();
         c.auto = true;
         c.focusItem = focusItem;
         casting.put(p.getUniqueId(), c);
@@ -342,6 +347,7 @@ final class Caster implements Listener {
             cooldowns.computeIfAbsent(p.getUniqueId(), k -> new HashMap<>())
                     .put(c.plan.title(), System.currentTimeMillis() + c.plan.cooldown() * 1000L);
         }
+        pl.hallow.begin(p, focusItem, c.parch);
         pl.effects.cast(p, c.plan, c.focus);
         pl.perks.afterCast(p, focusItem, c.focus);
         int[] u = used(p);

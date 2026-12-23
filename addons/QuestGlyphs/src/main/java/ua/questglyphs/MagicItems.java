@@ -24,6 +24,7 @@ final class MagicItems {
     final NamespacedKey id;
     final NamespacedKey glyphs;
     final NamespacedKey charges;
+    final NamespacedKey hallow;
     private final Magic pl;
 
     MagicItems(Magic pl) {
@@ -32,6 +33,7 @@ final class MagicItems {
         this.id = new NamespacedKey(pl.plugin, "magic_id");
         this.glyphs = new NamespacedKey(pl.plugin, "magic_glyphs");
         this.charges = new NamespacedKey(pl.plugin, "magic_stylus_charges");
+        this.hallow = new NamespacedKey(pl.plugin, "magic_hallow");
     }
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.builder()
@@ -302,6 +304,52 @@ final class MagicItems {
         return out;
     }
 
+    /** Освячення сувою трофеями: трофей -> заряди (порядок збережено). */
+    java.util.Map<Comp, Integer> hallowOf(ItemStack it) {
+        java.util.Map<Comp, Integer> out = new java.util.LinkedHashMap<>();
+        if (!is(it, "parchment")) {
+            return out;
+        }
+        String raw = it.getItemMeta().getPersistentDataContainer().get(hallow, PersistentDataType.STRING);
+        if (raw == null || raw.isBlank()) {
+            return out;
+        }
+        for (String p : raw.split(",")) {
+            String[] a = p.split(":");
+            Comp c = Comp.of(a[0]);
+            int n = 0;
+            try {
+                n = a.length > 1 ? Integer.parseInt(a[1].trim()) : 0;
+            } catch (NumberFormatException ignored) {
+            }
+            if (c != null && n > 0) {
+                out.put(c, n);
+            }
+        }
+        return out;
+    }
+
+    void writeHallow(ItemStack it, java.util.Map<Comp, Integer> m) {
+        ItemMeta meta = it.getItemMeta();
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<Comp, Integer> en : m.entrySet()) {
+            if (en.getValue() <= 0) {
+                continue;
+            }
+            if (!sb.isEmpty()) {
+                sb.append(',');
+            }
+            sb.append(en.getKey().id).append(':').append(en.getValue());
+        }
+        if (sb.isEmpty()) {
+            meta.getPersistentDataContainer().remove(hallow);
+        } else {
+            meta.getPersistentDataContainer().set(hallow, PersistentDataType.STRING, sb.toString());
+        }
+        it.setItemMeta(meta);
+        writeParchment(it, parchmentSigils(it));
+    }
+
     void writeParchment(ItemStack it, List<Sigil> list) {
         ItemMeta meta = it.getItemMeta();
         StringBuilder sb = new StringBuilder();
@@ -343,6 +391,14 @@ final class MagicItems {
             lore.add(text(""));
             for (String l : Incant.of(list, null).lore()) {
                 lore.add(text(l));
+            }
+        }
+        java.util.Map<Comp, Integer> hal = hallowOf(it);
+        if (!hal.isEmpty()) {
+            lore.add(text(""));
+            lore.add(text("&#ffe08a✦ Освячено:"));
+            for (java.util.Map.Entry<Comp, Integer> en : hal.entrySet()) {
+                lore.add(text(en.getKey().color + "  " + Hallow.title(en.getKey()) + " &8(" + en.getValue() + " зар.)&7 - " + Hallow.describe(en.getKey())));
             }
         }
         lore.add(text(""));
