@@ -172,6 +172,8 @@ final class Dance implements Listener {
         final Map<UUID, Long> told = new HashMap<>();
         final List<Chunk> tickets = new ArrayList<>();
         boolean ending;
+        /** Чи вже кликали охочих після останнього бою. */
+        boolean invited = true;
     }
 
     Dance(Creatures cr) {
@@ -425,6 +427,7 @@ final class Dance implements Listener {
         run.round++;
         f.round = run.round;
         f.kind = pick(run);
+        run.invited = false;
         long now = System.currentTimeMillis();
         f.startAt = now + 3500;
         f.endAt = f.startAt + (long) (cfg("fight-seconds", 180) * 1000);
@@ -553,6 +556,11 @@ final class Dance implements Listener {
         if (Boolean.TRUE.equals(won) && p != null) {
             win(run, f, p);
         }
+        if (p != null && !run.single && fair(p) && flat(p.getLocation(), run.c) <= run.r + 0.5) {
+            // Валькірії виносять того, хто відтанцював, за межу кола: місце звільняється для наступного
+            Player pp = p;
+            later(Boolean.TRUE.equals(won) ? 50 : 20, () -> carryOut(run, pp));
+        }
         run.fight = null;
         run.openAt = System.currentTimeMillis() + (long) (cfg("pause-seconds", 20) * 1000);
         if (run.single || !nextRound) {
@@ -565,6 +573,56 @@ final class Dance implements Listener {
                     o.sendActionBar(pl.text("&#ffe08aКоло відкриється знову за " + (int) cfg("pause-seconds", 20) + " с"));
                 }
             }
+        }
+    }
+
+    /** Підняти гравця над колом і опустити за його межею, обличчям до центру. */
+    private void carryOut(Run run, Player p) {
+        if (!p.isOnline() || p.isDead() || fightOf(p.getUniqueId()) != null || !runs.contains(run)
+                || flat(p.getLocation(), run.c) > run.r + 0.5) {
+            return;
+        }
+        World w = p.getWorld();
+        Vector out = p.getLocation().toVector().subtract(run.c.toVector()).setY(0);
+        if (out.lengthSquared() < 0.25) {
+            double a = ThreadLocalRandom.current().nextDouble(Math.PI * 2);
+            out = new Vector(Math.cos(a), 0, Math.sin(a));
+        }
+        out.normalize();
+        p.sendActionBar(pl.text("&#ffe08aВалькірії підхоплюють тебе. &7Коло чекає на іншого."));
+        w.playSound(p.getLocation(), Sound.ENTITY_PHANTOM_FLAP, 1f, 1.4f);
+        w.spawnParticle(Particle.END_ROD, p.getLocation().add(0, 1, 0), 30, 0.4, 0.8, 0.4, 0.05);
+        p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 25, 1, false, false));
+        Vector dir = out;
+        later(22, () -> {
+            if (!p.isOnline() || p.isDead() || fightOf(p.getUniqueId()) != null) {
+                return;
+            }
+            double x = run.c.getX() + dir.getX() * (run.r + 3);
+            double z = run.c.getZ() + dir.getZ() * (run.r + 3);
+            double y = ground(w, x, run.c.getY(), z);
+            Location to = new Location(w, x, y + 2.5, z);
+            to.setDirection(run.c.toVector().subtract(to.toVector()).setY(0));
+            p.removePotionEffect(PotionEffectType.LEVITATION);
+            p.teleport(to);
+            p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 60, 0, false, false));
+            w.spawnParticle(Particle.DUST, to.clone().add(0, 1, 0), 40, 0.5, 0.8, 0.5, 0, gold(1.4f));
+            w.playSound(to, Sound.ENTITY_PHANTOM_FLAP, 1f, 1.1f);
+        });
+    }
+
+    /** Коло знову вільне: кличемо тих, хто поруч і ще не танцював. */
+    private void invite(Run run) {
+        for (Player o : run.c.getWorld().getPlayers()) {
+            if (!fair(o) || o.getLocation().distanceSquared(run.c) > 70 * 70) {
+                continue;
+            }
+            if (run.fought.contains(o.getUniqueId()) && !passOf(o)) {
+                o.sendActionBar(pl.text("&#ffe08aВалькірії кличуть наступного претендента."));
+                continue;
+            }
+            o.showTitle(Title.title(pl.text("&#ffe08aКоло вільне"), pl.text("&7Увійди в коло - і Валькірії приведуть тобі суперника")));
+            o.playSound(o.getLocation(), Sound.BLOCK_BELL_USE, 0.8f, 1.2f);
         }
     }
 
@@ -811,6 +869,10 @@ final class Dance implements Listener {
                 }
                 if (now < run.openAt) {
                     continue;
+                }
+                if (!run.invited && !run.single) {
+                    run.invited = true;
+                    invite(run);
                 }
                 // хто перший увійде
                 for (Player p : w.getPlayers()) {
