@@ -172,9 +172,7 @@ final class Codex implements Listener {
                 grant.add(n);
             }
         }
-        if (grant.isEmpty()) {
-            return;
-        }
+        // корінь видається завжди: так вкладка є з першого входу, а перші кроки видно як мету
         award(p, find("root"));
         for (Node n : grant) {
             // батьківські вузли теж, щоб гілка не висіла в повітрі
