@@ -30,10 +30,14 @@ def convert(path, out):
                 cube["rotation"] = neg_rot(e["rotation"])
                 cube["pivot"] = [-e["origin"][0], e["origin"][1], e["origin"][2]]
             for fn, fd in e["faces"].items():
+                if fd.get("texture") is None:
+                    continue
                 u0, v0, u1, v1 = fd["uv"]
-                # Bedrock дзеркалить X: east<->west
-                bfn = {"east": "west", "west": "east"}.get(fn, fn)
-                cube["uv"][bfn] = {"uv": [u0, v0], "uv_size": [u1 - u0, v1 - v0]}
+                # Як у Blockbench (експорт/імпорт Bedrock): грані не міняються місцями; верх і низ - з кінця
+                if fn in ("up", "down"):
+                    cube["uv"][fn] = {"uv": [u1, v1], "uv_size": [u0 - u1, v0 - v1]}
+                else:
+                    cube["uv"][fn] = {"uv": [u0, v0], "uv_size": [u1 - u0, v1 - v0]}
             cubes.append(cube)
         if cubes:
             b["cubes"] = cubes
