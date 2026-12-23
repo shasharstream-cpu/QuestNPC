@@ -237,8 +237,16 @@ final class Creatures implements Listener {
         this.file = new File(plugin.getDataFolder(), "creatures.yml");
     }
 
+    Decor decor;
+
+    QuestNPC plugin() {
+        return pl;
+    }
+
     void start() {
         load();
+        decor = new Decor(this);
+        decor.start();
         Bukkit.getPluginManager().registerEvents(this, pl);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpawners, 100L, 100L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMercs, 40L, 10L);
@@ -4313,7 +4321,7 @@ final class Creatures implements Listener {
     }
 
     /** Накладає модель BetterModel на істоту. Повертає трекер (Object) або null. */
-    private Object applyModel(LivingEntity le, String model) {
+    Object applyModel(LivingEntity le, String model) {
         if (!bm()) {
             return null;
         }
@@ -4330,8 +4338,20 @@ final class Creatures implements Listener {
         }
     }
 
+    /** Чи треба знову накласти модель (BetterModel не відновив її після завантаження чанка). */
+    boolean modelMissing(Entity en) {
+        if (!bm()) {
+            return false;
+        }
+        try {
+            return bmRegistry.invoke(null, en.getUniqueId()) == null;
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            return false;
+        }
+    }
+
     /** Програє анімацію (напр. attack) на моделі істоти, якщо вона є. */
-    private void animate(Entity en, String anim) {
+    void animate(Entity en, String anim) {
         if (!bm()) {
             return;
         }
@@ -4645,7 +4665,7 @@ final class Creatures implements Listener {
     }
 
     /** Готові вороги, які адмін створює однією командою. */
-    private Def preset(String id) {
+    Def preset(String id) {
         if (id.equals("valkyrie")) {
             Def d = new Def();
             d.id = id;
@@ -5370,7 +5390,7 @@ final class Creatures implements Listener {
     // ============================================================ skin + speech
 
     /** Голова гравця на моба: профіль з нікнеймом довантажується асинхронно. */
-    private void applySkinHead(LivingEntity le, String nick) {
+    void applySkinHead(LivingEntity le, String nick) {
         EntityEquipment eq = le.getEquipment();
         if (eq == null) {
             return;
@@ -5400,7 +5420,7 @@ final class Creatures implements Listener {
     }
 
     /** Повна модель гравця: Mannequin зі скіном за ніком. */
-    private void applyPlayerProfile(Mannequin mq, String nick) {
+    void applyPlayerProfile(Mannequin mq, String nick) {
         if (nick == null || nick.isBlank()) {
             return;
         }
@@ -7307,6 +7327,9 @@ final class Creatures implements Listener {
                 }
                 openSpawners(p);
                 return true;
+            }
+            case "statue", "orbit", "decor" -> {
+                return decor.command(s, a);
             }
             case "valkyrie" -> {
                 // /mizkoprav valkyrie [гравець] - Валькірія спускається до гравця і кидає виклик
