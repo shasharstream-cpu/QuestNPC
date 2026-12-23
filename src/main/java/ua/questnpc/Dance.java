@@ -90,7 +90,7 @@ final class Dance implements Listener {
         ARCHER("shadow_archer", "&#c8a8ffТінь Лучниці", "SKELETON", 48, 4, 4, 0.27, 1),
         BERSERK("berserker", "&#ff7a4aБерсерк", "ZOMBIE", 80, 8, 4, 0.30, 1),
         RENEGADE("renegade_maiden", "&#8ab0ffВідступниця", "ZOMBIE", 78, 7, 12, 0.26, 3),
-        SKALD("dead_skald", "&#8affd0Скальд-мрець", "ZOMBIE", 60, 5, 6, 0.24, 1);
+        SKALD("dead_skald", "&#8affd0Скальд-мрець", "ZOMBIE", 72, 5, 8, 0.25, 1);
 
         final String id, name, type;
         final double hp, dmg, armor, speed;
@@ -1352,9 +1352,63 @@ final class Dance implements Listener {
                         }
                     }
                 }
-                // пісня: лікує себе й кличе двох тіней-відлунь
+                boolean hurt = frac < 0.5;
+                if (hurt && !f.rage) {
+                    f.rage = true;
+                    say(run, f, "&#8affd0Скальд зриває голос. &7Тепер він співає про твою смерть.");
+                    w.playSound(mob.getLocation(), Sound.ENTITY_WARDEN_ROAR, 0.7f, 1.6f);
+                }
+                // різка нота: звукова хвиля по прямій, б'є на відстані
+                if (d >= 2.5 && d <= 18 && now >= f.swingAt && now >= f.busyUntil && mob.hasLineOfSight(p)) {
+                    f.swingAt = now + (f.rage ? 1500 : 2200);
+                    f.busyUntil = now + 600;
+                    cr.animate(mob, "attack");
+                    w.playSound(mob.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, 1.4f, 0.6f);
+                    Location from = mob.getEyeLocation();
+                    Vector dir = p.getEyeLocation().toVector().add(p.getVelocity().multiply(6)).subtract(from.toVector());
+                    double len = Math.min(20, dir.length());
+                    Vector step = dir.normalize();
+                    for (int i = 0; i < 8; i++) {
+                        final int ii = i;
+                        later(2 + i, () -> {
+                            if (f.over || !mob.isValid()) {
+                                return;
+                            }
+                            for (double t = ii * len / 8; t < (ii + 1) * len / 8; t += 0.6) {
+                                Location at = from.clone().add(step.clone().multiply(t));
+                                w.spawnParticle(Particle.NOTE, at, 1, 0.05, 0.05, 0.05, 0.6);
+                                if (at.distanceSquared(p.getEyeLocation()) < 1.3 * 1.3 || at.distanceSquared(p.getLocation().add(0, 0.6, 0)) < 1.2 * 1.2) {
+                                    if (f.hitAt < System.currentTimeMillis() - 400) {
+                                        hit(f, p, mob, f.rage ? 5 : 4, step.clone().setY(0).multiply(0.4).setY(0.15));
+                                        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 30, 1, false, true));
+                                        w.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.4f, 0.5f);
+                                    }
+                                    return;
+                                }
+                            }
+                        });
+                    }
+                }
+                // крик мерця: зблизька відкидає й оглушує
+                if (d < 3.2 && now >= f.a3 && now >= f.busyUntil) {
+                    f.a3 = now + (f.rage ? 4500 : 6500);
+                    f.busyUntil = now + 700;
+                    cr.animate(mob, "song");
+                    w.playSound(mob.getLocation(), Sound.ENTITY_ZOMBIE_VILLAGER_CONVERTED, 1.2f, 0.5f);
+                    later(6, () -> {
+                        if (f.over || !mob.isValid()) {
+                            return;
+                        }
+                        w.spawnParticle(Particle.SONIC_BOOM, mob.getLocation().add(0, 1.2, 0), 1);
+                        if (p.getLocation().distanceSquared(mob.getLocation()) < 4.2 * 4.2) {
+                            hit(f, p, mob, 5, flatDir(mob, p).multiply(1.3).setY(0.45));
+                            p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 50, 0, false, true));
+                        }
+                    });
+                }
+                // пісня: лікує себе й кличе тіней-відлунь (у люті - трьох і частіше)
                 if (now >= f.a1) {
-                    f.a1 = now + 9000;
+                    f.a1 = now + (f.rage ? 6500 : 9000);
                     cr.animate(mob, "song");
                     say(run, f, "&#8affd0Скальд співає. &7Із пісні виходять тіні.");
                     w.playSound(mob.getLocation(), Sound.BLOCK_NOTE_BLOCK_HARP, 1.5f, 0.5f);
@@ -1370,16 +1424,16 @@ final class Dance implements Listener {
                         w.spawnParticle(Particle.NOTE, mob.getLocation().add(0, 2.4, 0), 8, 0.6, 0.3, 0.6, 1);
                         f.echoes.removeIf(u -> Bukkit.getEntity(u) == null);
                         if (f.echoes.size() < 6) {
-                            for (int i = 0; i < 2; i++) {
+                            for (int i = 0; i < (f.rage ? 3 : 2); i++) {
                                 Location at = mob.getLocation().add(ThreadLocalRandom.current().nextDouble(-2, 2), 1.5,
                                         ThreadLocalRandom.current().nextDouble(-2, 2));
                                 Vex vx = w.spawn(at, Vex.class, x -> {
                                     x.customName(pl.text("&#8affd0Відлуння"));
                                     AttributeInstance h = x.getAttribute(Attribute.MAX_HEALTH);
                                     if (h != null) {
-                                        h.setBaseValue(6);
+                                        h.setBaseValue(8);
                                     }
-                                    x.setHealth(6);
+                                    x.setHealth(8);
                                     x.setLimitedLifetimeTicks(20 * 15);
                                     x.setPersistent(false);
                                     x.getEquipment().clear();
@@ -1393,7 +1447,7 @@ final class Dance implements Listener {
                 }
                 // тужлива пісня сповільнює
                 if (d < 14 && now >= f.a2) {
-                    f.a2 = now + 10000;
+                    f.a2 = now + (f.rage ? 7000 : 10000);
                     cr.animate(mob, "song");
                     p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 0, false, true));
                     p.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 60, 0, false, true));
