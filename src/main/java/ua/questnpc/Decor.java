@@ -165,6 +165,21 @@ final class Decor implements Listener {
         if (anim == null || anim.isBlank() || anim.equals("-")) {
             return;
         }
+        if (anim.equals("fly")) {
+            // політ по колу: крен у бік центру (у моделі є fly_r і fly_l; якщо нема - лишиться fly)
+            Orbit o = Orbit.parse(le.getPersistentDataContainer().getOrDefault(keyOrbit, PersistentDataType.STRING, ""));
+            if (o != null) {
+                String side = o.w() > 0 ? "fly_r" : "fly_l";
+                le.getPersistentDataContainer().set(keyAnim, PersistentDataType.STRING, side);
+                Bukkit.getScheduler().runTaskLater(pl, () -> {
+                    if (le.isValid()) {
+                        cr.animate(le, "fly");
+                        cr.animate(le, side);
+                    }
+                }, 5L);
+                return;
+            }
+        }
         le.getPersistentDataContainer().set(keyAnim, PersistentDataType.STRING, anim);
         Bukkit.getScheduler().runTaskLater(pl, () -> {
             if (le.isValid()) {
@@ -191,14 +206,24 @@ final class Decor implements Listener {
             return x + ";" + y + ";" + z + ";" + r + ";" + w + ";" + phase;
         }
 
+        /** Кут на колі: швидкість «дихає» (змах - розгін, ковзання - гальмування), у кожного свій ритм. */
+        private double angle(double t) {
+            return phase + w * t + 0.18 * Math.sin(t * 0.9 + phase * 3);
+        }
+
         Location at(World world, double t) {
-            double a = phase + w * t;
-            double px = x + r * Math.cos(a);
-            double pz = z + r * Math.sin(a);
-            // легке погойдування вгору-вниз, у кожного зі своїм зсувом
-            double py = y + Math.sin(a * 2 + phase) * 0.7;
-            double dx = -Math.sin(a) * Math.signum(w);
-            double dz = Math.cos(a) * Math.signum(w);
+            double a = angle(t);
+            // не ідеальне коло: радіус повільно пливе, кожна летить своєю «петлею»
+            double rr = r * (1 + 0.12 * Math.sin(a * 2 + phase * 5) + 0.05 * Math.sin(t * 0.37 + phase));
+            double px = x + rr * Math.cos(a);
+            double pz = z + rr * Math.sin(a);
+            // повільні підйоми й спуски на кілька блоків плюс дрібне погойдування від змахів
+            double py = y + 1.8 * Math.sin(a + phase * 2) + 0.9 * Math.sin(t * 0.53 + phase * 7) + 0.25 * Math.sin(t * 7.85);
+            // напрям - за реальним рухом (з точки трохи попереду), тож вона повертає разом із «петлею»
+            double a2 = angle(t + 0.15);
+            double rr2 = r * (1 + 0.12 * Math.sin(a2 * 2 + phase * 5) + 0.05 * Math.sin((t + 0.15) * 0.37 + phase));
+            double dx = x + rr2 * Math.cos(a2) - px;
+            double dz = z + rr2 * Math.sin(a2) - pz;
             float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
             return new Location(world, px, py, pz, yaw, 0f);
         }
@@ -222,7 +247,12 @@ final class Decor implements Listener {
                 it.remove();
                 continue;
             }
-            en.teleport(o.at(en.getWorld(), t));
+            Location to = o.at(en.getWorld(), t);
+            en.teleport(to);
+            if (en instanceof LivingEntity le) {
+                // без ШІ тіло само не повертається за поглядом: модель BetterModel іде за тілом
+                le.setBodyYaw(to.getYaw());
+            }
         }
     }
 
@@ -387,7 +417,7 @@ final class Decor implements Listener {
                     l[4] = QuestNPC.clean(v.apply("ohgt"), l[4]);
                     l[5] = QuestNPC.clean(v.apply("ocnt"), l[5]);
                     l[6] = QuestNPC.clean(v.apply("ospd"), l[6]);
-                    String pose = l[1].equals("-") ? "idle" : l[1];
+                    String pose = l[1].equals("-") || l[1].equals("idle") ? "fly" : l[1];
                     command(p, new String[] {"orbit", l[0], l[3], l[4], l[5], l[6], pose});
                 }))), () -> openMain(p));
     }
@@ -490,7 +520,7 @@ final class Decor implements Listener {
             }
             case "orbit" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav orbit <ворог|моб> [радіус 12] [висота 15] [кількість 1] [швидкість 6] [поза idle]"
+                    s.sendMessage("§e/mizkoprav orbit <ворог|моб> [радіус 12] [висота 15] [кількість 1] [швидкість 6] [поза fly]"
                             + " §7- кружляють у повітрі над тобою. Висота - над тобою, швидкість - блоків за секунду (мінус - в інший бік)."
                             + " Приклад: §forbit valkyrie 16 20 3");
                     return true;
@@ -502,7 +532,7 @@ final class Decor implements Listener {
                 if (v == 0) {
                     v = 6;
                 }
-                String anim = a.length > 6 ? a[6] : "idle";
+                String anim = a.length > 6 ? a[6] : "fly";
                 Location c = p.getLocation();
                 double w = v / r;
                 String group = UUID.randomUUID().toString().substring(0, 8);

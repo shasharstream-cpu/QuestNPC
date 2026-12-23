@@ -8,7 +8,7 @@ U = lambda: str(uuid.uuid4())
 def hx(s): s = s.lstrip('#'); return np.array([int(s[i:i+2], 16) for i in (0, 2, 4)], float)
 MATS = ["steel", "steel2", "gold", "gold2", "tunic", "tunic2", "leather", "skin", "skin2", "eye", "hair", "hair2",
         "feather", "feather2", "feather3", "tip", "wood", "blade", "shield", "shield2", "sun", "boot", "lip", "glow",
-        "mail", "white", "lash", "fur", "strap", "rivet", "plank", "plank2", "nose", "blush", "grip", "ribbon", "steel3", "feather4"]
+        "mail", "white", "lash", "fur", "strap", "rivet", "plank", "plank2", "nose", "blush", "grip", "ribbon", "steel3", "feather4", "aura", "aura2", "halo", "halo2", "shaft"]
 T = np.zeros((128, 128, 4), np.uint8)
 def tile(i): return (i % 8) * 16, (i // 8) * 16
 def paint(name, fn):
@@ -56,6 +56,15 @@ paint("grip", lambda x, y: hx("#5e3e26") + (28 if (x + y) % 3 == 0 else 0))
 paint("ribbon", lambda x, y: hx("#c8303a") + 8 * n())
 paint("steel3", lambda x, y: hx("#dfe4ec") + 6 * n() + (20 if x in (0, 15) else 0))
 paint("feather4", lambda x, y: hx("#b8bccc") + 6 * n() - (14 if x == 7 else 0))
-exec(open("/tmp/valk/helpers.py").read())
-exec(open(sys.argv[2] if len(sys.argv) > 2 else "/tmp/valk/body.py").read())
-exec(open("/tmp/valk/tail.py").read())
+# чарівні кінчики крил: від перлинного до сяйва, із зоряним пилом
+paint("aura", lambda x, y: hx("#e8fbff") * (1 - y / 22) + hx("#7fe0ff") * (y / 22) + 6 * n() + (60 if (x * 7 + y * 3) % 23 == 0 else 0))
+paint("aura2", lambda x, y: hx("#f6ecff") * (1 - y / 22) + hx("#c49cff") * (y / 22) + 6 * n() + (60 if (x * 5 + y * 7) % 19 == 0 else 0))
+# напівпрозоре сяйво за маховими пір'ями
+paint("halo", lambda x, y: list(hx("#bff2ff") + 10 * n()) + [int(70 + 50 * (y / 15)) if (x + y) % 7 else 40])
+paint("halo2", lambda x, y: list(hx("#e6d2ff") + 10 * n()) + [int(60 + 50 * (y / 15)) if (x * 3 + y) % 7 else 35])
+# стрижень пера: золото з перлинним відблиском
+paint("shaft", lambda x, y: hx("#ffe9a8") + 8 * n() + (30 if x % 3 == 0 else 0))
+_here = __import__("os").path.dirname(__import__("os").path.abspath(__file__))
+exec(open(_here + "/helpers.py").read())
+exec(open(sys.argv[2] if len(sys.argv) > 2 else _here + "/body2.py").read())
+exec(open(_here + "/tail.py").read())

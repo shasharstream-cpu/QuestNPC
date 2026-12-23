@@ -184,23 +184,32 @@ for s in (1, -1):
         cube(f"hwing{s}{k}", (min(x0, x0 + s * ln), 30.8, -0.9 + k * 0.75), (max(x0, x0 + s * ln), 32.0, -0.4 + k * 0.75),
              ["feather", "feather2", "feather", "feather4", "feather2"][k], "head", (0, s * -24, s * rz), (x0, 31.4, 0))
     x = X(s, 4.4, 5.4); cube(f"hwing_base{s}", (x[0], 30.4, -1.3), (x[1], 32.4, 0.9), "gold", "head")
-# ================= КРИЛА: три шари - махові (довгі), другорядні, покривні; кістка крила золотава
+# ================= КРИЛА: чарівні. Широкий розмах, чотири шари: покривні (золотаві), другорядні (білі),
+# махові (білі з перлинним переходом у сяйво), за ними напівпрозоре сяйво. Кінчики світяться блакитним і бузковим.
 for s in (1, -1):
     sd = "l" if s > 0 else "r"
     g = group("wing_" + sd, (s * 1.6, 21.5, 2.6), (0, s * -32, s * 16), parent="body")
-    for i in range(10):
-        x0 = 1.2 + i * 1.65
-        top = 23.4 + i * 0.75
-        ln = 5 + i * 1.45
+    N = 12
+    for i in range(N):
+        k = i / (N - 1)
+        x0 = 1.2 + i * 1.75
+        top = 23.4 + i * 0.95 - 3.2 * k * k
+        ln = 6 + i * 1.7 + 3 * math.sin(math.pi * k)
         z = 3.1 + i * 0.03
-        xs = X(s, x0, x0 + 2.2)
-        R, O = (0, 0, s * (4 + i * 2.6)), (s * (x0 + 1.1), top, z)
+        w = 2.3 if i < N - 3 else 2.0
+        xs = X(s, x0, x0 + w)
+        R, O = (0, 0, s * (4 + i * 3.4)), (s * (x0 + w / 2), top, z)
+        # сяйво: ширше за перо, позаду
+        cube(f"halo{sd}{i}", (xs[0] - 0.5, top - ln - 2.2, z + 0.45), (xs[1] + 0.5, top - ln * 0.35, z + 0.55),
+             ["halo", "halo2"][i % 2], g, R, O)
         cube(f"prim{sd}{i}", (xs[0], top - ln, z), (xs[1], top, z + 0.4), ["feather", "feather2"][i % 2], g, R, O)
-        cube(f"ptip{sd}{i}", (xs[0] + 0.15, top - ln - 1.0, z + 0.02), (xs[1] - 0.15, top - ln + 0.6, z + 0.38),
-             "feather4" if i % 2 else "tip", g, R, O)
-        cube(f"sec{sd}{i}", (xs[0] - 0.1, top - ln * 0.62, z - 0.35), (xs[1] + 0.1, top, z - 0.02), ["feather2", "feather"][i % 2], g, R, O)
-        cube(f"cov{sd}{i}", (xs[0] - 0.2, top - 3.4, z - 0.7), (xs[1] + 0.2, top + 0.7, z - 0.32), "feather3", g, R, O)
-    xs = X(s, 0.6, 18.4)
-    cube(f"wbone{sd}", (xs[0], 23.1, 2.3), (xs[1], 24.5, 2.9), "feather3", g, (0, 0, s * 25), (s * 1.6, 23.5, 2.6))
+        cube(f"shaft{sd}{i}", (s * (x0 + w / 2) - 0.12, top - ln + 1.2, z - 0.06), (s * (x0 + w / 2) + 0.12, top - 0.5, z + 0.02),
+             "shaft", g, R, O)
+        cube(f"ptip{sd}{i}", (xs[0] + 0.1, top - ln - 1.8, z + 0.02), (xs[1] - 0.1, top - ln + 1.4, z + 0.38),
+             ["aura", "aura2"][i % 2], g, R, O)
+        cube(f"sec{sd}{i}", (xs[0] - 0.1, top - ln * 0.6, z - 0.35), (xs[1] + 0.1, top, z - 0.02), ["feather2", "feather"][i % 2], g, R, O)
+        cube(f"cov{sd}{i}", (xs[0] - 0.2, top - 3.6, z - 0.7), (xs[1] + 0.2, top + 0.7, z - 0.32), "feather3", g, R, O)
+    xs = X(s, 0.6, 21.5)
+    cube(f"wbone{sd}", (xs[0], 23.1, 2.3), (xs[1], 24.5, 2.9), "shaft", g, (0, 0, s * 25), (s * 1.6, 23.5, 2.6))
     xs = X(s, 0.6, 3.6)
     cube(f"wroot{sd}", (xs[0], 20.4, 2.3), (xs[1], 23.8, 3.1), "feather3", g)

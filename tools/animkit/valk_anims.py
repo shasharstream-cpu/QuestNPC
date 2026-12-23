@@ -128,10 +128,41 @@ vanish = {
     "shin_r": {"rotation": K((0, Z), (0.3, (-40, 0, 0)), (0.5, (-20, 0, 0)))},
     **wings(lambda t: (0, -10, 30 * math.sin(2 * math.pi * t / 0.45))),
 }
+# ---------- політ (декорації над храмом): тіло лягає вперед, ноги тягнуться позаду, два змахи - ковзання.
+# fly_r / fly_l - те саме з креном у бік центру кола (кружляє за / проти годинникової стрілки).
+F = 1.6
+def flap_env(t):
+    return 0.5 - 0.5 * math.cos(2 * math.pi * t / F)
+def fly_pose(bank):
+    S = lambda ph, per=F: math.sin(2 * math.pi * per_t(ph, per))
+    return {
+        # майже горизонтально, як стріла; на змаху трохи підіймає груди, на ковзанні лягає нижче
+        "root": {"rotation": lambda t: (-72 + 6 * flap_env(t) * math.sin(2 * math.pi * t / 0.4 - 1.0), 0, bank + 4 * math.sin(2 * math.pi * t / F)),
+                 "position": lambda t: (0, 12 + 1.2 * math.sin(2 * math.pi * t / F - 1.0), 0)},
+        "head": {"rotation": lambda t: (64 - 4 * math.sin(2 * math.pi * t / F - 1.2), -bank * 0.5, 0)},
+        # ноги разом, витягнуті, одна трохи зігнута; хвилею запізнюються за тілом
+        "leg_l": {"rotation": lambda t: (4 + 4 * math.sin(2 * math.pi * t / F - 2.0), 0, 1)},
+        "leg_r": {"rotation": lambda t: (-2 + 4 * math.sin(2 * math.pi * t / F - 2.5), 0, -1)},
+        "shin_l": {"rotation": lambda t: (-6 - 4 * max(0, math.sin(2 * math.pi * t / F - 2.8)), 0, 0)},
+        "shin_r": {"rotation": lambda t: (-22 - 6 * max(0, math.sin(2 * math.pi * t / F - 3.2)), 0, 0)},
+        # спис уперед, як у Валькірії, що веде за собою; щит притиснутий до тіла
+        "arm_r": {"rotation": lambda t: (158 + 4 * math.sin(2 * math.pi * t / F - 1.5), 0, -8)},
+        "fore_r": {"rotation": lambda t: (-30, 0, 0)},
+        "spear": {"rotation": lambda t: (-120, 0, -16)},
+        "arm_l": {"rotation": lambda t: (6 + 3 * math.sin(2 * math.pi * t / F - 1.8), 0, 10)},
+        "fore_l": {"rotation": lambda t: (-50, 0, 0)},
+        # крила: два могутні змахи, потім широко розкриті ковзають
+        **wings(lambda t: (0, -18 + 12 * flap_env(t) * math.cos(2 * math.pi * t / 0.4),
+                           6 + 46 * flap_env(t) * math.sin(2 * math.pi * t / 0.4))),
+    }
+fly = fly_pose(0)
+fly_r = fly_pose(22)
+fly_l = fly_pose(-22)
 ANIMS = {"idle": (L, "loop", idle), "walk": (W, "loop", walk), "attack": (0.8, "once", attack),
          "block": (0.7, "once", block), "bash": (0.75, "once", bash), "dive": (1.4, "once", dive),
          "flash": (1.1, "once", flash), "rage": (1.6, "once", rage), "arrive": (1.5, "once", arrive),
-         "vanish": (1.2, "hold", vanish)}
+         "vanish": (1.2, "hold", vanish),
+         "fly": (F, "loop", fly), "fly_r": (F, "loop", fly_r), "fly_l": (F, "loop", fly_l)}
 if __name__ == "__main__":
     bb = json.load(open(sys.argv[1], encoding="utf-8"))
     write_animations(bb, ANIMS)
