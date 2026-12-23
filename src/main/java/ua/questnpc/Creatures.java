@@ -2136,7 +2136,7 @@ final class Creatures implements Listener {
         f.chosen = p.getUniqueId();
         f.chosenName = p.getName();
         f.c = c;
-        f.r = valkCfg("ring-radius", 16);
+        f.r = valkCfg("ring-radius", 30);
         long t0 = System.currentTimeMillis();
         f.startAt = t0 + delayMs;
         f.thrustAt = f.startAt;
