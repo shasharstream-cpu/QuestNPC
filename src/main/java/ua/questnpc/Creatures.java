@@ -238,6 +238,7 @@ final class Creatures implements Listener {
     }
 
     Decor decor;
+    Dance dance;
 
     QuestNPC plugin() {
         return pl;
@@ -247,6 +248,8 @@ final class Creatures implements Listener {
         load();
         decor = new Decor(this);
         decor.start();
+        dance = new Dance(this);
+        dance.start();
         Bukkit.getPluginManager().registerEvents(this, pl);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpawners, 100L, 100L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMercs, 40L, 10L);
@@ -274,6 +277,9 @@ final class Creatures implements Listener {
     }
 
     void stop() {
+        if (dance != null) {
+            dance.stop();
+        }
         for (Map.Entry<UUID, List<Contract>> en : contracts.entrySet()) {
             for (Contract c : en.getValue()) {
                 removeEntity(c.entity);
@@ -7330,6 +7336,9 @@ final class Creatures implements Listener {
             }
             case "statue", "orbit", "decor" -> {
                 return decor.command(s, a);
+            }
+            case "dance" -> {
+                return dance.command(s, a);
             }
             case "valkyrie" -> {
                 // /mizkoprav valkyrie [гравець] - Валькірія спускається до гравця і кидає виклик

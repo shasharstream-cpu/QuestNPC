@@ -247,3 +247,42 @@ gender:
   placeholder: "%hugender_gender%"
   female: [female, дівчина, жін, "♀"]
   male: [male, хлопець, чолов, "♂"]
+# Танець Валькірій (/mizkoprav dance): над ареною кружляють Валькірії, у коло входить один, з неба спускається Претендент.
+# Арени - /mizkoprav dance arena add <назва>; зберігаються в dance.yml. Без арен Танець запускається лише командою.
+dance:
+  minutes: 10              # скільки триває Танець
+  radius: 16               # коло на землі (для dance start тут і для trial)
+  valkyries-min: 7
+  valkyries-max: 13
+  orbit-radius: 14         # як широко кружляють
+  orbit-height: 18         # як високо над колом
+  orbit-speed: 5           # блоків за секунду
+  fight-seconds: 180       # час на один бій
+  pause-seconds: 20        # пауза між раундами
+  leave-seconds: 6         # скільки можна стояти поза колом, поки не зарахують втечу
+  round-bonus: 0.15        # Претенденти сильніші на 15% за кожен раунд
+  taken-weakness-seconds: 120
+  auto:
+    enabled: true          # Валькірії самі прилітають на випадкову арену
+    chance-percent: 6      # шанс кожні 5 хвилин (~раз на півтори години)
+    min-players: 2         # скільки гравців має бути онлайн
+    rest-minutes: 120      # та сама арена не частіше
+  blessing:                # Благословення Битви переможцю
+    minutes: 120
+    once-per-hours: 24     # Благословення раз на добу (лут - щоразу)
+    calm-heal: 2           # поза боєм: 2 HP (серце)...
+    calm-every: 3          # ...кожні 3 с
+    combat-heal: 1         # у бою: пів серця...
+    combat-every: 4        # ...кожні 4 с; у бою з гравцем удвічі менше
+    melee-bonus: 0.10      # +10% шкоди в ближньому бою (по гравцях +5%)
+    knockback-resistance: 0.4
+  loot:
+    book-chance: 0.6
+    diamond-chance: 0.2    # +5% за кожен наступний раунд
+    feather-chance: 0.5    # пір'їна Валькірії (QuestGlyphs)
+  # feather-commands: ["magic give comp valk_feather {player} 1"]
+  win-commands: []         # додатково переможцю, {player}
+  group-loot:
+    min-winners: 3         # якщо за Танець перемогли троє чи більше - кожен отримує дар зграї
+  group-commands: []
+  # names: { fallen_huscarl: "&#9fd4e8Полеглий Хускарл" }

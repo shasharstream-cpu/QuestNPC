@@ -273,6 +273,38 @@ final class Decor implements Listener {
         }
     }
 
+    /** Коло кружляльників для інших систем (Танець Валькірій): n штук над c на висоті h. Повертає їх. */
+    List<LivingEntity> orbitGroup(String what, Location c, double r, double h, int n, double speed, boolean talk, String group) {
+        List<LivingEntity> out = new ArrayList<>();
+        double w = speed / r;
+        for (int i = 0; i < n; i++) {
+            Orbit o = new Orbit(c.getX(), c.getY() + h, c.getZ(), r * (0.85 + rnd.nextDouble() * 0.3), w * (0.9 + rnd.nextDouble() * 0.2),
+                    Math.PI * 2 * i / n);
+            LivingEntity le = make(what, o.at(c.getWorld(), tick / 20.0), 0, "orbit");
+            if (le == null) {
+                break;
+            }
+            le.getPersistentDataContainer().set(keyOrbit, PersistentDataType.STRING, o.raw());
+            le.getPersistentDataContainer().set(keyGroup, PersistentDataType.STRING, group);
+            le.getPersistentDataContainer().set(keyTalk, PersistentDataType.STRING, talk ? "1" : "0");
+            pose(le, "fly");
+            orbiters.add(le.getUniqueId());
+            out.add(le);
+        }
+        return out;
+    }
+
+    String groupOf(Entity en) {
+        return en.getPersistentDataContainer().get(keyGroup, PersistentDataType.STRING);
+    }
+
+    /** Прибирає кружляльника (і з візитів). */
+    void drop(Entity en) {
+        orbiters.remove(en.getUniqueId());
+        visits.remove(en.getUniqueId());
+        en.remove();
+    }
+
     // ======================= Валькірія відлітає від кола до гравця =======================
 
     private static final List<String> WATCH_LINES = List.of(

@@ -7482,11 +7482,14 @@ TabExecutor {
         if (a.length >= 2 && a[0].equalsIgnoreCase("menhir")) {
             return this.menhir.tab(a);
         }
+        if (a.length >= 2 && a[0].equalsIgnoreCase("dance") && this.creatures != null && this.creatures.dance != null) {
+            return this.creatures.dance.tab(a);
+        }
         if (a.length == 2 && a[0].equalsIgnoreCase("npcsay")) {
             return this.npcs.keySet().stream().map(String::valueOf).filter(x -> x.startsWith(a[1])).toList();
         }
         if (a.length == 1) {
-            return List.of("party", "npcsay", "menhir", "give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
+            return List.of("party", "npcsay", "menhir", "give", "list", "remove", "tp", "here", "quests", "editor", "version", "markers", "resetphrases", "chatter", "sheet", "bedrock", "item", "enemies", "spawners", "spawn", "hire", "objects", "ach", "dance", "statue", "orbit", "decor", "valkyrie", "reload").stream().filter(x -> x.startsWith(a[0].toLowerCase())).toList();
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("item")) {
             List<String> ids = new ArrayList<>(this.customItems.ids());
