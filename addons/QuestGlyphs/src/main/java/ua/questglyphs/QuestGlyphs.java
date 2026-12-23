@@ -193,7 +193,9 @@ public final class QuestGlyphs extends JavaPlugin implements TabExecutor {
             if (cut < 0) {
                 return null;
             }
-            Flow f = Flow.of(rest.substring(0, cut));
+            String fid = rest.substring(0, cut);
+            // glyph_random_<рівень> - випадковий потік (для нагород інших плагінів)
+            Flow f = fid.equals("random") ? Flow.values()[java.util.concurrent.ThreadLocalRandom.current().nextInt(Flow.values().length)] : Flow.of(fid);
             int lvl;
             try {
                 lvl = Integer.parseInt(rest.substring(cut + 1));

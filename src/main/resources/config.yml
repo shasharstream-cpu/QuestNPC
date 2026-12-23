@@ -276,10 +276,17 @@ dance:
     combat-every: 2        # ...кожні 2 с; у бою з гравцем удвічі менше
     melee-bonus: 0.15      # +15% шкоди в ближньому бою (по гравцях +7,5%)
     knockback-resistance: 0.4
+  power:                   # Претенденти проти звичайних мобів того ж типу
+    health: 1.35
+    speed: 1.3
+    damage: 1.25           # множник шкоди їхніх ударів
   loot:
     book-chance: 0.6
     diamond-chance: 0.2    # +5% за кожен наступний раунд
     feather-chance: 0.5    # пір'їна Валькірії (QuestGlyphs)
+    glyph-chance: 0.75     # гліф 1-3 рівня (QuestGlyphs), випадковий потік
+    glyph-level2: 0.3      # шанс 2 рівня в 1 раунді (+8% за раунд)
+    glyph-level3: 0.06     # шанс 3 рівня в 1 раунді (+6% за раунд)
   # feather-commands: ["magic give comp valk_feather {player} 1"]
   win-commands: []         # додатково переможцю, {player}
   group-loot:
