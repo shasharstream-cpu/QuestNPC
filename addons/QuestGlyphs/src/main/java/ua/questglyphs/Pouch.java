@@ -36,10 +36,12 @@ import org.bukkit.persistence.PersistentDataType;
  * автозбір піднятих компонентів. Старі сумочки-мішечки перетворюються самі.
  */
 final class Pouch implements Listener {
-    private static final int[] SLOTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16};
-    private static final int INFO = 18;
-    private static final int STORE_ALL = 22;
-    private static final int AUTO = 26;
+    /** Три ряди під компоненти (до 27 видів), четвертий - кнопки. */
+    private static final int SIZE = 36;
+    private static final int[] SLOTS = java.util.stream.IntStream.range(0, 27).toArray();
+    private static final int INFO = 27;
+    private static final int STORE_ALL = 31;
+    private static final int AUTO = 35;
 
     private final Magic pl;
     private final NamespacedKey data;
@@ -218,7 +220,7 @@ final class Pouch implements Listener {
     void open(Player p, int slot) {
         Menu m = new Menu();
         m.slot = slot;
-        m.inv = Bukkit.createInventory(m, 27, MagicItems.text("&6Сумочка компонентів"));
+        m.inv = Bukkit.createInventory(m, SIZE, MagicItems.text("&6Сумочка компонентів"));
         render(p, m);
         p.openInventory(m.inv);
         p.playSound(p.getLocation(), Sound.ITEM_BUNDLE_DROP_CONTENTS, 0.6f, 1.2f);
@@ -237,7 +239,7 @@ final class Pouch implements Listener {
         }
         Map<Comp, Integer> map = contents(pouch);
         ItemStack fill = pl.plugin.stations.gui(Material.BROWN_STAINED_GLASS_PANE, " ");
-        for (int i = 0; i < 27; i++) {
+        for (int i = 0; i < SIZE; i++) {
             m.inv.setItem(i, fill);
         }
         Comp[] all = Comp.values();
@@ -300,7 +302,7 @@ final class Pouch implements Listener {
         int raw = e.getRawSlot();
         PlayerInventory inv = p.getInventory();
         boolean changed = false;
-        if (raw >= 27) {
+        if (raw >= SIZE) {
             // інвентар гравця: Шифт+ЛКМ по компоненту - покласти стос
             ItemStack cur = e.getCurrentItem();
             Comp c = pl.items.compOf(cur);
