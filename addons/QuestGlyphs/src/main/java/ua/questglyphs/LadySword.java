@@ -69,7 +69,8 @@ final class LadySword implements Listener {
         }
         if (e instanceof Player o) {
             return m.plugin.getConfig().getBoolean("pvp.enabled", true) && e.getWorld().getPVP()
-                    && o.getGameMode() != org.bukkit.GameMode.CREATIVE && o.getGameMode() != org.bukkit.GameMode.SPECTATOR;
+                    && o.getGameMode() != org.bukkit.GameMode.CREATIVE && o.getGameMode() != org.bukkit.GameMode.SPECTATOR
+                    && PvpGuard.allowed(m.plugin, p, o);
         }
         org.bukkit.persistence.PersistentDataContainer pdc = e.getPersistentDataContainer();
         if (pdc.has(m.plugin.keys.qAlly, org.bukkit.persistence.PersistentDataType.BYTE)

@@ -254,6 +254,7 @@ final class Creatures implements Listener {
         Bukkit.getScheduler().runTaskTimer(pl, this::tickRose, 48L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickLost, 49L, 5L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickValk, 47L, 5L);
+        Bukkit.getScheduler().runTaskTimer(pl, this::tickAfk, 100L, 40L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickVoice, 45L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickSpeech, 60L, 20L);
         Bukkit.getScheduler().runTaskTimer(pl, this::tickMannequins, 40L, 2L);
@@ -1971,6 +1972,106 @@ final class Creatures implements Listener {
         }
     }
 
+    // ======================= 0.29: АФК - моби не помічають тих, хто відійшов =======================
+    private final Map<UUID, Long> lastActive = new HashMap<>();
+    private final Set<UUID> afkNow = new HashSet<>();
+
+    private void active(Player p) {
+        lastActive.put(p.getUniqueId(), System.currentTimeMillis());
+        if (afkNow.remove(p.getUniqueId())) {
+            p.sendActionBar(pl.text("&7Ти знову тут - моби тебе бачать."));
+        }
+    }
+
+    /** АФК: давно не крутив головою, не писав, не клацав. Ходьба течією чи поштовхи не рахуються. */
+    boolean isAfk(Player p) {
+        if (!pl.getConfig().getBoolean("creatures.afk.enabled", true)) {
+            return false;
+        }
+        Long t = lastActive.get(p.getUniqueId());
+        if (t == null) {
+            lastActive.put(p.getUniqueId(), System.currentTimeMillis());
+            return false;
+        }
+        return System.currentTimeMillis() - t > pl.getConfig().getDouble("creatures.afk.seconds", 180) * 1000;
+    }
+
+    private void tickAfk() {
+        if (!pl.getConfig().getBoolean("creatures.afk.enabled", true)) {
+            return;
+        }
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (!isAfk(p)) {
+                continue;
+            }
+            if (afkNow.add(p.getUniqueId())) {
+                p.sendActionBar(pl.text("&7Ти АФК: моби тебе не помічають, поки не повернешся."));
+            }
+            // ті, хто вже вчепився, відпускають
+            for (Entity n : p.getNearbyEntities(32, 16, 32)) {
+                if (n instanceof org.bukkit.entity.Mob m && p.equals(m.getTarget())) {
+                    m.setTarget(null);
+                }
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onAfkTarget(EntityTargetLivingEntityEvent e) {
+        if (e.getTarget() instanceof Player p && isAfk(p)) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onAfkLook(org.bukkit.event.player.PlayerMoveEvent e) {
+        Location f = e.getFrom(), t = e.getTo();
+        if (Math.abs(f.getYaw() - t.getYaw()) > 0.5f || Math.abs(f.getPitch() - t.getPitch()) > 0.5f) {
+            active(e.getPlayer());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAfkChat(io.papermc.paper.event.player.AsyncChatEvent e) {
+        Player p = e.getPlayer();
+        Bukkit.getScheduler().runTask(pl, () -> active(p));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAfkCmd(org.bukkit.event.player.PlayerCommandPreprocessEvent e) {
+        active(e.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAfkUse(org.bukkit.event.player.PlayerInteractEvent e) {
+        active(e.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAfkAttack(EntityDamageByEntityEvent e) {
+        if (e.getDamager() instanceof Player p) {
+            active(p);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAfkInv(InventoryClickEvent e) {
+        if (e.getWhoClicked() instanceof Player p) {
+            active(p);
+        }
+    }
+
+    @EventHandler
+    public void onAfkJoin(PlayerJoinEvent e) {
+        active(e.getPlayer());
+    }
+
+    @EventHandler
+    public void onAfkQuit(PlayerQuitEvent e) {
+        lastActive.remove(e.getPlayer().getUniqueId());
+        afkNow.remove(e.getPlayer().getUniqueId());
+    }
+
     // ======================= 0.29: Валькірія =======================
     /** Дуель Валькірії: одна обрана людина, світлове коло, таймери прийомів. Ключ - UUID Валькірії. */
     private static final class ValkDuel {
@@ -2724,7 +2825,7 @@ final class Creatures implements Listener {
             return;
         }
         Bukkit.getScheduler().runTaskLater(pl, () -> {
-            if (k.isOnline() && fair(k)) {
+            if (k.isOnline() && fair(k) && !isAfk(k)) {
                 valkCall(k, false);
             }
         }, 60L);

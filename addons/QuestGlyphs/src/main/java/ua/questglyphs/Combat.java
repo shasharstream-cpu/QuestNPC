@@ -131,7 +131,7 @@ final class Combat implements Listener {
         }
         if (e instanceof Player other) {
             return pl.getConfig().getBoolean("pvp.enabled", true) && e.getWorld().getPVP() && inFight(p, other)
-                    && other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR;
+                    && other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR && PvpGuard.allowed(pl, p, other);
         }
         PersistentDataContainer pdc = e.getPersistentDataContainer();
         if (pdc.has(k.qAlly, PersistentDataType.BYTE) || pdc.has(k.qOwner, PersistentDataType.STRING)) {

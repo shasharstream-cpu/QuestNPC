@@ -153,7 +153,8 @@ final class Effects implements Listener {
             return false;
         }
         if (e instanceof Player other) {
-            return pl.getConfig().getBoolean("pvp", false) && other.getGameMode() != org.bukkit.GameMode.SPECTATOR;
+            return pl.getConfig().getBoolean("pvp", false) && other.getGameMode() != org.bukkit.GameMode.SPECTATOR
+                    && other.getGameMode() != org.bukkit.GameMode.CREATIVE && e.getWorld().getPVP() && PvpGuard.allowed(pl.plugin, caster, other);
         }
         if (e.getPersistentDataContainer().has(summonKey, PersistentDataType.STRING)) {
             return false;
