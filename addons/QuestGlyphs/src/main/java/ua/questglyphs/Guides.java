@@ -120,11 +120,33 @@ final class Guides implements Listener {
         return out;
     }
 
+    java.util.Set<String> knownSet(Player p) {
+        return knownOf(p);
+    }
+
+    /** Тихий крок прогресу (перший каст тощо): лише дерево досягнень і нові сторінки. */
+    void mark(Player p, String key) {
+        java.util.LinkedHashSet<String> k = knownOf(p);
+        java.util.Set<String> before = new java.util.HashSet<>(k);
+        if (k.add(key)) {
+            p.getPersistentDataContainer().set(known(), PersistentDataType.STRING, String.join(";", k));
+            announce(p, before, k);
+            if (m.codex != null) {
+                m.codex.sync(p, k);
+            }
+        }
+    }
+
     /** Гравець сам щось відкрив: це дописується в його довідник. */
     void learn(Player p, String what, String id) {
         java.util.LinkedHashSet<String> k = knownOf(p);
+        java.util.Set<String> before = new java.util.HashSet<>(k);
         if (k.add(what + ":" + id)) {
             p.getPersistentDataContainer().set(known(), PersistentDataType.STRING, String.join(";", k));
+            announce(p, before, k);
+            if (m.codex != null) {
+                m.codex.sync(p, k);
+            }
             Kind book = switch (what) {
                 case "spell" -> Kind.SPELL;
                 case "flow" -> Kind.GLYPH;
@@ -204,6 +226,169 @@ final class Guides implements Listener {
         return s.replaceAll("&#[0-9a-fA-F]{6}", "").replaceAll("&[0-9a-fk-orA-FK-OR]", "");
     }
 
+
+    // ================================================================== прогрес: розділи відкриваються самі
+
+    private static boolean unlocked(java.util.Set<String> known, String key) {
+        if (key == null) {
+            return true;
+        }
+        if (key.endsWith(":*")) {
+            String pre = key.substring(0, key.length() - 1);
+            for (String k : known) {
+                if (k.startsWith(pre)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return known.contains(key);
+    }
+
+    /** Що гравець уже тримав у руках: раз на 5 с дивимось інвентар. */
+    void startScan() {
+        Bukkit.getScheduler().runTaskTimer(m.plugin, () -> {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                scan(p);
+            }
+        }, 100L, 100L);
+    }
+
+    private void scan(Player p) {
+        java.util.Set<String> found = new java.util.LinkedHashSet<>();
+        for (ItemStack it : p.getInventory().getContents()) {
+            if (it == null || it.isEmpty()) {
+                continue;
+            }
+            Sigil sg = m.items.sigilOf(it);
+            if (sg != null) {
+                found.add("u:sigil");
+                found.add("u:sigil:" + sg.id);
+            } else if (m.items.is(it, "parchment")) {
+                found.add("u:parchment");
+            } else if (m.items.focusOf(it) != null) {
+                found.add("u:focus");
+            } else if (m.plugin.gear.glyphOf(it) != null) {
+                found.add("u:glyph");
+            } else if (m.plugin.energy.isAmethyst(it)) {
+                found.add("u:charged");
+            } else if (m.wisteria.isPetals(it)) {
+                found.add("u:petals");
+            } else if (Hallow.TROPHIES.contains(m.items.compOf(it))) {
+                found.add("u:trophy");
+            }
+        }
+        if (found.isEmpty()) {
+            return;
+        }
+        java.util.LinkedHashSet<String> k = knownOf(p);
+        java.util.Set<String> before = new java.util.HashSet<>(k);
+        if (!k.addAll(found)) {
+            return;
+        }
+        p.getPersistentDataContainer().set(known(), PersistentDataType.STRING, String.join(";", k));
+        announce(p, before, k);
+        if (m.codex != null) {
+            m.codex.sync(p, k);
+        }
+    }
+
+    /** «Побачив і зрозумів»: що нового відкрилось у книгах після цього кроку. */
+    private void announce(Player p, java.util.Set<String> before, java.util.Set<String> now) {
+        List<String> news = new ArrayList<>();
+        Kind first = null;
+        for (Kind k : Kind.values()) {
+            for (Section sec : sections(k, now)) {
+                if (sec.unlock() != null && unlocked(now, sec.unlock()) && !unlocked(before, sec.unlock())) {
+                    news.add(accent(k) + "«" + sec.name() + "»&7 у " + strip(k.title));
+                    first = first == null ? k : first;
+                }
+            }
+            if (k == Kind.RITUAL) {
+                for (Seals.Def d : Seals.ALL) {
+                    String key = sealKey(d);
+                    if (key != null && now.contains(key) && !before.contains(key) && !Seals.summon(d)) {
+                        news.add("&#9a6410рецепт «" + strip(d.title()) + "»&7 у " + strip(k.title));
+                        first = first == null ? k : first;
+                    }
+                }
+            }
+        }
+        if (news.isEmpty()) {
+            return;
+        }
+        p.playSound(p.getLocation(), org.bukkit.Sound.ITEM_BOOK_PAGE_TURN, 1f, 1f);
+        p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.8f, 1.3f);
+        for (String n : news) {
+            Component line = MagicItems.text("&#ffe08a✦ &7Нова сторінка: " + n + ". ");
+            if (owns(p, first)) {
+                line = line.append(MagicItems.text("&e[читати]").clickEvent(
+                        net.kyori.adventure.text.event.ClickEvent.runCommand("/magic read " + first.id)));
+            }
+            p.sendMessage(line);
+        }
+        p.sendActionBar(MagicItems.text("&#ffe08a✦ У книзі з'явилась нова сторінка"));
+    }
+
+    boolean owns(Player p, Kind k) {
+        if (k == null) {
+            return false;
+        }
+        for (ItemStack it : p.getInventory().getContents()) {
+            if (kindOf(it) == k) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Ключ, який відкриває рецепт печаті: тримати в руках її сигіл. */
+    private static String sealKey(Seals.Def d) {
+        for (String ing : d.recipe().keySet()) {
+            if (ing.startsWith("sigil:")) {
+                return "u:sigil:" + ing.substring(6);
+            }
+        }
+        return null;
+    }
+
+    /** Ванільні предмети з рецептів печаток: картинки з текстур самого клієнта (tools/gen_books.py, U+E300..). */
+    static final List<String> VANILLA = List.of("paper", "gold_ingot", "feather", "ender_pearl", "ink_sac", "sweet_berries",
+            "phantom_membrane", "fermented_spider_eye", "bone_meal", "wheat_seeds", "glow_berries", "iron_sword",
+            "copper_block", "black_wool", "rooted_dirt", "moss_block", "hanging_roots", "lightning_rod", "petals");
+
+    private static String ingIcon(String key) {
+        if (key.startsWith("sigil:")) {
+            return "{s:" + key.substring(6) + "}";
+        }
+        return VANILLA.contains(key) ? "{v:" + key + "}" : "";
+    }
+
+    private List<String> sealPages(Kind k, java.util.Set<String> known) {
+        List<String> out = new ArrayList<>();
+        out.add(head(k, "Рецепти печаток") + "&0Усі печаті народжуються на вівтарі з паперу, пелюсток гліцинії, сигіла і свого.\n\n"
+                + "&8&oРецепт розгадується, щойно потримаєш у руках сигіл печаті.");
+        for (Seals.Def d : Seals.ALL) {
+            if (Seals.summon(d)) {
+                continue;
+            }
+            String key = sealKey(d);
+            String title = strip(d.title());
+            if (key != null && !known.contains(key)) {
+                Sigil sg = Sigil.of(key.substring("u:sigil:".length()));
+                out.add(head(k, "???") + "{p:" + d.id() + "} &8Печать ще не розгадана.\n\n&8&oПідказка: потримай у руках сигіл "
+                        + (sg == null ? "" : sg.title) + ".");
+                continue;
+            }
+            StringBuilder sb = new StringBuilder(head(k, title.replace("Печать ", "")) + "{p:" + d.id() + "} &8" + strip(d.does()) + "\n");
+            for (java.util.Map.Entry<String, Integer> en : d.recipe().entrySet()) {
+                sb.append("\n").append(ingIcon(en.getKey())).append(" &0").append(en.getValue()).append("× ").append(Seals.ingName(en.getKey()));
+            }
+            out.add(sb.toString());
+        }
+        return out;
+    }
+
     // ================================================================== вигляд
 
     private static final net.kyori.adventure.key.Key FONT = net.kyori.adventure.key.Key.key("questmagic", "book");
@@ -224,6 +409,7 @@ final class Guides implements Listener {
             case "g" -> (i = FLOWS.indexOf(id)) < 0 ? -1 : 0xE240 + i;
             case "t" -> (i = TROPHY_IDS.indexOf(id)) < 0 ? -1 : 0xE280 + i;
             case "p" -> (i = SEAL_IDS.indexOf(id)) < 0 ? -1 : 0xE2A0 + i;
+            case "v" -> (i = VANILLA.indexOf(id)) < 0 ? -1 : 0xE300 + i;
             case "div" -> 0xE2C0 + book.ordinal();
             case "big" -> 0xE2C8 + book.ordinal();
             default -> -1;
@@ -263,12 +449,21 @@ final class Guides implements Listener {
     }
 
     /** Розділ книги: назва для змісту і його сторінки. */
-    private record Section(String name, List<String> pages) {
+    private record Section(String name, String unlock, String hint, List<String> pages) {
+        Section(String name, List<String> pages) {
+            this(name, null, null, pages);
+        }
     }
 
     void open(Player p, Kind k) {
         boolean icons = m.plugin.bedrock == null || !m.plugin.bedrock.isBedrock(p);
-        List<Section> secs = new ArrayList<>(sections(k));
+        java.util.Set<String> known = knownOf(p);
+        List<Section> all = sections(k, known);
+        List<Section> secs = new ArrayList<>();
+        List<Section> locked = new ArrayList<>();
+        for (Section sec : all) {
+            (unlocked(known, sec.unlock()) ? secs : locked).add(sec);
+        }
         List<String> mine = found(p, k);
         List<String> minePages = new ArrayList<>();
         minePages.add(head(k, switch (k) {
@@ -287,7 +482,8 @@ final class Guides implements Listener {
         String accent = accent(k);
         // титул
         pages.add(render("\n          {big}\n\n\n\n" + accent + "&l" + strip(k.title) + "\n{div}\n&8&o" + strip(k.sub)
-                + "\n\n\n&8Зміст - на наступній сторінці.", k, icons));
+                + "\n\n&8Відкрито розділів: &0" + (all.size() - locked.size()) + "/" + all.size()
+                + "\n&8Зміст - на наступній сторінці.", k, icons));
         // зміст: 1 - титул, 2 - зміст, далі розділи; назва розділу клікабельна
         Component toc = render(accent + "&lЗміст\n{div}\n", k, icons);
         int page = 3;
@@ -296,6 +492,10 @@ final class Guides implements Listener {
                     .clickEvent(net.kyori.adventure.text.event.ClickEvent.changePage(page))
                     .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(MagicItems.text("&7Сторінка " + page))));
             page += sec.pages().size();
+        }
+        for (Section sec : locked) {
+            toc = toc.append(MagicItems.text("&8▸ ???\n")
+                    .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(MagicItems.text("&7Щоб відкрити: " + sec.hint() + "."))));
         }
         pages.add(toc);
         for (Section sec : secs) {
@@ -340,7 +540,7 @@ final class Guides implements Listener {
         return out;
     }
 
-    private static List<Section> sections(Kind k) {
+    private List<Section> sections(Kind k, java.util.Set<String> known) {
         List<Section> out = new ArrayList<>();
         switch (k) {
             case SPELL -> {
@@ -351,11 +551,11 @@ final class Guides implements Listener {
                 sig.addAll(chunk(k, "Стихії", sigilRows(Sigil.Role.ELEMENT), 4));
                 sig.addAll(chunk(k, "Форми", sigilRows(Sigil.Role.FORM), 4));
                 sig.addAll(chunk(k, "Сили", sigilRows(Sigil.Role.POWER), 4));
-                out.add(new Section("Сигіли", sig));
-                out.add(new Section("Пергамент і Стіл", List.of(
+                out.add(new Section("Сигіли", "u:sigil", "знайди чи скрафти перший сигіл", sig));
+                out.add(new Section("Пергамент і Стіл", "u:parchment", "добудь пергамент", List.of(
                         head(k, "Пергамент") + "&0На пергамент лягає три сигіли. Стихія і форма вже дають заклинання, сила - приправа.\n\n&8&oДеякі поєднання мають власні імена.",
                         head(k, "Стіл Заклинача") + "&0ПКМ сигілом - покласти.\nПКМ пергаментом - покласти.\nПКМ стилусом - вписати.\nПКМ рукою - що вийде.\nШифт+ПКМ - забрати все.")));
-                out.add(new Section("Каст і фокуси", List.of(
+                out.add(new Section("Каст і фокуси", "u:focus", "візьми до рук перший фокус", List.of(
                         head(k, "Каст") + "&0Фокус в одній руці, сувій у другій. Затисни ПКМ фокусом, поки коло не замкнеться, і відпусти.\n\n&8Зарано - заклинання зірветься.",
                         head(k, "Фокуси") + "&0Кожен фокус має комірки для заклинань 1, 2 і 3 рівня й свою швидкість. Комірки відновлюються з відпочинком.\n\n&0Немає комірок - каст бере енергію з аметистів.",
                         head(k, "Bedrock") + "&0Сувій в основній руці, фокус у лівій чи в хотбарі. Один клік - і каст набирається сам, поки сувій у руці.")));
@@ -368,13 +568,13 @@ final class Guides implements Listener {
                 for (Flow f : Flow.values()) {
                     rows.add("{g:" + f.id + "} " + f.color() + "&l" + f.title + "&r&8 " + (f.weapon ? "зброя" : "броня"));
                 }
-                out.add(new Section("Сімнадцять Потоків", chunk(k, "Потоки", rows, 9)));
-                out.add(new Section("Стіл гліфів і злиття", List.of(
+                out.add(new Section("Сімнадцять Потоків", "u:glyph", "знайди перший гліф", chunk(k, "Потоки", rows, 9)));
+                out.add(new Section("Стіл гліфів і злиття", "u:glyph", "знайди перший гліф", List.of(
                         head(k, "Стіл гліфів") + "&0Ліворуч кладеш річ, праворуч гліф, натискаєш на гніздо.\n\n&4Гліф не виймається:&0 новий знищує старий.",
                         head(k, "Злиття") + "&0Три однакові гліфи I дають гліф II.\n\nТри однакові гліфи II і Сяючий аметист дають гліф III.")));
-                out.add(new Section("Фокус мага", List.of(
+                out.add(new Section("Фокус мага", "flow:*", "врізь свій перший гліф", List.of(
                         head(k, "Гліф у фокусі") + "&0Гліф зброї спрацьовує, коли влучає заклинання.\n\nГліф броні захищає мага одразу після касту.\n\n&8Кожне спрацювання бере енергію.")));
-                out.add(new Section("Енергія", List.of(
+                out.add(new Section("Енергія", "u:charged", "зарядь перший аметист", List.of(
                         head(k, "Енергія") + "&0Вставка й кожне спрацювання гліфа беруть енергію з аметистів у сумці чи в шкатулці.\n\n&8Заряджені аметисти потроху витікають, Сяючі - повільніше.")));
             }
             case RITUAL -> {
@@ -382,9 +582,10 @@ final class Guides implements Listener {
                         head(k, "Вівтар") + "&0Ритуал - розмова з гліцинією. Вівтар живий, лише коли вона росте поруч (до 10 блоків).",
                         head(k, "Як класти") + "&0ПКМ предметом - один.\nШифт+ПКМ - увесь стос.\nПКМ рукою - що лежить.\nШифт+ПКМ рукою - забрати.\n\n&0Потім ПКМ стилусом - обряд.",
                         head(k, "Пробудження") + "&0Перший обряд будить саму гліцинію. Дари для неї світлі й рідкісні.\n\n&8&oПро них шепочуть легенди про її насіння.")));
-                out.add(new Section("Печаті", List.of(
+                out.add(new Section("Печаті", "u:petals", "зріж пелюстки гліцинії", List.of(
                         head(k, "Печаті") + "{p:thurisaz} {p:isa} {p:jera} {p:rose}\n\n&0Печать - згорнуте заклинання без фокуса. Більшість мають перезарядку, печаті виклику згорають.\n\n&8&oРецепти передають пошепки.")));
-                out.add(new Section("Освячення сувоїв", List.of(
+                out.add(new Section("Рецепти печаток", "u:petals", "зріж пелюстки гліцинії", sealPages(k, known)));
+                out.add(new Section("Освячення сувоїв", "u:trophy", "здобудь трофей сильної істоти", List.of(
                         head(k, "Освячення") + "&0Сувій із сигілами й трофей на вівтар, ПКМ стилусом.\n\nОдин каст - один заряд. На сувої не більше двох освячень.",
                         head(k, "Трофеї") + "{t:lady_rose} &#c01e3c&lТерен&r&8 шипи\n\n{t:lost_lantern} &#2a7aa0&lІній&r&8 холод\n\n{t:valk_feather} &#a87a10&lСонячне вістря&r&8 світло\n\n{t:storm_cloud} &#56607a&lВідлуння&r&8 повтор удару")));
             }

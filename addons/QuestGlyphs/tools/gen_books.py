@@ -23,6 +23,12 @@ FLOWS = ["entropy", "progression", "gravity", "regression", "storm", "frost", "g
          "adhesion", "detonation", "impulse", "echo", "lightness", "current", "light", "shadow", "time"]
 TROPHIES = ["lady_rose", "lost_lantern", "valk_feather", "storm_cloud"]
 SEALS = ["thurisaz", "raidho", "perthro", "algiz", "wisteria", "isa", "ehwaz", "jera", "ingwaz", "rose"]
+VANILLA = ["minecraft:item/paper.png", "minecraft:item/gold_ingot.png", "minecraft:item/feather.png", "minecraft:item/ender_pearl.png",
+           "minecraft:item/ink_sac.png", "minecraft:item/sweet_berries.png", "minecraft:item/phantom_membrane.png",
+           "minecraft:item/fermented_spider_eye.png", "minecraft:item/bone_meal.png", "minecraft:item/wheat_seeds.png",
+           "minecraft:item/glow_berries.png", "minecraft:item/iron_sword.png", "minecraft:block/copper_block.png",
+           "minecraft:block/black_wool.png", "minecraft:block/rooted_dirt.png", "minecraft:block/moss_block.png",
+           "minecraft:block/hanging_roots.png", "minecraft:block/lightning_rod.png", "questmagic:item/wisteria_petals.png"]
 BOOKS = {
     "spell": ((0x3a, 0x1d, 0x5c), (0xc8, 0xa0, 0xff), (0x8a, 0x5c, 0xd0)),
     "glyph": ((0x0f, 0x3c, 0x3a), (0x5c, 0xf0, 0xd8), (0x2a, 0x9c, 0x8c)),
@@ -103,6 +109,20 @@ def main(root):
     os.makedirs(os.path.join(qm, "models", "item"), exist_ok=True)
     os.makedirs(os.path.join(qm, "items"), exist_ok=True)
     os.makedirs(os.path.join(qm, "font"), exist_ok=True)
+    # фон вкладки досягнень «Гліфи Сили»: темний камінь із фіолетовими прожилками (плитка 16x16)
+    os.makedirs(os.path.join(tex, "gui"), exist_ok=True)
+    bg = Image.new("RGBA", (16, 16))
+    import random
+    rnd = random.Random(7)
+    for y in range(16):
+        for x in range(16):
+            v = rnd.randint(18, 30)
+            bg.putpixel((x, y), (v + 4, v, v + 12, 255))
+    for (x, y) in [(2, 3), (3, 4), (4, 4), (5, 5), (11, 9), (12, 10), (12, 11), (13, 12), (7, 13), (8, 13)]:
+        bg.putpixel((x, y), (70, 44, 110, 255))
+    for (x, y) in [(4, 4), (12, 10)]:
+        bg.putpixel((x, y), (150, 100, 220, 255))
+    bg.save(os.path.join(tex, "gui", "codex_bg.png"))
     providers = [{"type": "space", "advances": {" ": 4}}]
     for kind, (dark, light, mid) in BOOKS.items():
         icon = mark(book_icon(dark, light, mid), kind, light)
@@ -126,6 +146,9 @@ def main(root):
         bmp(0xE280 + i, "questmagic:item/comp_" + t + ".png")
     for i, s in enumerate(SEALS):
         bmp(0xE2A0 + i, "questmagic:item/seal_" + s + ".png")
+    # ванільні предмети з рецептів печаток: текстури самого клієнта (порядок = Guides.VANILLA)
+    for i, v in enumerate(VANILLA):
+        bmp(0xE300 + i, v)
     for i, kind in enumerate(BOOKS):
         bmp(0xE2C0 + i, "questmagic:font/book_div_" + kind + ".png", 7, 6)
         bmp(0xE2C8 + i, "questmagic:font/book_big_" + kind + ".png", 32, 7)

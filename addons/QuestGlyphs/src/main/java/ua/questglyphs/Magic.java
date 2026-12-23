@@ -32,6 +32,7 @@ final class Magic implements org.bukkit.command.TabExecutor {
     FocusPerks perks;
     Hallow hallow;
     Guides guides;
+    Codex codex;
     private final List<NamespacedKey> recipes = new ArrayList<>();
 
     Magic(QuestGlyphs plugin) {
@@ -60,6 +61,10 @@ final class Magic implements org.bukkit.command.TabExecutor {
         Bukkit.getPluginManager().registerEvents(effects, plugin);
         Bukkit.getPluginManager().registerEvents(hallow, plugin);
         guides = new Guides(this);
+        guides.startScan();
+        codex = new Codex(this);
+        codex.load();
+        Bukkit.getPluginManager().registerEvents(codex, plugin);
         Bukkit.getPluginManager().registerEvents(guides, plugin);
         Bukkit.getPluginManager().registerEvents(new MagicGuard(this), plugin);
         pouch = new Pouch(this);
@@ -200,6 +205,13 @@ final class Magic implements org.bukkit.command.TabExecutor {
                 return true;
             }
             info(p);
+            return true;
+        }
+        if (a[0].equalsIgnoreCase("read") && s instanceof Player rp && a.length > 1) {
+            Guides.Kind gk = Guides.Kind.of(a[1]);
+            if (gk != null && guides.owns(rp, gk)) {
+                guides.open(rp, gk);
+            }
             return true;
         }
         if (!s.hasPermission("questmagic.admin")) {

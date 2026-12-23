@@ -137,6 +137,9 @@ final class Hallow implements Listener {
     /** Викликається перед випуском заклинання. */
     void begin(Player p, ItemStack focusItem, ItemStack parch) {
         fast.remove(p.getUniqueId());
+        if (m.guides != null) {
+            m.guides.mark(p, "did:cast");
+        }
         Ctx c = new Ctx(System.currentTimeMillis() + (long) (cfg().getDouble("window-seconds", 10) * 1000));
         List<Gear.Slot> glyphs = m.plugin.gear.focusGlyphs(focusItem);
         for (Gear.Slot g : glyphs) {
