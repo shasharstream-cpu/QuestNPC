@@ -272,7 +272,7 @@ final class Seals implements Listener {
         return null;
     }
 
-    private static String ingName(String k) {
+    static String ingName(String k) {
         if (k.equals("petals")) {
             return "пелюстки вістерії";
         }

@@ -215,6 +215,9 @@ final class Altar {
                 p.getWorld().dropItemNaturally(p.getLocation(), left);
             }
             p.sendMessage(MagicItems.text("&#ffe08aСувій освячено. &7Заряди тануть з кожним кастом."));
+            for (Comp c : m.items.hallowOf(blessed[0]).keySet()) {
+                m.guides.learn(p, "hallow", c.id);
+            }
             return;
         }
         Seals.Recipe r = m.seals == null ? null : m.seals.match(list);
@@ -244,6 +247,7 @@ final class Altar {
         b.getWorld().playSound(top, Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 1f, 0.7f);
         b.getWorld().playSound(top, Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 0.8f);
         ItemStack seal = m.seals.item(r.seal());
+        m.guides.learn(p, "seal", r.seal());
         for (ItemStack left : p.getInventory().addItem(seal).values()) {
             p.getWorld().dropItemNaturally(p.getLocation(), left);
         }

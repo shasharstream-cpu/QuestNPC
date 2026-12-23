@@ -311,6 +311,7 @@ final class SpellTable {
         if (inc.named() != null) {
             p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.6f, 1.4f);
             p.sendMessage(m.plugin.text("&d✦ Ти відкрив іменне заклинання: " + inc.tag() + "&l" + inc.title() + "&d!"));
+            m.guides.learn(p, "spell", Guides.sigilKey(list));
         }
         p.sendActionBar(m.plugin.text("&7Сувій створено: " + inc.tag() + inc.title() + (free ? "" : thunder ? " &8(-1 заряд стилуса)" : " &8(-" + Flow.f(need) + " енергії)")));
     }

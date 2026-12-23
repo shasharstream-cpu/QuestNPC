@@ -419,6 +419,9 @@ final class GlyphTable implements Listener {
             p.sendMessage(pl.text("&8Гліф " + broken.flow().title + " " + Flow.roman(broken.lvl()) + " тріснув і розсипався."));
         }
         ritual(t.block, gl, glyph.flow());
+        if (pl.magic != null && pl.magic.guides != null) {
+            pl.magic.guides.learn(p, "flow", glyph.flow().id);
+        }
         p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 1f, 1.2f);
         p.playSound(p.getLocation(), Sound.BLOCK_SMITHING_TABLE_USE, 0.6f, 1.4f);
         p.sendActionBar(pl.text(glyph.flow().color() + "Гліф " + glyph.flow().title + " " + Flow.roman(glyph.lvl()) + " &7вставлено."));
