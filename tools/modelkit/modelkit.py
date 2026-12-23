@@ -573,9 +573,12 @@ _FACES = {"north": ([1, 1, 0], [0, 1, 0], [0, 0, 0], [1, 0, 0]), "south": ([0, 1
 
 
 def render(bb, pose=None, yaw=-30, pitch=-8, size=480, scale=9.0, center_y=17, bg=(40, 42, 56), ss=2,
-           light=(-0.45, 0.8, -0.55), outline=True, shadow=True):
-    """Рендер .bbmodel із позою {кістка: (rx, ry, rz)} у «людських» знаках. Повертає PIL RGB."""
+           light=(-0.45, 0.8, -0.55), outline=True, shadow=True, offs=None, scl=None):
+    """Рендер .bbmodel із позою {кістка: (rx, ry, rz)} у «людських» знаках. Повертає PIL RGB.
+    offs: {кістка: (x, y, z)} - зсув кістки (position анімації), scl: {кістка: (sx, sy, sz)} - масштаб."""
     pose = pose or {}
+    offs = offs or {}
+    scl = scl or {}
     S = size * ss
     sc = scale * ss
     src = bb["textures"][0]["source"].split(",", 1)[1]
@@ -623,12 +626,13 @@ def render(bb, pose=None, yaw=-30, pitch=-8, size=480, scale=9.0, center_y=17, b
         for g in reversed(chain[uid]):
             r = pose.get(g["name"], (0, 0, 0))
             rr = [g.get("rotation", [0, 0, 0])[i] + r[i] for i in range(3)]
-            mats.append((_rotm(rr), np.array(g["origin"], float)))
+            mats.append((_rotm(rr), np.array(g["origin"], float), np.array(scl.get(g["name"], (1, 1, 1)), float),
+                         np.array(offs.get(g["name"], (0, 0, 0)), float)))
 
         def xf(p):
             p = Re @ (p - oe) + oe
-            for M, o in mats:
-                p = M @ (p - o) + o
+            for M, o, sc_, of in mats:
+                p = M @ ((p - o) * sc_) + o + of
             return p
         for fn, corners in _FACES.items():
             face = e["faces"].get(fn)

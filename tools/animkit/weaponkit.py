@@ -58,16 +58,21 @@ def frame(f, u):
 
 
 def vkeys(points):
-    """[(час, вектор), ...] -> f(t): напрям, що плавно (ease) повертається між ключами, по сфері."""
-    pts = [(t, unit(v)) for t, v in points]
+    """[(час, вектор[, крива]), ...] -> f(t): напрям, що плавно повертається між ключами, по сфері.
+    Крива - як у animkit.keys ("ease", "in", "out", "linear"...); без неї - косинусна."""
+    pts = [(p[0], unit(p[1]), p[2] if len(p) > 2 else None) for p in points]
 
     def f(t):
         if t <= pts[0][0]:
             return pts[0][1]
-        for (t0, a), (t1, b) in zip(pts, pts[1:]):
+        for (t0, a, _), (t1, b, e) in zip(pts, pts[1:]):
             if t0 <= t <= t1:
                 k = (t - t0) / (t1 - t0) if t1 > t0 else 1.0
-                k = 0.5 - 0.5 * math.cos(math.pi * k)
+                if e:
+                    from animkit import EASES
+                    k = EASES[e](k)
+                else:
+                    k = 0.5 - 0.5 * math.cos(math.pi * k)
                 d = float(np.clip(np.dot(a, b), -1, 1))
                 om = math.acos(d)
                 if om < 1e-4:
@@ -113,10 +118,13 @@ def aim(bones, chain, rest_dir, rest_up, dir_fn, up_fn, rest_rot=None):
             r0 = rest_rot.get(b, (0, 0, 0))
             P = P @ rotm((r0[0] + v[0], r0[1] + v[1], r0[2] + v[2]))
         d = unit(dir_fn(t))
-        try:
-            u = up_fn(d)
-        except TypeError:
+        if getattr(up_fn, "by_time", False):
             u = up_fn(t)
+        else:
+            try:
+                u = up_fn(d)
+            except TypeError:
+                u = up_fn(t)
         W = frame(d, u) @ Rr.T
         L = P.T @ W
         return euler(L)

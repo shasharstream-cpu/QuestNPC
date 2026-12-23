@@ -46,6 +46,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPotionEffectEvent;
+import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -142,6 +143,10 @@ final class Dance implements Listener {
         long outSince;
         long hitAt;
         long a1, a2, a3;
+        /** Наступний удар зброєю (власні удари замість ванільних) і до коли Претендент зайнятий ударом. */
+        long swingAt, busyUntil;
+        /** true, поки шкоду завдає наш удар (ванільний удар Претендента скасовується). */
+        boolean ours;
         long shieldOffUntil;
         long wallUntil;
         boolean rage;
@@ -946,15 +951,32 @@ final class Dance implements Listener {
         switch (f.kind) {
             case HUSKARL -> {
                 // натиск щитом: розгін на кілька блоків, удар і відкидання
-                if (d >= 3 && d <= 9 && now >= f.a1) {
-                    f.a1 = now + 9000;
+                // удари сокирою: бічний і зверху, часто зв'язкою
+                if (d <= 3.4 && now >= f.swingAt && now >= f.busyUntil) {
+                    boolean heavy = ThreadLocalRandom.current().nextDouble() < (f.rage ? 0.45 : 0.3);
+                    if (heavy) {
+                        overhead(f, mob, p);
+                    } else {
+                        sweep(f, mob, p);
+                        if (ThreadLocalRandom.current().nextDouble() < (f.rage ? 0.6 : 0.35)) {
+                            later(21, () -> {
+                                if (!f.over && mob.isValid() && mob.getLocation().distanceSquared(p.getLocation()) < 4.5 * 4.5) {
+                                    overhead(f, mob, p);
+                                }
+                            });
+                        }
+                    }
+                }
+                if (d >= 3.5 && d <= 9 && now >= f.a1 && now >= f.busyUntil) {
+                    f.a1 = now + 7000;
+                    f.busyUntil = now + 900;
                     cr.animate(mob, "charge");
                     w.playSound(mob.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.2f, 0.6f);
                     Vector dir = p.getLocation().toVector().subtract(mob.getLocation().toVector()).setY(0).normalize();
                     mob.setVelocity(dir.multiply(1.25).setY(0.15));
                     later(8, () -> {
                         if (!f.over && mob.isValid() && mob.getLocation().distanceSquared(p.getLocation()) < 3.2 * 3.2) {
-                            hit(f, p, mob, 6, dir.clone().multiply(0.9).setY(0.35));
+                            hit(f, p, mob, 7, dir.clone().multiply(1.0).setY(0.4));
                             p.setCooldown(Material.SHIELD, 60);
                         }
                     });
@@ -981,32 +1003,47 @@ final class Dance implements Listener {
                     cr.animate(mob, "dash");
                     mob.setVelocity(away.normalize().multiply(1.3).setY(0.45));
                 }
-                // залп: віялом п'ять стріл
-                if (d >= 4 && now >= f.a2) {
-                    f.a2 = now + (frac < 0.5 ? 5000 : 7000);
+                // постріл з повного натягу: стріла летить туди, де гравець буде
+                if (d >= 3 && now >= f.swingAt && now >= f.busyUntil && mob.hasLineOfSight(p)) {
+                    f.busyUntil = now + 1250;
+                    f.swingAt = now + (frac < 0.5 ? 1500 : 2100);
+                    freeze(mob, 20);
+                    cr.animate(mob, "attack");
+                    later(4, () -> w.playSound(mob.getLocation(), Sound.ITEM_CROSSBOW_LOADING_MIDDLE, 0.9f, 1.3f));
+                    later(17, () -> arrows(run, f, mob, p, new double[]{0}, 2.6, 2.8));
+                }
+                // залп: три швидкі натяги, по три стріли віялом
+                if (d >= 4 && now >= f.a2 && now >= f.busyUntil) {
+                    f.a2 = now + (frac < 0.5 ? 6000 : 8000);
+                    f.busyUntil = now + 2100;
+                    freeze(mob, 40);
                     cr.animate(mob, "shoot");
-                    w.playSound(mob.getLocation(), Sound.ITEM_CROSSBOW_LOADING_MIDDLE, 1f, 0.8f);
-                    later(10, () -> {
-                        if (f.over || !mob.isValid()) {
-                            return;
-                        }
-                        Vector base = p.getEyeLocation().toVector().subtract(mob.getEyeLocation().toVector());
-                        for (int i = -2; i <= 2; i++) {
-                            Vector v = base.clone().rotateAroundY(Math.toRadians(i * 7)).normalize().multiply(1.9);
-                            v.setY(v.getY() + 0.08 + base.length() * 0.004);
-                            Arrow a = mob.launchProjectile(Arrow.class, v);
-                            a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
-                            a.setDamage(3 * (1 + cfg("round-bonus", 0.15) * (f.round - 1)));
-                            a.getPersistentDataContainer().set(keyMob, PersistentDataType.STRING, run.id);
-                        }
-                        w.playSound(mob.getLocation(), Sound.ENTITY_ARROW_SHOOT, 1.2f, 0.8f);
-                    });
+                    for (int t : new int[]{11, 22, 34}) {
+                        later(t, () -> arrows(run, f, mob, p, new double[]{-8, 0, 8}, 2.4, 2.0));
+                    }
                 }
             }
             case BERSERK -> {
+                // дві сокири по черзі: права, потім ліва
+                if (d <= 3.2 && now >= f.swingAt && now >= f.busyUntil) {
+                    f.busyUntil = now + 1000;
+                    f.swingAt = now + (f.rage ? 1100 : 1600);
+                    freeze(mob, 12);
+                    cr.animate(mob, "attack");
+                    Vector dir = flatDir(mob, p);
+                    for (int t : new int[]{7, 13}) {
+                        later(t, () -> {
+                            w.playSound(mob.getLocation(), Sound.ENTITY_PLAYER_ATTACK_STRONG, 1f, 0.8f);
+                            if (reach(mob, p, dir, 3.6, 0.0)) {
+                                hit(f, p, mob, 5, dir.clone().multiply(0.35).setY(0.15));
+                            }
+                        });
+                    }
+                }
                 // стрибок на ціль: куди впаде - видно колом
-                if (d >= 4 && d <= 12 && now >= f.a1) {
-                    f.a1 = now + (f.rage ? 4500 : 6500);
+                if (d >= 4 && d <= 12 && now >= f.a1 && now >= f.busyUntil) {
+                    f.a1 = now + (f.rage ? 3500 : 5500);
+                    f.busyUntil = now + 1500;
                     cr.animate(mob, "leap");
                     w.playSound(mob.getLocation(), Sound.ENTITY_RAVAGER_ROAR, 0.8f, 1.3f);
                     Location at = p.getLocation().clone();
@@ -1029,7 +1066,7 @@ final class Dance implements Listener {
                         w.spawnParticle(Particle.BLOCK, mob.getLocation(), 40, 1.2, 0.1, 1.2, 0, Material.DIRT.createBlockData());
                         if (p.getLocation().distanceSquared(mob.getLocation()) < 2.8 * 2.8) {
                             Vector out = p.getLocation().toVector().subtract(mob.getLocation().toVector()).setY(0);
-                            hit(f, p, mob, 6, (out.lengthSquared() < 1e-4 ? new Vector(0.3, 0, 0) : out.normalize()).multiply(0.6).setY(0.4));
+                            hit(f, p, mob, 8, (out.lengthSquared() < 1e-4 ? new Vector(0.3, 0, 0) : out.normalize()).multiply(0.7).setY(0.45));
                         }
                     });
                 }
@@ -1055,8 +1092,9 @@ final class Dance implements Listener {
             }
             case RENEGADE -> {
                 // удар щитом зблизька
-                if (d <= 2.6 && now >= f.a2) {
-                    f.a2 = now + 8000;
+                if (d <= 2.6 && now >= f.a2 && now >= f.busyUntil) {
+                    f.a2 = now + 6000;
+                    f.busyUntil = now + 800;
                     f.a1 = Math.max(f.a1, now + 900);
                     cr.animate(mob, "bash");
                     later(6, () -> {
@@ -1073,9 +1111,10 @@ final class Dance implements Listener {
                         }
                         w.playSound(mob.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.3f, 0.6f);
                     });
-                } else if (d <= 5 && now >= f.a1) {
+                } else if (d <= 5 && now >= f.a1 && now >= f.busyUntil) {
                     // випад списом по прямій
-                    f.a1 = now + (frac < 0.5 ? 1800 : 2600);
+                    f.a1 = now + (frac < 0.5 ? 1100 : 1600);
+                    f.busyUntil = now + 800;
                     cr.animate(mob, "attack");
                     later(6, () -> {
                         if (f.over || !mob.isValid()) {
@@ -1097,7 +1136,7 @@ final class Dance implements Listener {
                         double along = rel.dot(dir);
                         double side = rel.clone().subtract(dir.clone().multiply(along)).length();
                         if (along > 0 && along <= 5.4 && side <= 1.2) {
-                            hit(f, p, mob, 7, dir.clone().multiply(0.2).setY(0.1));
+                            hit(f, p, mob, 8, dir.clone().multiply(0.3).setY(0.1));
                         }
                     });
                 }
@@ -1115,7 +1154,7 @@ final class Dance implements Listener {
                 }
                 // пісня: лікує себе й кличе двох тіней-відлунь
                 if (now >= f.a1) {
-                    f.a1 = now + 11000;
+                    f.a1 = now + 9000;
                     cr.animate(mob, "song");
                     say(run, f, "&#8affd0Скальд співає. &7Із пісні виходять тіні.");
                     w.playSound(mob.getLocation(), Sound.BLOCK_NOTE_BLOCK_HARP, 1.5f, 0.5f);
@@ -1129,7 +1168,8 @@ final class Dance implements Listener {
                         double mm = m2 == null ? 20 : m2.getValue();
                         mob.setHealth(Math.min(mm, mob.getHealth() + mm * 0.08));
                         w.spawnParticle(Particle.NOTE, mob.getLocation().add(0, 2.4, 0), 8, 0.6, 0.3, 0.6, 1);
-                        if (f.echoes.size() < 4) {
+                        f.echoes.removeIf(u -> Bukkit.getEntity(u) == null);
+                        if (f.echoes.size() < 6) {
                             for (int i = 0; i < 2; i++) {
                                 Location at = mob.getLocation().add(ThreadLocalRandom.current().nextDouble(-2, 2), 1.5,
                                         ThreadLocalRandom.current().nextDouble(-2, 2));
@@ -1153,9 +1193,10 @@ final class Dance implements Listener {
                 }
                 // тужлива пісня сповільнює
                 if (d < 14 && now >= f.a2) {
-                    f.a2 = now + 13000;
+                    f.a2 = now + 10000;
                     cr.animate(mob, "song");
                     p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 0, false, true));
+                    p.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 60, 0, false, true));
                     w.spawnParticle(Particle.NOTE, p.getLocation().add(0, 2.2, 0), 5, 0.4, 0.2, 0.4, 1);
                     p.sendActionBar(pl.text("&#8affd0Тужлива пісня важчить ноги."));
                 }
@@ -1163,6 +1204,111 @@ final class Dance implements Listener {
             default -> {
             }
         }
+    }
+
+    /** Бічний удар Хускарла: широка дуга перед собою, відкидає вбік. Влучає на 10-му тіку (0,5 с анімації). */
+    private void sweep(Fight f, LivingEntity mob, Player p) {
+        long now = System.currentTimeMillis();
+        f.busyUntil = now + 1150;
+        f.swingAt = now + (f.rage ? 1500 : 2100);
+        freeze(mob, 12);
+        cr.animate(mob, "attack");
+        World w = mob.getWorld();
+        Vector dir = flatDir(mob, p);
+        later(6, () -> w.playSound(mob.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.2f, 0.6f));
+        later(10, () -> {
+            if (f.over || !mob.isValid()) {
+                return;
+            }
+            Location at = mob.getLocation().add(dir.clone().multiply(1.6)).add(0, 1.1, 0);
+            w.spawnParticle(Particle.SWEEP_ATTACK, at, 3, 0.6, 0.1, 0.6, 0);
+            if (reach(mob, p, dir, 3.8, -0.1)) {
+                Vector side = new Vector(dir.getZ(), 0, -dir.getX());   // ліворуч від Хускарла - туди йде сокира
+                hit(f, p, mob, 8, side.multiply(0.8).add(dir.clone().multiply(0.3)).setY(0.3));
+                w.playSound(p.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1f, 0.7f);
+            }
+        });
+    }
+
+    /** Удар зверху: довгий замах (видно, можна відскочити), сокира в землю - удар і хвиля навколо. */
+    private void overhead(Fight f, LivingEntity mob, Player p) {
+        long now = System.currentTimeMillis();
+        f.busyUntil = now + 1450;
+        f.swingAt = now + (f.rage ? 1900 : 2600);
+        freeze(mob, 18);
+        cr.animate(mob, "attack2");
+        World w = mob.getWorld();
+        Vector dir = flatDir(mob, p);
+        later(3, () -> w.playSound(mob.getLocation(), Sound.ENTITY_RAVAGER_ROAR, 0.6f, 1.6f));
+        later(12, () -> {
+            if (f.over || !mob.isValid()) {
+                return;
+            }
+            Location at = mob.getLocation().add(dir.clone().multiply(2.0));
+            w.playSound(at, Sound.ENTITY_IRON_GOLEM_ATTACK, 1.4f, 0.6f);
+            w.playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 0.5f, 1.6f);
+            Block under = at.clone().add(0, -0.5, 0).getBlock();
+            w.spawnParticle(Particle.BLOCK, at.clone().add(0, 0.2, 0), 50, 0.9, 0.1, 0.9, 0,
+                    (under.getType().isSolid() ? under.getType() : Material.DIRT).createBlockData());
+            w.spawnParticle(Particle.CRIT, at.clone().add(0, 0.4, 0), 25, 0.6, 0.2, 0.6, 0.3);
+            double dd = p.getLocation().distance(at);
+            if (reach(mob, p, dir, 3.9, 0.5) || dd < 1.6) {
+                boolean had = p.isBlocking();
+                hit(f, p, mob, had ? 6 : 12, dir.clone().multiply(0.5).setY(0.25));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 30, 1, false, true));
+                if (had) {
+                    p.setCooldown(Material.SHIELD, 100);
+                    p.clearActiveItem();
+                    w.playSound(p.getLocation(), Sound.ITEM_SHIELD_BREAK, 1f, 0.8f);
+                }
+            } else if (dd < 3.0 && p.isOnGround()) {
+                // хвиля по землі зачіпає тих, хто стоїть поруч
+                hit(f, p, mob, 4, p.getLocation().toVector().subtract(at.toVector()).setY(0).normalize().multiply(0.5).setY(0.35));
+            }
+        });
+    }
+
+    /** Стріли Лучниці з упередженням: летять туди, де гравець буде, коли стріла долетить. */
+    private void arrows(Run run, Fight f, LivingEntity mob, Player p, double[] spread, double speed, double dmg) {
+        if (f.over || !mob.isValid() || !p.isOnline()) {
+            return;
+        }
+        Location eye = mob.getEyeLocation();
+        Vector to = p.getLocation().add(0, 1.1, 0).toVector().subtract(eye.toVector());
+        double ticks = to.length() / speed;
+        Vector lead = p.getVelocity().clone().setY(0).multiply(Math.min(20, ticks));
+        Vector base = to.add(lead);
+        for (double a : spread) {
+            Vector v = base.clone().rotateAroundY(Math.toRadians(a)).normalize().multiply(speed);
+            v.setY(v.getY() + base.length() * 0.0045);
+            Arrow ar = mob.launchProjectile(Arrow.class, v);
+            ar.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+            ar.setCritical(true);
+            ar.setDamage(dmg * (1 + cfg("round-bonus", 0.15) * (f.round - 1)));
+            ar.getPersistentDataContainer().set(keyMob, PersistentDataType.STRING, run.id);
+        }
+        mob.getWorld().playSound(mob.getLocation(), Sound.ENTITY_ARROW_SHOOT, 1.2f, 0.75f);
+    }
+
+    /** Претендент стоїть на місці, поки б'є (щоб удар не «їхав»). */
+    private static void freeze(LivingEntity mob, int ticks) {
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks, 5, false, false));
+    }
+
+    private static Vector flatDir(LivingEntity mob, Player p) {
+        Vector v = p.getLocation().toVector().subtract(mob.getLocation().toVector()).setY(0);
+        return v.lengthSquared() < 1e-4 ? mob.getLocation().getDirection().setY(0).normalize() : v.normalize();
+    }
+
+    /** Гравець у досяжності удару: не далі dist і в секторі перед ударом (cos кута >= minDot). */
+    private static boolean reach(LivingEntity mob, Player p, Vector dir, double dist, double minDot) {
+        Vector to = p.getLocation().toVector().subtract(mob.getLocation().toVector());
+        if (Math.abs(to.getY()) > 2.5) {
+            return false;
+        }
+        to.setY(0);
+        double l = to.length();
+        return l <= dist && (l < 0.6 || to.multiply(1 / l).dot(dir) >= minDot);
     }
 
     private void later(long ticks, Runnable r) {
@@ -1174,7 +1320,12 @@ final class Dance implements Listener {
             return;
         }
         f.hitAt = System.currentTimeMillis();
-        p.damage(base * (1 + cfg("round-bonus", 0.15) * (f.round - 1)), mob);
+        f.ours = true;
+        try {
+            p.damage(base * (1 + cfg("round-bonus", 0.15) * (f.round - 1)), mob);
+        } finally {
+            f.ours = false;
+        }
         if (push != null) {
             p.setVelocity(push);
         }
@@ -1188,7 +1339,20 @@ final class Dance implements Listener {
         }
     }
 
+    /** Претендент чи Валькірія Танцю (для Creatures: ванільну анімацію удару їм не грати). */
+    boolean owns(Entity en) {
+        return en.getPersistentDataContainer().has(keyMob, PersistentDataType.STRING);
+    }
+
     // ======================= події =======================
+
+    /** Лучниця стріляє лише власними пострілами (з натягом у анімації), ванільний постріл скелета - ні. */
+    @EventHandler(ignoreCancelled = true)
+    public void onShoot(EntityShootBowEvent e) {
+        if (!runs.isEmpty() && owns(e.getEntity())) {
+            e.setCancelled(true);
+        }
+    }
 
     /** У колі сплять зілля, яблука, маяки; наша магія (плагіни) і команди працюють. */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -1266,6 +1430,15 @@ final class Dance implements Listener {
                 if (!ours && (src instanceof Player || src instanceof LivingEntity)) {
                     e.setCancelled(true);
                     return;
+                }
+                if (ours && src.getUniqueId().equals(f.mob) && e.getDamager() == src && !f.ours) {
+                    // ванільний удар Претендента: у Скальда лишається (з анімацією), решта б'є лише своїми ударами
+                    if (f.kind == Kind.SKALD) {
+                        cr.animate(src, "attack");
+                    } else {
+                        e.setCancelled(true);
+                        return;
+                    }
                 }
                 if (ours) {
                     f.hitAt = System.currentTimeMillis();

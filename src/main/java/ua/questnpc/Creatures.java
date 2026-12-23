@@ -4433,6 +4433,9 @@ final class Creatures implements Listener {
         Entity dm = e.getDamager();
         String did = dm.getPersistentDataContainer().get(keyDef, PersistentDataType.STRING);
         Def d = did == null ? null : defs.get(did);
+        if (dance != null && dance.owns(dm)) {
+            return;     // Претенденти Танцю самі вирішують, яку анімацію удару грати
+        }
         if (d != null && !d.model.isBlank()) {
             animate(dm, "attack");
         }
