@@ -868,6 +868,7 @@ final class Creatures implements Listener {
             if (en instanceof org.bukkit.entity.Mob mob && en.getWorld() == at.getWorld() && en.getLocation().distanceSquared(at) <= r * r) {
                 Def d = defs.get(String.valueOf(defIdOf(mob)));
                 if (d != null && d.aquatic) {
+                    mob.getPersistentDataContainer().set(keyProvoked, PersistentDataType.BYTE, (byte) 1);
                     mob.setTarget(killer);
                     mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 400, 0, false, true));
                     mob.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 400, 1, false, true));
@@ -901,6 +902,7 @@ final class Creatures implements Listener {
                 natural.add(le.getUniqueId());
                 le.setPersistent(false);
                 le.getPersistentDataContainer().set(keyRevenge, PersistentDataType.BYTE, (byte) 1);
+                le.getPersistentDataContainer().set(keyProvoked, PersistentDataType.BYTE, (byte) 1);
                 mob.setTarget(killer);
                 w.getWorld().spawnParticle(Particle.SPLASH, w.clone().add(0, 1, 0), 80, 0.8, 0.5, 0.8, 0.3);
                 w.getWorld().playSound(w, Sound.ENTITY_ELDER_GUARDIAN_CURSE, 0.6f, 1.4f);
@@ -4767,6 +4769,7 @@ final class Creatures implements Listener {
         d.id = id;
         d.name = "&#3aa0e0Дух Ріки";
         d.type = "DROWNED";
+        d.behavior = "neutral";
         d.health = 80;
         d.damage = 7;
         d.armor = 6;
