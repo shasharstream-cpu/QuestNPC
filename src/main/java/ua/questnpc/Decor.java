@@ -47,6 +47,12 @@ final class Decor implements Listener {
     private final NamespacedKey keyOrbit;
     private final NamespacedKey keyGroup;
     private final NamespacedKey keyTool;
+    private final NamespacedKey keyTalk;
+    /** Валькірії, що зараз відлетіли від кола до гравця. */
+    private final java.util.Map<UUID, Visit> visits = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> groupNext = new java.util.HashMap<>();
+    private final java.util.Map<UUID, Long> seen = new java.util.HashMap<>();
+    private final java.util.Random rnd = new java.util.Random();
     /** Останній вибір у меню Мобдекоратора: хто, поза, розмір, радіус, висота, кількість, швидкість. */
     private final java.util.Map<UUID, String[]> last = new java.util.HashMap<>();
     /** Кружляльники в завантажених чанках. */
@@ -62,6 +68,7 @@ final class Decor implements Listener {
         this.keyOrbit = new NamespacedKey(pl, "decor_orbit");
         this.keyGroup = new NamespacedKey(pl, "decor_group");
         this.keyTool = new NamespacedKey(pl, "mob_decorator");
+        this.keyTalk = new NamespacedKey(pl, "decor_talk");
     }
 
     void start() {
@@ -235,6 +242,9 @@ final class Decor implements Listener {
             return;
         }
         double t = tick / 20.0;
+        if (tick % 20 == 0) {
+            pickVisits(t);
+        }
         for (java.util.Iterator<UUID> it = orbiters.iterator(); it.hasNext();) {
             Entity en = Bukkit.getEntity(it.next());
             if (en == null || !en.isValid()) {
@@ -247,6 +257,13 @@ final class Decor implements Listener {
                 it.remove();
                 continue;
             }
+            Visit vis = visits.get(en.getUniqueId());
+            if (vis != null) {
+                if (en instanceof LivingEntity le) {
+                    stepVisit(le, vis, o, t);
+                }
+                continue;
+            }
             Location to = o.at(en.getWorld(), t);
             en.teleport(to);
             if (en instanceof LivingEntity le) {
@@ -254,6 +271,205 @@ final class Decor implements Listener {
                 le.setBodyYaw(to.getYaw());
             }
         }
+    }
+
+    // ======================= Валькірія відлітає від кола до гравця =======================
+
+    private static final List<String> WATCH_LINES = List.of(
+            "Бачу яскраву душу. | {З нього вийде чудовий претендент|З неї вийде чудова претендентка|З цієї душі вийде чудовий претендент}. | Я чекатиму тебе в колі.",
+            "Стій, смертн{ий|а|ий}. | Твоє серце б'ється, як бойовий барабан. | Ми ще зустрінемось у колі.",
+            "Сестри, гляньте вниз! | У {нього|неї|цієї душі} очі воїна. | Не підведи нас, коли покличемо.",
+            "Від тебе пахне битвою, {player}. | Добре. Нам такі потрібні.",
+            "Ще не час. | Але я запам'ятала твоє ім'я, {player}. | Тренуй руку.");
+
+    private static final class Visit {
+        UUID target;
+        int phase;          // 0 - летить до гравця, 1 - зависла й говорить, 2 - повертається в коло
+        long start;
+        Location from;
+        double dur;
+        List<String> lines;
+        int said;
+    }
+
+    private boolean talks(Entity en) {
+        return "1".equals(en.getPersistentDataContainer().get(keyTalk, PersistentDataType.STRING))
+                && "valkyrie".equals(en.getPersistentDataContainer().get(keyModel, PersistentDataType.STRING));
+    }
+
+    /** Раз на секунду: кожне коло, де Валькірії говорять, іноді висилає одну до гравця поблизу. */
+    private void pickVisits(double t) {
+        double range = pl.getConfig().getDouble("creatures.valkyrie.watch-range", 48);
+        double every = pl.getConfig().getDouble("creatures.valkyrie.watch-seconds", 50);
+        long cdMs = (long) (pl.getConfig().getDouble("creatures.valkyrie.watch-cooldown-minutes", 5) * 60000);
+        java.util.Map<String, List<LivingEntity>> groups = new java.util.HashMap<>();
+        for (UUID u : orbiters) {
+            Entity en = Bukkit.getEntity(u);
+            if (en instanceof LivingEntity le && en.isValid() && talks(en)) {
+                String g = en.getPersistentDataContainer().getOrDefault(keyGroup, PersistentDataType.STRING, u.toString());
+                groups.computeIfAbsent(g, k -> new ArrayList<>()).add(le);
+            }
+        }
+        long now = System.currentTimeMillis();
+        for (var e : groups.entrySet()) {
+            List<LivingEntity> members = e.getValue();
+            boolean busy = false;
+            for (LivingEntity le : members) {
+                busy |= visits.containsKey(le.getUniqueId());
+            }
+            Long next = groupNext.get(e.getKey());
+            if (busy || (next != null && tick < next)) {
+                continue;
+            }
+            if (next == null) {
+                // щойно з'явилось коло: перша - не одразу
+                groupNext.put(e.getKey(), tick + (long) (every * 20 * (0.3 + rnd.nextDouble() * 0.4)));
+                continue;
+            }
+            Orbit o = Orbit.parse(members.get(0).getPersistentDataContainer().getOrDefault(keyOrbit, PersistentDataType.STRING, ""));
+            if (o == null) {
+                continue;
+            }
+            List<Player> cand = new ArrayList<>();
+            for (Player p : members.get(0).getWorld().getPlayers()) {
+                Location l = p.getLocation();
+                double dx = l.getX() - o.x(), dz = l.getZ() - o.z();
+                if (dx * dx + dz * dz > range * range || p.isDead() || p.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+                    continue;
+                }
+                Long last = seen.get(p.getUniqueId());
+                if (last == null || now - last > cdMs) {
+                    cand.add(p);
+                }
+            }
+            groupNext.put(e.getKey(), tick + (long) (every * 20 * (0.7 + rnd.nextDouble() * 0.6)));
+            if (cand.isEmpty()) {
+                continue;
+            }
+            Player target = cand.get(rnd.nextInt(cand.size()));
+            LivingEntity best = members.get(0);
+            for (LivingEntity le : members) {
+                if (le.getLocation().distanceSquared(target.getLocation()) < best.getLocation().distanceSquared(target.getLocation())) {
+                    best = le;
+                }
+            }
+            List<String> pool = pl.getConfig().getStringList("creatures.valkyrie.watch-lines");
+            if (pool.isEmpty()) {
+                pool = WATCH_LINES;
+            }
+            Visit v = new Visit();
+            v.target = target.getUniqueId();
+            v.start = tick;
+            v.from = best.getLocation();
+            v.dur = Math.max(2.0, v.from.distance(spot(target, best.getLocation())) / 9.0);
+            v.lines = new ArrayList<>();
+            for (String part : pool.get(rnd.nextInt(pool.size())).split("\\s\\|\\s")) {
+                if (!part.isBlank()) {
+                    v.lines.add(part.trim());
+                }
+            }
+            visits.put(best.getUniqueId(), v);
+            seen.put(target.getUniqueId(), now);
+        }
+    }
+
+    /** Де зависнути: трохи вище й попереду гравця, з того боку, звідки вона летить. */
+    private static Location spot(Player p, Location from) {
+        Location eye = p.getEyeLocation();
+        org.bukkit.util.Vector dir = from.toVector().subtract(eye.toVector()).setY(0);
+        if (dir.lengthSquared() < 0.01) {
+            dir = eye.getDirection().setY(0);
+        }
+        dir.normalize().multiply(5.5);
+        return eye.clone().add(dir).add(0, 2.6, 0);
+    }
+
+    private static double ease(double s) {
+        s = Math.max(0, Math.min(1, s));
+        return s * s * (3 - 2 * s);
+    }
+
+    private static float yawTo(Location from, Location to) {
+        return (float) Math.toDegrees(Math.atan2(-(to.getX() - from.getX()), to.getZ() - from.getZ()));
+    }
+
+    private void stepVisit(LivingEntity le, Visit v, Orbit o, double t) {
+        Player p = Bukkit.getPlayer(v.target);
+        boolean lost = p == null || !p.isOnline() || p.isDead() || !p.getWorld().equals(le.getWorld())
+                || p.getLocation().distanceSquared(le.getLocation()) > 60 * 60;
+        if (lost && v.phase < 2) {
+            backHome(le, v);
+        }
+        double s = (tick - v.start) / 20.0 / v.dur;
+        Location cur = le.getLocation();
+        if (v.phase == 0) {
+            Location to = spot(p, v.from);
+            Location at = lerp(v.from, to, ease(s)).add(0, Math.sin(Math.PI * Math.min(1, s)) * 2.5, 0);
+            at.setYaw(s > 0.75 ? yawTo(at, p.getLocation()) : yawTo(cur, at));
+            move(le, at);
+            if (s >= 1) {
+                v.phase = 1;
+                v.start = tick;
+                cr.animate(le, "hover");
+            }
+        } else if (v.phase == 1) {
+            long held = tick - v.start;
+            Location to = spot(p, cur);
+            Location at = lerp(cur, to, 0.08).add(0, Math.sin(held / 20.0 * Math.PI * 2 / 1.4) * 0.03, 0);
+            at.setYaw(yawTo(at, p.getLocation()));
+            move(le, at);
+            if (held % 45 == 10 && v.said < v.lines.size()) {
+                if (v.said == 1 || v.lines.size() == 1) {
+                    cr.animate(le, "point");
+                }
+                say(le, p, v.lines.get(v.said++));
+            }
+            if (held > 45L * v.lines.size() + 30) {
+                backHome(le, v);
+            }
+        } else {
+            Location home = o.at(le.getWorld(), t);
+            Location at = lerp(v.from, home, ease(s)).add(0, Math.sin(Math.PI * Math.min(1, s)) * 3.0, 0);
+            at.setYaw(yawTo(cur, at));
+            move(le, at);
+            if (s >= 1) {
+                visits.remove(le.getUniqueId());
+                String side = o.w() > 0 ? "fly_r" : "fly_l";
+                cr.animate(le, side);
+            }
+        }
+    }
+
+    private void backHome(LivingEntity le, Visit v) {
+        v.phase = 2;
+        v.start = tick;
+        v.from = le.getLocation();
+        Orbit o = Orbit.parse(le.getPersistentDataContainer().getOrDefault(keyOrbit, PersistentDataType.STRING, ""));
+        double d = o == null ? 20 : v.from.distance(o.at(le.getWorld(), tick / 20.0));
+        v.dur = Math.max(2.5, d / 9.0);
+        String side = o != null && o.w() < 0 ? "fly_l" : "fly_r";
+        cr.animate(le, side);
+    }
+
+    private static Location lerp(Location a, Location b, double k) {
+        return new Location(a.getWorld(), a.getX() + (b.getX() - a.getX()) * k, a.getY() + (b.getY() - a.getY()) * k,
+                a.getZ() + (b.getZ() - a.getZ()) * k);
+    }
+
+    private static void move(LivingEntity le, Location at) {
+        le.teleport(at);
+        le.setBodyYaw(at.getYaw());
+    }
+
+    private void say(LivingEntity valk, Player target, String line) {
+        String name = pl.getConfig().getString("creatures.valkyrie.name", "&#ffe08aВалькірія");
+        String text = pl.gendered(line, pl.gender(target)).replace("{player}", target.getName());
+        for (Player p : valk.getWorld().getPlayers()) {
+            if (p.getLocation().distanceSquared(valk.getLocation()) <= 40 * 40) {
+                p.sendMessage(pl.text(name + "&7: &f«" + text + "»"));
+            }
+        }
+        valk.getWorld().playSound(valk.getLocation(), org.bukkit.Sound.ENTITY_ALLAY_AMBIENT_WITH_ITEM, 1.0f, 0.6f);
     }
 
     // ======================= життя декорацій =======================
@@ -410,7 +626,8 @@ final class Decor implements Listener {
                 pl.line("orad", "Радіус кола (блоків)", l[3], 4),
                 pl.line("ohgt", "Висота над тобою (блоків)", l[4], 4),
                 pl.line("ocnt", "Скільки (1-12)", l[5], 3),
-                pl.line("ospd", "Швидкість, блоків/с (мінус - в інший бік)", l[6], 6));
+                pl.line("ospd", "Швидкість, блоків/с (мінус - в інший бік)", l[6], 6),
+                pl.line("otalk", "Валькірії підлітають до гравців і говорять (так/ні)", "так", 4));
         pl.showMenu(p, "&bКоло: " + l[0], "Центр кола - точно над тобою. Стань посередині площі чи храму.", in, List.of(
                 pl.btn("&aЗапустити", v -> pl.sync(() -> {
                     l[3] = QuestNPC.clean(v.apply("orad"), l[3]);
@@ -418,7 +635,8 @@ final class Decor implements Listener {
                     l[5] = QuestNPC.clean(v.apply("ocnt"), l[5]);
                     l[6] = QuestNPC.clean(v.apply("ospd"), l[6]);
                     String pose = l[1].equals("-") || l[1].equals("idle") ? "fly" : l[1];
-                    command(p, new String[] {"orbit", l[0], l[3], l[4], l[5], l[6], pose});
+                    String talk = QuestNPC.clean(v.apply("otalk"), "так").toLowerCase(Locale.ROOT).startsWith("н") ? "тихо" : "так";
+                    command(p, new String[] {"orbit", l[0], l[3], l[4], l[5], l[6], pose, talk});
                 }))), () -> openMain(p));
     }
 
@@ -520,9 +738,9 @@ final class Decor implements Listener {
             }
             case "orbit" -> {
                 if (a.length < 2) {
-                    s.sendMessage("§e/mizkoprav orbit <ворог|моб> [радіус 12] [висота 15] [кількість 1] [швидкість 6] [поза fly]"
+                    s.sendMessage("§e/mizkoprav orbit <ворог|моб> [радіус 12] [висота 15] [кількість 1] [швидкість 6] [поза fly] [тихо]"
                             + " §7- кружляють у повітрі над тобою. Висота - над тобою, швидкість - блоків за секунду (мінус - в інший бік)."
-                            + " Приклад: §forbit valkyrie 16 20 3");
+                            + " Валькірії іноді відлітають до гравця поруч і кажуть кілька слів; §fтихо §7- без цього. Приклад: §forbit valkyrie 16 20 3");
                     return true;
                 }
                 double r = Math.max(2, Math.min(96, num(a, 2, 12)));
@@ -533,6 +751,7 @@ final class Decor implements Listener {
                     v = 6;
                 }
                 String anim = a.length > 6 ? a[6] : "fly";
+                boolean talk = a.length <= 7 || !(a[7].equalsIgnoreCase("тихо") || a[7].equalsIgnoreCase("quiet") || a[7].equalsIgnoreCase("ні"));
                 Location c = p.getLocation();
                 double w = v / r;
                 String group = UUID.randomUUID().toString().substring(0, 8);
@@ -546,6 +765,7 @@ final class Decor implements Listener {
                     }
                     le.getPersistentDataContainer().set(keyOrbit, PersistentDataType.STRING, o.raw());
                     le.getPersistentDataContainer().set(keyGroup, PersistentDataType.STRING, group);
+                    le.getPersistentDataContainer().set(keyTalk, PersistentDataType.STRING, talk ? "1" : "0");
                     pose(le, anim);
                     orbiters.add(le.getUniqueId());
                     ok++;

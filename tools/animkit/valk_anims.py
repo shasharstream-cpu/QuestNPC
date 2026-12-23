@@ -158,11 +158,39 @@ def fly_pose(bank):
 fly = fly_pose(0)
 fly_r = fly_pose(22)
 fly_l = fly_pose(-22)
+# ---------- зависання в повітрі (відлетіла від кола до гравця): стоїть у повітрі, крила широко б'ють
+H = 1.4
+def hover_pose(point):
+    fl = lambda t: math.sin(2 * math.pi * t / 0.7)
+    d = {
+        "root": {"rotation": lambda t: (-12 + 3 * fl(t - 0.1), 0, 2 * math.sin(2 * math.pi * t / H)),
+                 "position": lambda t: (0, 1.2 * fl(t - 0.25), 0)},
+        "head": {"rotation": lambda t: (6 - 2 * fl(t), 3 * math.sin(2 * math.pi * t / H), 0)},
+        "leg_l": {"rotation": lambda t: (8 + 4 * fl(t - 0.3), 0, 2)},
+        "leg_r": {"rotation": lambda t: (-6 + 4 * fl(t - 0.35), 0, -2)},
+        "shin_l": {"rotation": lambda t: (-14 - 6 * max(0, fl(t - 0.4)), 0, 0)},
+        "shin_r": {"rotation": lambda t: (-30 - 6 * max(0, fl(t - 0.45)), 0, 0)},
+        "arm_l": {"rotation": lambda t: (24 + 3 * fl(t - 0.2), 0, 8)},
+        **wings(lambda t: (0, -14 + 8 * math.cos(2 * math.pi * t / 0.7), 8 + 42 * fl(t))),
+    }
+    if point:
+        # спис вістрям на гравця: рука витягнута вперед, корпус трохи розвернутий у бік руки
+        d["arm_r"] = {"rotation": lambda t: (95 + 2 * fl(t - 0.15), 6, -4)}
+        d["fore_r"] = {"rotation": lambda t: (-5, 0, 0)}
+        d["spear"] = {"rotation": lambda t: (180, 0, 0)}
+        d["head"] = {"rotation": lambda t: (2 - 2 * fl(t), -8, 0)}
+        d["root"]["rotation"] = lambda t: (-8 + 3 * fl(t - 0.1), -10, 2 * math.sin(2 * math.pi * t / H))
+    else:
+        d["arm_r"] = {"rotation": lambda t: (14 + 3 * fl(t - 0.2), 0, -6)}
+    return d
+hover = hover_pose(False)
+point = hover_pose(True)
 ANIMS = {"idle": (L, "loop", idle), "walk": (W, "loop", walk), "attack": (0.8, "once", attack),
          "block": (0.7, "once", block), "bash": (0.75, "once", bash), "dive": (1.4, "once", dive),
          "flash": (1.1, "once", flash), "rage": (1.6, "once", rage), "arrive": (1.5, "once", arrive),
          "vanish": (1.2, "hold", vanish),
-         "fly": (F, "loop", fly), "fly_r": (F, "loop", fly_r), "fly_l": (F, "loop", fly_l)}
+         "fly": (F, "loop", fly), "fly_r": (F, "loop", fly_r), "fly_l": (F, "loop", fly_l),
+         "hover": (H, "loop", hover), "point": (H, "loop", point)}
 if __name__ == "__main__":
     bb = json.load(open(sys.argv[1], encoding="utf-8"))
     write_animations(bb, ANIMS)

@@ -3721,8 +3721,52 @@ TabExecutor {
     private boolean papiChecked;
     private final Map<UUID, org.bukkit.entity.TextDisplay> bubbles = new HashMap<>();
 
+    /**
+     * Стать гравця з huGender (через PlaceholderAPI): 0 - чоловіча, 1 - жіноча, 2 - інша або невідома.
+     * Плейсхолдер задається в config.yml (gender.placeholder); значення порівнюється зі словами з gender.female/gender.male.
+     */
+    int gender(Player p) {
+        String ph = this.getConfig().getString("gender.placeholder", "%hugender_gender%");
+        String v = this.papi(p, ph);
+        if (v == null || v.equals(ph) || v.isBlank()) {
+            return 2;
+        }
+        v = v.toLowerCase(java.util.Locale.ROOT);
+        List<String> fem = this.getConfig().getStringList("gender.female");
+        List<String> mal = this.getConfig().getStringList("gender.male");
+        if (fem.isEmpty()) {
+            fem = List.of("female", "дівчина", "жін", "♀");
+        }
+        if (mal.isEmpty()) {
+            mal = List.of("male", "хлопець", "чолов", "♂");
+        }
+        for (String w : fem) {
+            if (!w.isBlank() && v.contains(w.toLowerCase(java.util.Locale.ROOT))) {
+                return 1;
+            }
+        }
+        for (String w : mal) {
+            if (!w.isBlank() && v.contains(w.toLowerCase(java.util.Locale.ROOT))) {
+                return 0;
+            }
+        }
+        return 2;
+    }
+
+    /** Текст із формами за статтю: «{нього|неї|цієї душі}» - чоловіча|жіноча|інша. */
+    String gendered(String text, int g) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{([^{}|]*)\\|([^{}|]*)(?:\\|([^{}|]*))?\\}").matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String pick = g == 1 ? m.group(2) : g == 0 ? m.group(1) : (m.group(3) != null ? m.group(3) : m.group(1));
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(pick));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
     /** Підставляє плейсхолдери PlaceholderAPI (а через нього й CMI), якщо плагін встановлено. */
-    private String papi(Player p, String raw) {
+    String papi(Player p, String raw) {
         if (raw == null || raw.indexOf('%') < 0 || !this.getConfig().getBoolean("placeholders", true)) {
             return raw;
         }
