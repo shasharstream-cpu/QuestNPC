@@ -104,7 +104,7 @@ def huskarl():
         for yy in (12.2, 13.6, 15.0):
             k.cube((x0 - 0.35, yy, -2.45), (x1 + 0.35, yy + 0.35, 2.45), "iron", F)
         k.cube((x0 - 0.1, 9.6, -2.2), (x1 + 0.1, 11.6, 2.2), "leather_d", F)            # рукавиця
-    # ---------------- кругла тарча (ліва): дошки, фарба секторами, обід, умбон, заклепки
+    # ---------------- круглий щит (ліва): дошки, фарба секторами, обід, умбон, заклепки
     k.group("shield", (H["ax"], 11, -2.4), parent="fore_l")
     cx, cy, zf = H["ax"], 13.0, -3.0
     R = 7.0
@@ -137,7 +137,7 @@ def huskarl():
     k.cube((ax - 0.28, 21.4, -3.6), (ax + 0.28, 22.6, -1.6), "rune", "axe")              # руна на лезі
     pose = {"arm_r": (125, 0, 22), "fore_r": (45, 0, 0), "axe": (-50, 0, 0), "arm_l": (35, -10, -8), "fore_l": (55, 0, 0), "shield": (-85, 0, 0),
             "head": (-6, 14, 0), "body": (6, -12, 0), "leg_l": (22, 0, 0), "shin_l": (-24, 0, 0), "leg_r": (-16, 0, 0), "shin_r": (-10, 0, 0)}
-    return k, pose, "Полеглий Хускарл", "сокира, тарча, стіна щитів"
+    return k, pose, "Полеглий Хускарл", "сокира, круглий щит, стіна щитів"
 
 
 
@@ -196,9 +196,10 @@ def archer():
     # голова: каптур з відкритим обличчям, маска на ніс і рот, сяйні очі
     Hd = "head"
     k.cube((-3.6, top, -3.6), (3.6, top + 7.2, 3.6), "skin", Hd,
-           decal={"north": face_decal(eyes="#e4c8ff", sclera=None, eye_y=0.42, eye_dx=0.2, eye_w=3, glow=True, brow="#1e1a26")})
-    k.box((-1.6, top + 4.05, -3.65), (1.8, 0.7, 0.15), "eyeglow", Hd)
-    k.box((1.6, top + 4.05, -3.65), (1.8, 0.7, 0.15), "eyeglow", Hd)
+           decal={"north": face_decal(eyes="#e4c8ff", sclera=None, eye_y=0.5, eye_dx=0.25, eye_w=2, glow=True, brow="#1e1a26")})
+    k.box((-1.85, top + 3.95, -3.65), (1.3, 0.8, 0.15), "eyeglow", Hd)
+    k.box((1.85, top + 3.95, -3.65), (1.3, 0.8, 0.15), "eyeglow", Hd)
+    k.box((0, top + 4.6, -3.66), (1.0, 2.2, 0.15), "skin", Hd)                              # перенісся між очима
     k.cube((-3.7, top - 0.3, -3.95), (3.7, top + 3.3, -3.4), "mask", Hd)
     k.cube((-3.75, top + 2.9, -4.0), (3.75, top + 3.3, -3.9), "silver", Hd)
     k.cube((-3.6, top + 5.4, -3.75), (3.6, top + 7.3, -3.5), "hair", Hd)                  # пасмо на лобі
@@ -308,8 +309,8 @@ def berserk():
     # голова: руда грива й борода з косами, вовчий череп-каптур
     Hd = "head"
     k.cube((-4, top, -4), (4, top + 8, 4), "skin", Hd,
-           decal={"north": face_decal(eyes="#ffcf40", sclera="#f0e8d8", eye_y=0.42, eye_dx=0.22, eye_w=3, brow="#7a2a14",
-                                      paint=lambda img, r, p: [px(img, x, int(img.shape[0] * 0.38) + d, "#2e4e96") for x in range(2, img.shape[1] - 2) for d in range(p)])})
+           decal={"north": face_decal(eyes="#ffcf40", sclera="#f0e8d8", eye_y=0.42, eye_dx=0.25, eye_w=2, brow="#7a2a14",
+                                      paint=lambda img, r, p: [px(img, x, y, "#2e4e96") for x in list(range(1, 4)) + list(range(img.shape[1] - 4, img.shape[1] - 1)) for y in range(int(img.shape[0] * 0.55), int(img.shape[0] * 0.55) + 2 * p)])})
     k.beard(3.8, top + 3.0, -4.0, 6.5, "hair", Hd, braids=2, depth=1.4)
     k.cube((-2.8, top + 2.4, -4.5), (2.8, top + 3.2, -4.0), "hair", Hd)
     for s in (1, -1):
